@@ -20,7 +20,7 @@ import {
 } from '../authz.js';
 import {
     findActivePasswordReset,
-    findActiveRefreshToken,
+    consumeRefreshToken,
     issuePasswordResetToken,
     issueRefreshToken,
     markPasswordResetUsed,
@@ -158,24 +158,26 @@ export function registerAuthRoutes(app: FastifyInstance) {
     });
 
     // ─── POST /api/refresh ─────────────────────────────────────────────────────
-    app.post('/api/refresh', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
+    app.post('/api/refresh', { config: { rateLimit: { max: 60, timeWindow: '15 minutes' } } }, async (request, reply) => {
         const body = request.body as { refreshToken?: string };
         if (!isNonEmptyString(body?.refreshToken)) {
             return reply.status(401).send({ error: 'Refresh token is required.' });
         }
 
         try {
-            const existing = await findActiveRefreshToken(body.refreshToken);
-            if (!existing) {
+            const consumed = await consumeRefreshToken(body.refreshToken);
+            if (consumed.status === 'reuse_detected') {
+                app.log.warn({ userId: consumed.userId }, 'Refresh token reuse detected; all sessions revoked');
+            }
+            if (consumed.status !== 'ok') {
                 return reply.status(401).send({ error: 'Invalid or expired refresh token.' });
             }
 
-            const user = await findUserById(existing.userId);
+            const user = await findUserById(consumed.userId);
             if (!user || !user.is_active) {
                 return reply.status(401).send({ error: 'Invalid or expired refresh token.' });
             }
 
-            await revokeRefreshToken(body.refreshToken);
             const newRefreshToken = await issueRefreshToken(user.id, getRequestMeta(request));
             const token = signJwt({ sub: user.id, email: user.email, role: user.role });
 

@@ -662,7 +662,7 @@ export default function FlatBillingEditor() {
                       />
                     </td>
                     <td className="px-2 py-1.5 text-center">
-                      <button onClick={() => removePaymentRow(row.id)} className="p-1 text-red-400 hover:text-red-600">
+                      <button aria-label="Remove payment row" onClick={() => removePaymentRow(row.id)} className="p-1 text-red-400 hover:text-red-600">
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </td>

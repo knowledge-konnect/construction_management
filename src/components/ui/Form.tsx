@@ -1,4 +1,4 @@
-﻿import { memo, type ReactNode } from 'react';
+﻿import { Children, cloneElement, isValidElement, memo, useId, type ReactElement, type ReactNode } from 'react';
 
 interface FieldProps {
   label: string;
@@ -9,16 +9,36 @@ interface FieldProps {
   className?: string;
 }
 
+const LABELABLE_TAGS = new Set(['input', 'select', 'textarea']);
+
 export function Field({ label, required, error, description, children, className = '' }: FieldProps) {
+  const autoId = useId();
+  const only = Children.count(children) === 1 ? Children.toArray(children)[0] : null;
+  const control =
+    isValidElement(only) && (typeof only.type !== 'string' || LABELABLE_TAGS.has(only.type))
+      ? (only as ReactElement<{ id?: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean }>)
+      : null;
+  const controlId = control?.props.id ?? (control ? `field-${autoId}` : undefined);
+  const hintId = description ? `${autoId}-hint` : undefined;
+  const errorId = error ? `${autoId}-error` : undefined;
+  const describedBy = [control?.props['aria-describedby'], hintId, errorId].filter(Boolean).join(' ') || undefined;
+
   return (
     <div className={className}>
-      <label className="mb-1 block text-xs font-semibold uppercase tracking-[0.06em] text-[var(--text)]">
+      <label htmlFor={controlId} className="mb-1 block text-xs font-semibold uppercase tracking-[0.06em] text-[var(--text)]">
         {label}
-        {required && <span className="ml-0.5 text-[var(--danger)]">*</span>}
+        {required && <span className="ml-0.5 text-[var(--danger)]" aria-hidden="true">*</span>}
+        {required && <span className="sr-only"> (required)</span>}
       </label>
-      {description && <p className="mb-1.5 text-xs leading-4 text-[var(--text-secondary)]">{description}</p>}
-      {children}
-      {error && <p className="mt-1 text-xs font-medium text-[var(--danger)]">{error}</p>}
+      {description && <p id={hintId} className="mb-1.5 text-xs leading-4 text-[var(--text-secondary)]">{description}</p>}
+      {control
+        ? cloneElement(control, {
+            id: controlId,
+            'aria-describedby': describedBy,
+            ...(error ? { 'aria-invalid': true } : {}),
+          })
+        : children}
+      {error && <p id={errorId} role="alert" className="mt-1 text-xs font-medium text-[var(--danger)]">{error}</p>}
     </div>
   );
 }

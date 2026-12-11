@@ -13,10 +13,8 @@ import { useAuth } from '@/context/AuthContext';
 import { BuilderProvider, useBuilder } from '@/context/BuilderContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
-import type { Quotation } from '@/lib/models';
 import { downloadQuotationPDF } from '@/lib/pdf';
 import { formatTime } from '@/lib/utils';
-import { saveDocument } from '@/services/document.service';
 import { ArrowLeft, ArrowRight, Eye, FileDown, Loader2, Save } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -35,37 +33,45 @@ const steps: StepDef[] = [
 function BuilderInner() {
   const [current, setCurrent] = useState(0);
   const [showPreview, setShowPreview] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const navigate = useNavigate();
   const { push } = useToast();
   const { company } = useCompany();
   const { user } = useAuth();
-  const { quotation, saveStatus, lastSaved, saveNow, isExisting } = useBuilder();
+  const { quotation, saveStatus, lastSaved, saveNow, isExisting, hasConflict, resolveConflict } = useBuilder();
 
   if (!quotation) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="w-6 h-6 animate-spin text-[var(--text-subtle)]" /></div>;
   }
 
   const handleSaveDraft = () => {
-    saveNow();
+    void saveNow();
   };
 
   const handlePreviewPDF = () => {
-    saveNow();
+    void saveNow();
     setShowPreview(true);
   };
 
   const handleGeneratePDF = async () => {
-    if (!quotation || !company || !user) return;
-    saveNow();
-    const settings = company.settings;
+    if (!quotation || !company || !user || generating) return;
+    setGenerating(true);
     try {
-      const updated: Quotation = { ...quotation, status: 'GENERATED', generatedAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      await saveDocument(updated, company.companyId, user.id);
-      downloadQuotationPDF(updated, settings);
+      const now = new Date().toISOString();
+      // One save, applied before the PDF is produced. If it cannot be saved (for example because of a
+      // version conflict) nothing is generated and the quotation is not marked as generated.
+      const saved = await saveNow({ status: 'GENERATED', generatedAt: now });
+      if (!saved) {
+        push('error', 'The quotation could not be saved, so the PDF was not generated. Your changes are still in this tab.');
+        return;
+      }
+      downloadQuotationPDF({ ...saved, updatedAt: now }, company.settings);
       push('success', 'PDF generated and quotation marked as generated.');
       navigate('/quotations');
     } catch (e) {
       push('error', 'We could not generate the PDF right now. Please try again.');
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -85,6 +91,18 @@ function BuilderInner() {
 
   return (
     <div>
+      {hasConflict && (
+        <div role="alert" className="mb-4 rounded-2xl border border-[var(--danger)] bg-[var(--danger-soft)] p-4">
+          <p className="text-sm font-semibold text-[var(--danger-fg)]">This quotation was changed elsewhere.</p>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">
+            Autosave is paused and your latest edits are kept in this tab. Choose how to continue. A copy of your edits is also kept on this device.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <AppButton variant="secondary" onClick={() => void resolveConflict('reload')}>Load the latest version (replaces my edits here)</AppButton>
+            <AppButton variant="primary" onClick={() => void resolveConflict('overwrite')}>Keep my edits and save over it</AppButton>
+          </div>
+        </div>
+      )}
       <div className="mb-4 rounded-2xl border border-[var(--border)] bg-[linear-gradient(135deg,#F8FAFC_0%,#EFF4FF_100%)] p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -127,7 +145,7 @@ function BuilderInner() {
               <AppButton variant="secondary" onClick={handlePreviewPDF}>
                 <Eye className="w-4 h-4" /> Preview
               </AppButton>
-              <AppButton variant="primary" onClick={handleGeneratePDF}>
+              <AppButton variant="primary" onClick={handleGeneratePDF} loading={generating} loadingText="Generating…">
                 <FileDown className="w-4 h-4" /> Generate PDF
               </AppButton>
             </>
@@ -146,7 +164,7 @@ function BuilderInner() {
             <AppButton variant="secondary" onClick={handlePreviewPDF}>
               <Eye className="w-4 h-4" /> Preview
             </AppButton>
-            <AppButton variant="primary" onClick={handleGeneratePDF}>
+            <AppButton variant="primary" onClick={handleGeneratePDF} loading={generating} loadingText="Generating…">
               <FileDown className="w-4 h-4" /> Generate PDF
             </AppButton>
           </div>

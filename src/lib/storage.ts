@@ -38,15 +38,15 @@ export interface StorageScope {
 }
 
 function draftKey(scope: StorageScope, documentId: string): string {
-  return `sopan.quotation_draft.${scope.userId}.${scope.companyId}.${documentId}`;
+  return `builderdocs.quotation_draft.${scope.userId}.${scope.companyId}.${documentId}`;
 }
 
 function draftIndexKey(scope: StorageScope): string {
-  return `sopan.quotation_index.${scope.userId}.${scope.companyId}`;
+  return `builderdocs.quotation_index.${scope.userId}.${scope.companyId}`;
 }
 
 function sequenceKey(scope: StorageScope): string {
-  return `sopan.quotationSequence.${scope.userId}.${scope.companyId}`;
+  return `builderdocs.quotationSequence.${scope.userId}.${scope.companyId}`;
 }
 
 function withDefaults(q: Quotation): Quotation {
@@ -126,11 +126,11 @@ export const settingsRepo = {
 };
 
 function questionnaireKey(scope: StorageScope, id: string): string {
-  return `sopan.questionnaire.${scope.userId}.${scope.companyId}.${id}`;
+  return `builderdocs.questionnaire.${scope.userId}.${scope.companyId}.${id}`;
 }
 
 function questionnaireIndexKey(scope: StorageScope): string {
-  return `sopan.questionnaire_index.${scope.userId}.${scope.companyId}`;
+  return `builderdocs.questionnaire_index.${scope.userId}.${scope.companyId}`;
 }
 
 export const questionnaireRepo = {

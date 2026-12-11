@@ -1,11 +1,12 @@
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
+import { AutosaveController, type SaveOutcome } from '@/lib/autosaveController';
 import { createEmptyQuotation, DEFAULT_SETTINGS } from '@/lib/defaults';
 import type { Quotation } from '@/lib/models';
 import { quotationRepo } from '@/lib/storage';
 import { calcCommercial, calcValidUntil } from '@/lib/utils';
-import { getDocument, nextSequence, saveDocument } from '@/services/document.service';
+import { fetchLatestFromServer, getDocument, nextSequence, saveDocument } from '@/services/document.service';
 import {
   createContext,
   useCallback,
@@ -18,13 +19,22 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 import { v4 as uuid } from 'uuid';
 
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+
 interface BuilderContextValue {
   quotation: Quotation | null;
   setQuotation: (updater: (q: Quotation) => Quotation) => void;
-  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  saveStatus: SaveStatus;
   lastSaved: string | null;
-  saveNow: () => void;
+  /**
+   * Saves now and resolves with the saved quotation, or null if it could not be saved. An optional
+   * patch (for example the GENERATED status) is applied only if the save succeeds.
+   */
+  saveNow: (patch?: Partial<Quotation>) => Promise<Quotation | null>;
   isExisting: boolean;
+  /** True when the server has a newer version than this tab. Autosave is paused until resolved. */
+  hasConflict: boolean;
+  resolveConflict: (choice: 'reload' | 'overwrite') => Promise<void>;
 }
 
 const BuilderContext = createContext<BuilderContextValue | null>(null);
@@ -43,17 +53,94 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
 
   const [quotation, setQuotationState] = useState<Quotation | null>(null);
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [lastSaved, setLastSaved] = useState<string | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hasConflict, setHasConflict] = useState(false);
   const statusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedRef = useRef(false);
 
+  // The save logic runs outside React's render cycle, so it reads the current company, user and
+  // toast function through refs instead of capturing the values from one particular render.
+  const companyRef = useRef(company);
+  const userRef = useRef(user);
+  const pushRef = useRef(push);
   useEffect(() => {
+    companyRef.current = company;
+    userRef.current = user;
+    pushRef.current = push;
+  });
+
+  const controllerRef = useRef<AutosaveController<Quotation> | null>(null);
+  if (controllerRef.current === null) {
+    controllerRef.current = new AutosaveController<Quotation>({
+      debounceMs: 1000,
+      save: async (snapshot): Promise<SaveOutcome> => {
+        const savingCompanyId = companyRef.current?.companyId ?? 'local-company';
+        // Allow saving when a user isn't available (development/local fallback).
+        const savingUserId = userRef.current?.id ?? 'local';
+        const commercial = calcCommercial(snapshot);
+        const updated: Quotation = {
+          ...snapshot,
+          subtotal: commercial.boqSubtotal,
+          grandTotal: commercial.grandTotal,
+          updatedAt: new Date().toISOString(),
+        };
+        quotationRepo.save({ userId: savingUserId, companyId: savingCompanyId }, updated);
+        const result = await saveDocument(updated, savingCompanyId, savingUserId);
+        if (!result.ok) return { ok: false, code: result.code, error: result.error };
+        return { ok: true, version: result.version, documentNumber: result.documentNumber, savedAt: updated.updatedAt };
+      },
+      // The backend is the source of truth for both numbering (atomic allocation via
+      // document_sequences) and the row version (optimistic concurrency).
+      applySaved: (latest, outcome, patch) => ({
+        ...latest,
+        ...(patch ?? {}),
+        quotationNumber: outcome.documentNumber ?? latest.quotationNumber,
+      }),
+      onStatus: (status) => {
+        if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
+        setSaveStatus(status);
+        if (status === 'saved') {
+          statusTimeoutRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
+        }
+      },
+      onSaved: (latest, outcome) => {
+        setQuotationState(latest);
+        if (outcome.savedAt) setLastSaved(outcome.savedAt);
+      },
+      onConflict: () => {
+        setHasConflict(true);
+        pushRef.current(
+          'error',
+          'This quotation was changed elsewhere. Autosave is paused and your edits are kept in this tab. Choose how to continue.',
+        );
+      },
+      onFailure: (outcome) => {
+        pushRef.current('error', outcome.error || 'We could not save this quotation right now. Please try again.');
+      },
+    });
+  }
+
+  useEffect(() => {
+    const controller = controllerRef.current;
     return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
       if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
+      // Edits typed in the last moment before leaving are sent instead of being dropped.
+      controller?.flushIfDirty();
+      controller?.dispose();
     };
+  }, []);
+
+  // Warn before the tab is closed or reloaded while edits are not safely saved.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (controllerRef.current?.hasUnsavedChanges()) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
   useEffect(() => {
@@ -64,6 +151,7 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
       if (id) {
         const existing = await getDocument(id, company?.companyId);
         if (existing) {
+          controllerRef.current?.reset(existing);
           setQuotationState(existing);
           setLastSaved(existing.updatedAt);
         } else {
@@ -86,83 +174,69 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
       q.tax.name = settings.defaultTaxName;
       q.tax.rate = settings.defaultTaxRate;
       q.terms = settings.defaultTerms.map((t) => ({ ...t, id: uuid() }));
+      controllerRef.current?.reset(q);
       setQuotationState(q);
     };
 
     void init();
   }, [id, company, navigate, push]);
 
-  const performSave = useCallback(async (q: Quotation) => {
-    const savingCompanyId = company?.companyId ?? 'local-company';
-    // Allow saving when a user isn't available (development/local fallback).
-    const savingUserId = user?.id ?? 'local';
-    setSaveStatus('saving');
-    try {
-      const commercial = calcCommercial(q);
-      const updated: Quotation = {
-        ...q,
-        subtotal: commercial.boqSubtotal,
-        grandTotal: commercial.grandTotal,
-        updatedAt: new Date().toISOString(),
-      };
-      quotationRepo.save({ userId: savingUserId, companyId: savingCompanyId }, updated);
-      const result = await saveDocument(updated, savingCompanyId, savingUserId);
-      if (!result.ok) {
-        setSaveStatus('error');
-        if (result.code === 'VERSION_CONFLICT') {
-          // Someone else (another tab/device) saved this quotation first. Stop
-          // autosaving this stale copy rather than overwrite their change on
-          // the next tick — the user needs to reload to see the current version.
-          push('error', 'This quotation was changed elsewhere. Reload the page to see the latest version before continuing.');
-        } else {
-          push('error', result.error || 'Could not save quotation.');
-        }
-        return;
-      }
-      // The backend is the source of truth for both numbering (atomic allocation via
-      // document_sequences) and the row version (optimistic concurrency) — sync both
-      // back so the UI reflects what was actually saved, and so the NEXT save carries
-      // the correct expectedVersion instead of a stale one.
-      setQuotationState((prev) => {
-        if (!prev || prev.id !== updated.id) return prev;
-        return {
-          ...prev,
-          quotationNumber: result.documentNumber ?? prev.quotationNumber,
-          version: result.version ?? prev.version,
-        };
-      });
-      updated.quotationNumber = result.documentNumber ?? updated.quotationNumber;
-      updated.version = result.version ?? updated.version;
-      setLastSaved(updated.updatedAt);
-      setSaveStatus('saved');
-      if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
-      statusTimeoutRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
-    } catch (e) {
-      setSaveStatus('error');
-      push('error', 'We could not save this quotation right now. Please try again.');
-    }
-  }, [company, user, push]);
-
   const setQuotation = useCallback((updater: (q: Quotation) => Quotation) => {
-    setQuotationState((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(() => void performSave(next), 1000);
-      return next;
-    });
-  }, [performSave]);
+    const controller = controllerRef.current;
+    const previous = controller?.getLatest();
+    if (!controller || !previous) return;
+    const next = updater(previous);
+    setQuotationState(next);
+    controller.update(next);
+  }, []);
 
-  const saveNow = useCallback(() => {
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
+  const saveNow = useCallback(async (patch?: Partial<Quotation>): Promise<Quotation | null> => {
+    const controller = controllerRef.current;
+    if (!controller) return null;
+    const outcome = await controller.flush(patch);
+    return outcome.ok ? controller.getLatest() : null;
+  }, []);
+
+  const resolveConflict = useCallback(async (choice: 'reload' | 'overwrite') => {
+    const controller = controllerRef.current;
+    const mine = controller?.getLatest();
+    if (!controller || !mine) return;
+
+    // Whatever the user chooses, keep a copy of their edits on this device first.
+    try {
+      localStorage.setItem(
+        `builderdocs.quotation_conflict_backup.${mine.id}`,
+        JSON.stringify({ backedUpAt: new Date().toISOString(), quotation: mine }),
+      );
+    } catch {
+      // Storage may be unavailable; the edits are still in memory.
     }
-    if (quotation) void performSave(quotation);
-  }, [quotation, performSave]);
+
+    const fresh = await fetchLatestFromServer(mine.id);
+    if (!fresh || typeof fresh.version !== 'number') {
+      pushRef.current('error', 'We could not load the latest version. Your edits are still in this tab.');
+      return;
+    }
+
+    if (choice === 'reload') {
+      controller.reset(fresh);
+      setQuotationState(fresh);
+      setLastSaved(fresh.updatedAt);
+      setHasConflict(false);
+      setSaveStatus('idle');
+      pushRef.current('success', 'Loaded the latest version. Your earlier edits were backed up on this device.');
+      return;
+    }
+
+    setHasConflict(false);
+    const outcome = await controller.resumeAfterConflict(fresh.version);
+    if (outcome.ok) pushRef.current('success', 'Your edits were saved over the latest version.');
+  }, []);
 
   return (
-    <BuilderContext.Provider value={{ quotation, setQuotation, saveStatus, lastSaved, saveNow, isExisting: !!id }}>
+    <BuilderContext.Provider
+      value={{ quotation, setQuotation, saveStatus, lastSaved, saveNow, isExisting: !!id, hasConflict, resolveConflict }}
+    >
       {children}
     </BuilderContext.Provider>
   );

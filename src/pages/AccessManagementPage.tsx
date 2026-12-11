@@ -315,7 +315,7 @@ export default function AccessManagementPage() {
                                                     </div>
                                                     <div className="flex items-center gap-2">
                                                         <StatusPill label={row.invitationStatus} tone={row.invitationStatus === 'accepted' ? 'success' : row.invitationStatus === 'pending' ? 'info' : 'warning'} />
-                                                        <button type="button" onClick={() => handleRevokeCustomer(row.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-fg)] hover:bg-[var(--danger-soft)]">
+                                                        <button aria-label="Revoke customer access" type="button" onClick={() => handleRevokeCustomer(row.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-fg)] hover:bg-[var(--danger-soft)]">
                                                             <Trash2 className="h-4 w-4" />
                                                         </button>
                                                     </div>
@@ -342,7 +342,7 @@ export default function AccessManagementPage() {
                                                     </div>
                                                     <div className="flex items-center gap-2">
                                                         <StatusPill label={row.isActive ? 'Active' : 'Revoked'} tone={row.isActive ? 'success' : 'warning'} />
-                                                        <button type="button" onClick={() => handleRevokeInvestor(row.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-fg)] hover:bg-[var(--danger-soft)]">
+                                                        <button aria-label="Revoke investor access" type="button" onClick={() => handleRevokeInvestor(row.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-fg)] hover:bg-[var(--danger-soft)]">
                                                             <Trash2 className="h-4 w-4" />
                                                         </button>
                                                     </div>

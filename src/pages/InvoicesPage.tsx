@@ -826,7 +826,7 @@ export default function InvoicesPage() {
                     <RowActions>
                         <AppButton
                             variant="secondary"
-                            className="!min-h-[32px] !px-2 !py-1 text-[11px]"
+                            className="!min-h-[32px] !px-2 !py-1 text-xs"
                             disabled={readOnlyReceipt}
                             title={readOnlyReceipt ? 'Allocated receipts are read-only.' : 'Edit this receipt'}
                             onClick={() => handleOpenReceiptForm(r)}
@@ -836,7 +836,7 @@ export default function InvoicesPage() {
                         </AppButton>
                         <AppButton
                             variant="secondary"
-                            className="!min-h-[32px] !px-2 !py-1 text-[11px]"
+                            className="!min-h-[32px] !px-2 !py-1 text-xs"
                             disabled={readOnlyReceipt}
                             title={readOnlyReceipt ? 'Allocated receipts cannot be deleted.' : 'Delete this receipt'}
                             onClick={() => setDeleteReceiptId(r.id)}
@@ -844,7 +844,7 @@ export default function InvoicesPage() {
                             <Trash2 className="h-3.5 w-3.5" />
                             Delete
                         </AppButton>
-                        <AppButton variant="secondary" className="!min-h-[32px] !px-2 !py-1 text-[11px]" onClick={() => void downloadReceiptPdf(r)}>
+                        <AppButton variant="secondary" className="!min-h-[32px] !px-2 !py-1 text-xs" onClick={() => void downloadReceiptPdf(r)}>
                             <Download className="h-3.5 w-3.5" />
                             PDF
                         </AppButton>

@@ -419,7 +419,7 @@ export default function App() {
                   </ProtectedRoute>
                 }
               />
-              <Route path="/component-showcase" element={withRouteLoader(<ComponentShowcasePage />)} />
+              {import.meta.env.DEV && <Route path="/component-showcase" element={withRouteLoader(<ComponentShowcasePage />)} />}
               <Route path="/" element={<PublicHome />} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>

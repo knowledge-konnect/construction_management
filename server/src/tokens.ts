@@ -62,6 +62,51 @@ export async function findActiveRefreshToken(token: string): Promise<RefreshToke
     return { id: data.id, userId: data.user_id };
 }
 
+/** A token revoked this recently is treated as a benign race (e.g. two tabs refreshing at once), not as theft. */
+const REFRESH_REUSE_GRACE_MS = 10 * 1000;
+
+export type ConsumeRefreshResult =
+    | { status: 'ok'; userId: string }
+    | { status: 'invalid' }
+    | { status: 'reuse_detected'; userId: string };
+
+/**
+ * Atomically consumes (revokes) an active refresh token. Only one concurrent caller can win the
+ * UPDATE ... WHERE revoked_at IS NULL, which closes the find-then-revoke race.
+ *
+ * If the token exists but was already revoked more than a few seconds ago, someone is replaying an
+ * old token (possible theft): every refresh token for that user is revoked, forcing re-login.
+ */
+export async function consumeRefreshToken(token: string): Promise<ConsumeRefreshResult> {
+    const tokenHash = hashToken(token);
+    const nowIso = new Date().toISOString();
+
+    const { data: consumed, error } = await supabaseAdmin
+        .from('refresh_tokens')
+        .update({ revoked_at: nowIso })
+        .eq('token_hash', tokenHash)
+        .is('revoked_at', null)
+        .gt('expires_at', nowIso)
+        .select('user_id')
+        .maybeSingle();
+    if (error) throw error;
+    if (consumed) return { status: 'ok', userId: consumed.user_id };
+
+    const { data: existing, error: lookupError } = await supabaseAdmin
+        .from('refresh_tokens')
+        .select('user_id, revoked_at')
+        .eq('token_hash', tokenHash)
+        .maybeSingle();
+    if (lookupError) throw lookupError;
+    if (!existing?.revoked_at) return { status: 'invalid' };
+
+    if (Date.now() - new Date(existing.revoked_at).getTime() > REFRESH_REUSE_GRACE_MS) {
+        await revokeAllRefreshTokensForUser(existing.user_id);
+        return { status: 'reuse_detected', userId: existing.user_id };
+    }
+    return { status: 'invalid' };
+}
+
 /** Revokes a single refresh token by its raw value (used on rotation and on logout). */
 export async function revokeRefreshToken(token: string): Promise<void> {
     const { error } = await supabaseAdmin

@@ -13,8 +13,8 @@ import { networkErrorMessage, timeoutErrorMessage, toUserFacingApiError } from '
 
 // Use VITE_API_URL for custom backend hosts, otherwise use relative paths in hosted builds.
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
-const TOKEN_KEY = 'sopan.auth.token';
-const REFRESH_TOKEN_KEY = 'sopan.auth.refreshToken';
+const TOKEN_KEY = 'builderdocs.auth.token';
+const REFRESH_TOKEN_KEY = 'builderdocs.auth.refreshToken';
 
 export type AuthRole = 'user' | 'owner' | 'admin' | 'staff' | 'client' | 'investor';
 

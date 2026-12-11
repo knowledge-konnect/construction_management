@@ -65,12 +65,33 @@ export async function apiGet<T>(path: string): Promise<ApiResult<T>> {
     return apiRequest<T>(path, { method: 'GET' });
 }
 
-export async function apiPost<T>(path: string, body: unknown): Promise<ApiResult<T>> {
-    return apiRequest<T>(path, {
+function newIdempotencyKey(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+// Identical POSTs that are still running share one request. A double click (or a button
+// that is not disabled quickly enough) therefore sends a single request, and every click
+// gets the same result. Each request also carries an Idempotency-Key so the server can
+// recognise a repeat of the same request and save it only once.
+const inFlightPosts = new Map<string, Promise<ApiResult<unknown>>>();
+
+export function apiPost<T>(path: string, body: unknown): Promise<ApiResult<T>> {
+    const payload = JSON.stringify(body);
+    const flightKey = `${path}\n${payload}`;
+
+    const running = inFlightPosts.get(flightKey);
+    if (running) return running as Promise<ApiResult<T>>;
+
+    const request = apiRequest<T>(path, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': newIdempotencyKey() },
+        body: payload,
+    }).finally(() => {
+        inFlightPosts.delete(flightKey);
     });
+    inFlightPosts.set(flightKey, request as Promise<ApiResult<unknown>>);
+    return request;
 }
 
 export async function apiPut<T>(path: string, body: unknown): Promise<ApiResult<T>> {

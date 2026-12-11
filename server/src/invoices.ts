@@ -1,5 +1,6 @@
 import { supabaseAdmin } from './auth.js';
 import { getCompanyById } from './company.js';
+import { pageBounds, type PageRequest } from './pagination.js';
 
 export type InvoiceStatus = 'Draft' | 'Issued' | 'Cancelled';
 export type InvoiceSupplyType = 'intra_state' | 'inter_state';
@@ -531,18 +532,25 @@ export async function getInvoiceRowById(id: string) {
     };
 }
 
-export async function listInvoicesForCompany(companyId: string, projectId?: string | null) {
+export async function listInvoicesForCompany(companyId: string, projectId?: string | null, paging?: PageRequest | null) {
     let query = supabaseAdmin
         .from('invoices')
-        .select('*')
+        .select('*', paging ? { count: 'exact' } : undefined)
         .eq('company_id', companyId);
 
     if (projectId) {
         query = query.eq('project_id', projectId);
     }
 
-    const { data: invoices, error } = await query.order('invoice_date', { ascending: false }).order('created_at', { ascending: false });
+    query = query.order('invoice_date', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: true });
+    if (paging) {
+        const { from, to } = pageBounds(paging);
+        query = query.range(from, to);
+    }
+
+    const { data: invoices, error, count } = await query;
     if (error) throw error;
+    if (paging) paging.total = count ?? 0;
 
     if (!invoices || invoices.length === 0) return [];
 
@@ -922,8 +930,23 @@ export async function cancelInvoiceRow(id: string, companyId: string) {
         return existing;
     }
 
-    if (existing.status !== 'Issued') {
-        const err: any = new Error('Only issued invoices can be cancelled.');
+    // For issued invoices: check whether payments have been applied.
+    // We do not allow cancellation to leave inconsistent payment allocations.
+    if (existing.status === 'Issued') {
+        const allocationSummary = await getInvoicePaymentSummaryByInvoiceIds([String(id)]);
+        const allocatedAmount = allocationSummary.get(String(id))?.paid_amount ?? 0;
+        if (allocatedAmount > 0) {
+            const err: any = new Error(
+                'This invoice has payments applied to it and cannot be cancelled directly. ' +
+                'Remove all payment applications from this invoice first, then cancel it.',
+            );
+            err.statusCode = 409;
+            throw err;
+        }
+    }
+
+    if (existing.status !== 'Issued' && existing.status !== 'Draft') {
+        const err: any = new Error('Only draft and issued invoices can be cancelled.');
         err.statusCode = 409;
         throw err;
     }
@@ -961,17 +984,16 @@ export async function deleteInvoiceRow(id: string, companyId: string) {
         throw err;
     }
 
-    const { error: itemDeleteError } = await supabaseAdmin
-        .from('invoice_items')
-        .delete()
-        .eq('invoice_id', id);
-    if (itemDeleteError) throw itemDeleteError;
-
-    const { error: invoiceDeleteError } = await supabaseAdmin
+    // Preserve draft invoice history: cancel rather than hard-delete.
+    // invoice_items are retained so the cancelled invoice remains viewable.
+    // The previous code hard-deleted items and the invoice row, destroying financial history.
+    const { data, error } = await supabaseAdmin
         .from('invoices')
-        .delete()
-        .eq('id', id);
-    if (invoiceDeleteError) throw invoiceDeleteError;
+        .update({ status: 'Cancelled' })
+        .eq('id', id)
+        .select('*')
+        .single();
 
-    return { ok: true };
+    if (error) throw error;
+    return { ok: true, invoice: data };
 }

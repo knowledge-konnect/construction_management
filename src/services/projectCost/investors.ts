@@ -1,0 +1,120 @@
+import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
+import type { ServiceResult } from '@/services/serviceResult';
+import { toServiceResult } from '@/services/serviceResult';
+import { InvestorContributionRecord, ProjectInvestorRecord } from './types';
+
+export function mapInvestorRow(row: any): ProjectInvestorRecord {
+    return {
+        id: row.id,
+        projectId: row.project_id,
+        companyId: row.company_id,
+        userId: row.user_id ?? null,
+        partyId: row.party_id ?? null,
+        name: row.name ?? '',
+        email: row.email ?? null,
+        phone: row.phone ?? null,
+        investmentPercentage: row.investment_percentage !== undefined && row.investment_percentage !== null ? Number(row.investment_percentage) : null,
+        canViewFinancials: Boolean(row.can_view_financials),
+        canApprovePayments: Boolean(row.can_approve_payments),
+        canViewClientReceipts: Boolean(row.can_view_client_receipts),
+        isActive: Boolean(row.is_active ?? true),
+        createdAt: row.created_at ?? undefined,
+        updatedAt: row.updated_at ?? undefined,
+    };
+}
+export function mapContributionRow(row: any): InvestorContributionRecord {
+    return {
+        id: row.id,
+        investorId: row.project_investor_id,
+        projectId: row.project_id,
+        companyId: row.company_id,
+        amount: Number(row.amount ?? 0),
+        contributionDate: row.contribution_date ?? null,
+        referenceNumber: row.reference_number ?? null,
+        notes: row.notes ?? null,
+        createdAt: row.created_at ?? undefined,
+        updatedAt: row.updated_at ?? undefined,
+    };
+}
+export async function listProjectInvestors(projectId: string): Promise<ProjectInvestorRecord[]> {
+    const { data, error } = await apiGet<{ investors?: any[] }>(`/api/project-investors?projectId=${encodeURIComponent(projectId)}`);
+    if (error || !data?.investors) {
+        console.warn('Failed to load project investors', error);
+        return [];
+    }
+    return data.investors.map(mapInvestorRow);
+}
+export async function createProjectInvestor(input: Omit<ProjectInvestorRecord, 'id' | 'companyId'>): Promise<ProjectInvestorRecord | null> {
+    const result = await createProjectInvestorResult(input);
+    return result.ok ? result.data : null;
+}
+export async function createProjectInvestorResult(input: Omit<ProjectInvestorRecord, 'id' | 'companyId'>): Promise<ServiceResult<ProjectInvestorRecord>> {
+    const base = toServiceResult(await apiPost<{ investor?: any }>('/api/project-investors', { investor: input }));
+    if (!base.ok || !base.data?.investor) {
+        console.warn('Failed to create project investor', base.ok ? undefined : base.error);
+        return {
+            ok: false,
+            error: base.ok ? 'Could not grant investor access right now. Please try again.' : base.error,
+            status: base.status,
+        };
+    }
+    return { ok: true, data: mapInvestorRow(base.data.investor), status: base.status };
+}
+export async function updateProjectInvestor(id: string, updates: Partial<ProjectInvestorRecord>): Promise<ProjectInvestorRecord | null> {
+    const { data, error } = await apiPut<{ investor?: any }>(`/api/project-investors/${id}`, { investor: updates });
+    if (error || !data?.investor) {
+        console.warn('Failed to update project investor', error);
+        return null;
+    }
+    return mapInvestorRow(data.investor);
+}
+export async function deleteProjectInvestor(id: string): Promise<boolean> {
+    const result = await deleteProjectInvestorResult(id);
+    return result.ok;
+}
+export async function deleteProjectInvestorResult(id: string): Promise<ServiceResult<true>> {
+    const base = toServiceResult(await apiDelete<{ ok: boolean }>(`/api/project-investors/${id}`));
+    if (!base.ok) {
+        console.warn('Failed to delete project investor', base.error);
+        return { ok: false, error: base.error, status: base.status };
+    }
+    return { ok: true, data: true, status: base.status };
+}
+export async function listInvestorContributions(investorId: string): Promise<InvestorContributionRecord[]> {
+    const { data, error } = await apiGet<{ contributions?: any[] }>(`/api/investor-contributions?investorId=${encodeURIComponent(investorId)}`);
+    if (error || !data?.contributions) {
+        console.warn('Failed to load investor contributions', error);
+        return [];
+    }
+    return data.contributions.map(mapContributionRow);
+}
+export async function createInvestorContribution(input: {
+    investorId: string;
+    amount: number;
+    contributionDate?: string | null;
+    referenceNumber?: string | null;
+    notes?: string | null;
+}): Promise<InvestorContributionRecord | null> {
+    const { data, error } = await apiPost<{ contribution?: any }>('/api/investor-contributions', { contribution: input });
+    if (error || !data?.contribution) {
+        console.warn('Failed to create investor contribution', error);
+        return null;
+    }
+    return mapContributionRow(data.contribution);
+}
+export async function updateInvestorContribution(id: string, updates: Partial<InvestorContributionRecord>): Promise<InvestorContributionRecord | null> {
+    const { data, error } = await apiPut<{ contribution?: any }>(`/api/investor-contributions/${id}`, { contribution: updates });
+    if (error || !data?.contribution) {
+        console.warn('Failed to update investor contribution', error);
+        return null;
+    }
+    return mapContributionRow(data.contribution);
+}
+export async function deleteInvestorContribution(id: string): Promise<boolean> {
+    const { error } = await apiDelete<{ ok: boolean }>(`/api/investor-contributions/${id}`);
+    if (error) {
+        console.warn('Failed to delete investor contribution', error);
+        return false;
+    }
+    return true;
+}

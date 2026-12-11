@@ -68,7 +68,7 @@ export default function CommercialStep() {
                 <TextInput value={charge.description} onChange={(e) => updateCharge(charge.id, { description: e.target.value })} placeholder="Description" className="flex-1" />
                 <div className="flex items-center gap-2">
                   <TextInput type="number" value={charge.amount} onChange={(e) => updateCharge(charge.id, { amount: Number(e.target.value) })} className="w-full sm:w-40 text-right" />
-                  <button onClick={() => deleteCharge(charge.id)} className="p-2 text-[var(--danger)] hover:bg-[var(--danger-soft)] rounded flex-shrink-0"><Trash2 className="w-4 h-4" /></button>
+                  <button aria-label="Delete charge" onClick={() => deleteCharge(charge.id)} className="p-2 text-[var(--danger)] hover:bg-[var(--danger-soft)] rounded flex-shrink-0"><Trash2 className="w-4 h-4" /></button>
                 </div>
               </div>
             ))}

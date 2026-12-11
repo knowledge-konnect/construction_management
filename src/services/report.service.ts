@@ -42,6 +42,7 @@ export interface DashboardProjectSummary {
     businessModel: string | null;
     contractValue: number;
     projectedSalesValue: number;
+    landCost: number;
     projectBudget: number;
     expectedEndDate: string | null;
     billed: number;
@@ -68,6 +69,15 @@ export interface PendingSupplierPayment {
     outstanding: number;
     dueDate: string | null;
     isOverdue: boolean;
+}
+
+export interface DashboardStage {
+    id: string;
+    projectId: string;
+    name: string;
+    status: 'pending' | 'in_progress' | 'completed' | 'on_hold' | 'skipped';
+    sequenceNumber: number;
+    completionPercentage: number;
 }
 
 export interface DashboardV2Response {
@@ -174,6 +184,158 @@ export interface CollectionReportRow {
     voided_at?: string | null;
 }
 
+export interface DashboardBookingReceipt {
+    id: string;
+    projectId: string | null;
+    projectName: string | null;
+    receiptNumber: string;
+    buyerName: string;
+    bookingStatus: string;
+    occurredOn: string | null;
+    agreementValue: number;
+    paidAmount: number;
+    outstandingAmount: number;
+}
+
+export interface DashboardFullResponse {
+    dashboard: DashboardReport;
+    projectProgress: ProjectProgressSummary[];
+    projectStages?: DashboardStage[];
+    pendingSupplierPayments: PendingSupplierPayment[];
+    bookingReceipts: DashboardBookingReceipt[];
+    monthly: MonthlyFinancialEntry[];
+    monthlySummary: {
+        totalBilled: number;
+        totalCollected: number;
+        totalExpenses: number;
+        totalOutstanding: number;
+        netCashFlow: number;
+    };
+    projects: Array<{
+        id: string;
+        name: string;
+        status: string;
+        projectNumber: string | null;
+        businessModel: string | null;
+        contractAmount: number;
+        projectedSalesValue: number;
+        landCost: number;
+        budgetAmount: number | null;
+        startDate: string | null;
+        expectedEndDate: string | null;
+        developmentArrangement: string | null;
+        projectTypeSnapshot: string | null;
+    }>;
+}
+
+export interface InvestorContributionRow {
+    id: string;
+    investorId: string;
+    projectId: string | null;
+    projectName: string | null;
+    investorName: string;
+    amount: number;
+    contributionDate: string | null;
+    referenceNumber: string | null;
+    notes: string | null;
+    createdAt: string | null;
+}
+
+export async function getDashboardFull(projectId?: string): Promise<DashboardFullResponse | null> {
+    const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    const full = await apiGet<DashboardFullResponse>(`/api/reports/dashboard-full${query}`);
+    if (!full.error && full.data?.dashboard) {
+        return full.data;
+    }
+
+    // Fall back for deployments that still serve the existing dashboard/v2 routes.
+    // This keeps the dashboard functional while the merged endpoint is unavailable
+    // or while frontend and backend versions are temporarily out of sync.
+    const v2 = await apiGet<DashboardV2Response>(`/api/reports/dashboard-v2${query}`);
+    if (!v2.error && v2.data?.dashboard) {
+        const dashboard = v2.data.dashboard;
+        const progressById = new Map((v2.data.projectProgress ?? []).map((row) => [row.projectId, row]));
+        return {
+            dashboard,
+            projectProgress: v2.data.projectProgress ?? [],
+            pendingSupplierPayments: v2.data.pendingSupplierPayments ?? [],
+            bookingReceipts: [],
+            monthly: [],
+            monthlySummary: {
+                totalBilled: dashboard.totalBilled,
+                totalCollected: dashboard.totalCollected,
+                totalExpenses: dashboard.totalExpenses,
+                totalOutstanding: dashboard.totalOutstanding,
+                netCashFlow: dashboard.netCashFlow,
+            },
+            projects: (dashboard.projectSummaries ?? []).map((summary) => {
+                const progress = progressById.get(summary.projectId);
+                return {
+                    id: summary.projectId,
+                    name: summary.projectName,
+                    status: summary.status,
+                    projectNumber: null,
+                    businessModel: summary.businessModel,
+                    contractAmount: summary.contractValue,
+                    projectedSalesValue: summary.projectedSalesValue,
+                    landCost: 0,
+                    budgetAmount: summary.projectBudget,
+                    startDate: null,
+                    expectedEndDate: progress?.expectedEndDate ?? summary.expectedEndDate,
+                    developmentArrangement: null,
+                    projectTypeSnapshot: null,
+                };
+            }),
+        };
+    }
+
+    const basic = await apiGet<{ dashboard: DashboardReport }>(`/api/reports/dashboard${query}`);
+    if (!basic.error && basic.data?.dashboard) {
+        const dashboard = basic.data.dashboard;
+        return {
+            dashboard,
+            projectProgress: [],
+            pendingSupplierPayments: [],
+            bookingReceipts: [],
+            monthly: [],
+            monthlySummary: {
+                totalBilled: dashboard.totalBilled,
+                totalCollected: dashboard.totalCollected,
+                totalExpenses: dashboard.totalExpenses,
+                totalOutstanding: dashboard.totalOutstanding,
+                netCashFlow: dashboard.netCashFlow,
+            },
+            projects: (dashboard.projectSummaries ?? []).map((summary) => ({
+                id: summary.projectId,
+                name: summary.projectName,
+                status: summary.status,
+                projectNumber: null,
+                businessModel: summary.businessModel,
+                contractAmount: summary.contractValue,
+                projectedSalesValue: summary.projectedSalesValue,
+                landCost: 0,
+                budgetAmount: summary.projectBudget,
+                startDate: null,
+                expectedEndDate: summary.expectedEndDate,
+                developmentArrangement: null,
+                projectTypeSnapshot: null,
+            })),
+        };
+    }
+
+    console.warn('Failed to load full, v2, or basic dashboard report', full.error, v2.error, basic.error);
+    return null;
+}
+
+export async function getAllInvestorContributions(): Promise<InvestorContributionRow[]> {
+    const { data, error } = await apiGet<{ contributions?: InvestorContributionRow[] }>('/api/investor-contributions/all');
+    if (error || !Array.isArray(data?.contributions)) {
+        console.warn('Failed to load investor contributions', error);
+        return [];
+    }
+    return data.contributions;
+}
+
 function buildQuery(filters?: ReportFilters): string {
     if (!filters) return '';
     const params = new URLSearchParams();
@@ -270,7 +432,7 @@ export async function getSupplierOutstandingReport(projectId?: string): Promise<
     return { outstanding: data.outstanding ?? [], totalOutstanding: Number(data.totalOutstanding ?? 0) };
 }
 
-export async function getProjectFinancials(projectId: string): Promise<{ contractValue: number; projectBudget: number; actualCost: number; customerCollections: number; investorContributions: number; expectedProjectMargin: number | null; cashBasedProfitLoss: number; budgetRemaining: number; budgetUtilization: number; netCashFlow: number } | null> {
+export async function getProjectFinancials(projectId: string): Promise<{ contractValue: number; projectBudget: number; actualCost: number; customerCollections: number; projectReceiptCollections: number; bookingReceiptCollections: number; bookingReceiptOutstanding: number; supplierPayments: number; supplierOutstanding: number; investorContributions: number; expectedProjectMargin: number | null; cashBasedProfitLoss: number; budgetRemaining: number; budgetUtilization: number; netCashFlow: number } | null> {
     const { data, error } = await apiGet<{ summary?: any }>(`/api/reports/project-financials?projectId=${encodeURIComponent(projectId)}`);
     if (error || !data?.summary) {
         console.warn('Failed to load project financial report', error);
@@ -281,6 +443,11 @@ export async function getProjectFinancials(projectId: string): Promise<{ contrac
         projectBudget: Number(data.summary.projectBudget ?? 0),
         actualCost: Number(data.summary.actualCost ?? 0),
         customerCollections: Number(data.summary.customerCollections ?? 0),
+        projectReceiptCollections: Number(data.summary.projectReceiptCollections ?? 0),
+        bookingReceiptCollections: Number(data.summary.bookingReceiptCollections ?? 0),
+        bookingReceiptOutstanding: Number(data.summary.bookingReceiptOutstanding ?? 0),
+        supplierPayments: Number(data.summary.supplierPayments ?? 0),
+        supplierOutstanding: Number(data.summary.supplierOutstanding ?? 0),
         investorContributions: Number(data.summary.investorContributions ?? 0),
         expectedProjectMargin: data.summary.expectedProjectMargin == null ? null : Number(data.summary.expectedProjectMargin),
         cashBasedProfitLoss: Number(data.summary.cashBasedProfitLoss ?? 0),

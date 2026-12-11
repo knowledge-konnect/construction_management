@@ -1,13 +1,13 @@
 // Centralized application constants — simplified for MVP.
 
 export const STORAGE_KEYS = {
-  settings: 'sopan.settings',
-  quotations: 'sopan.quotations',
-  templates: 'sopan.templates',
-  quotationSequence: 'sopan.quotationSequence',
-  questionnaires: 'sopan.questionnaires',
-  flatBillings: 'sopan.flatBillings',
-  flatBillingSequence: 'sopan.flatBillingSequence',
+  settings: 'builderdocs.settings',
+  quotations: 'builderdocs.quotations',
+  templates: 'builderdocs.templates',
+  quotationSequence: 'builderdocs.quotationSequence',
+  questionnaires: 'builderdocs.questionnaires',
+  flatBillings: 'builderdocs.flatBillings',
+  flatBillingSequence: 'builderdocs.flatBillingSequence',
 } as const;
 
 export const DEFAULT_BOQ_SECTIONS = [

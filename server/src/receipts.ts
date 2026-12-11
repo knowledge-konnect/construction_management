@@ -1,4 +1,5 @@
 import { supabaseAdmin } from './auth.js';
+import { pageBounds, type PageRequest } from './pagination.js';
 import { mapReceiptAllocationResult } from './receiptAllocationResult.js';
 
 export type ReceiptPaymentMethod = 'cash' | 'upi' | 'bank_transfer' | 'cheque' | 'other';
@@ -99,6 +100,25 @@ async function getReceiptAllocatedAmount(receiptId: string): Promise<number> {
     return (data ?? []).reduce((sum, row) => sum + parseNumber(row?.allocated_amount ?? 0, 0), 0);
 }
 
+/** Allocated totals for many receipts in a few queries (replaces one query per receipt). */
+async function getReceiptAllocatedAmounts(receiptIds: string[]): Promise<Map<string, number>> {
+    const totals = new Map<string, number>();
+    const CHUNK = 200;
+    for (let i = 0; i < receiptIds.length; i += CHUNK) {
+        const chunk = receiptIds.slice(i, i + CHUNK);
+        const { data, error } = await supabaseAdmin
+            .from('payment_allocations')
+            .select('receipt_id, allocated_amount')
+            .in('receipt_id', chunk);
+        if (error) throw error;
+        for (const row of data ?? []) {
+            const key = String(row.receipt_id);
+            totals.set(key, (totals.get(key) ?? 0) + parseNumber(row?.allocated_amount ?? 0, 0));
+        }
+    }
+    return totals;
+}
+
 async function getInvoiceAllocatedAmount(invoiceId: string): Promise<number> {
     const { data, error } = await supabaseAdmin
         .from('payment_allocations')
@@ -166,12 +186,17 @@ function mapAllocationRow(row: any) {
     };
 }
 
-export async function listReceiptsForCompany(companyId: string, filters: { projectId?: string | null; customerId?: string | null } = {}) {
+export async function listReceiptsForCompany(
+    companyId: string,
+    filters: { projectId?: string | null; customerId?: string | null } = {},
+    paging?: PageRequest | null,
+) {
     let query = supabaseAdmin
         .from('project_receipts')
-        .select('*')
+        .select('*', paging ? { count: 'exact' } : undefined)
         .eq('company_id', companyId)
-        .order('received_date', { ascending: false });
+        .order('received_date', { ascending: false })
+        .order('id', { ascending: true });
 
     if (filters.projectId) {
         query = query.eq('project_id', filters.projectId);
@@ -183,21 +208,28 @@ export async function listReceiptsForCompany(companyId: string, filters: { proje
         query = query.eq('customer_id', filters.customerId);
     }
 
-    const { data, error } = await query;
+    if (paging) {
+        const { from, to } = pageBounds(paging);
+        query = query.range(from, to);
+    }
+
+    const { data, error, count } = await query;
     if (error) throw error;
+    if (paging) paging.total = count ?? 0;
 
     const rows = data ?? [];
-    const relationsById = await getReceiptRelations(rows);
-    const mapped = await Promise.all(rows.map(async (row: any) => {
-        const allocatedAmount = await getReceiptAllocatedAmount(row.id);
+    const [relationsById, allocatedById] = await Promise.all([
+        getReceiptRelations(rows),
+        getReceiptAllocatedAmounts(rows.map((row: any) => String(row.id))),
+    ]);
+    return rows.map((row: any) => {
+        const allocatedAmount = allocatedById.get(String(row.id)) ?? 0;
         return {
             ...mapReceiptRow(row, relationsById.get(row.id)),
             allocatedAmount: roundCurrency(allocatedAmount),
             unallocatedAmount: roundCurrency(Math.max(0, Number(row.amount ?? 0) - allocatedAmount)),
         };
-    }));
-
-    return mapped;
+    });
 }
 
 export async function getReceiptRowById(id: string) {
@@ -392,9 +424,12 @@ export async function deleteReceiptRow(id: string, companyId: string) {
         throw err;
     }
 
+    // Soft-void: set voided_at so the record remains in history.
+    // A hard DELETE was used here previously, which permanently erased financial records.
+    // The record is excluded from all financial totals via WHERE voided_at IS NULL filters.
     const { error } = await supabaseAdmin
         .from('project_receipts')
-        .delete()
+        .update({ voided_at: new Date().toISOString() })
         .eq('id', id);
 
     if (error) throw error;

@@ -1,5 +1,5 @@
 {
-  "name": "vite-react-typescript-starter",
+  "name": "builderdocs",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,7 +10,12 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "backend:dev": "cd server && npm run dev",
-    "backend:start": "cd server && npm run start"
+    "backend:build": "cd server && npm run build",
+    "backend:start": "cd server && npm run start",
+    "test": "tsx --import ./tests/setup-env.ts --test tests/*.test.ts",
+    "typecheck:server": "tsc --noEmit -p server/tsconfig.json",
+    "check": "npm run typecheck && npm run typecheck:server && npm test",
+    "migrate": "node server/scripts/migrate.cjs"
   },
   "dependencies": {
     "jspdf": "^4.2.1",

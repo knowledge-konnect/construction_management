@@ -21,3 +21,9 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Scratch / generated files
+out/
+.tmp_*
+server/schema_openapi*.json
+server/temp_*
