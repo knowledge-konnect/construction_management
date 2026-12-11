@@ -1577,38 +1577,22 @@ export function ProjectDetailPage() {
                             <h1 className="text-[28px] font-bold tracking-[-0.04em] text-[var(--text)] sm:text-[2rem]">{project.name}</h1>
                             <StatusPill label={statusLabelMap[project.status] ?? project.status} tone={statusToneMap[project.status] ?? 'neutral'} />
                         </div>
-                        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                            <div className="rounded-2xl border border-[var(--border)] bg-white/75 px-3 py-2.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Project Number</p>
-                                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{project.projectNumber || 'Project number pending'}</p>
+                        <div className="mt-4 grid gap-x-6 gap-y-3 border-t border-[var(--border)] pt-4 sm:grid-cols-2 lg:grid-cols-4">
+                            <div className="min-w-0">
+                                <p className="text-xs font-medium text-[var(--text-muted)]">Project number</p>
+                                <p className="mt-1 text-sm font-semibold text-[var(--text)]">{project.projectNumber || 'Pending'}</p>
                             </div>
-                            <div className="rounded-2xl border border-[var(--border)] bg-white/75 px-3 py-2.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Project Category</p>
-                                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{project.projectTypeSnapshot || 'Project category pending'}</p>
+                            <div className="min-w-0">
+                                <p className="text-xs font-medium text-[var(--text-muted)]">Business type</p>
+                                <p className="mt-1 text-sm font-semibold text-[var(--text)]">{businessTypeLabel}</p>
                             </div>
-                            <div className="rounded-2xl border border-[var(--border)] bg-white/75 px-3 py-2.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Business Type</p>
-                                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{businessTypeLabel}</p>
+                            <div className="min-w-0">
+                                <p className="text-xs font-medium text-[var(--text-muted)]">Location</p>
+                                <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]"><MapPin className="h-3.5 w-3.5 text-[var(--text-muted)]" /> {summary.location}</p>
                             </div>
-                            {project.businessModel === 'property_development' ? (
-                                <div className="rounded-2xl border border-[var(--border)] bg-white/75 px-3 py-2.5">
-                                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Development Arrangement</p>
-                                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text)]">
-                                        {project.developmentArrangement === 'joint_development' ? 'Joint Development' : 'Self'}
-                                    </p>
-                                </div>
-                            ) : null}
-                            <div className="rounded-2xl border border-[var(--border)] bg-white/75 px-3 py-2.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Location</p>
-                                <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]"><MapPin className="h-3.5 w-3.5 text-[var(--text-muted)]" /> {summary.location}</p>
-                            </div>
-                            <div className="rounded-2xl border border-[var(--border)] bg-white/75 px-3 py-2.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Start Date</p>
-                                <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]"><CalendarClock className="h-3.5 w-3.5 text-[var(--text-muted)]" /> {summary.startDate}</p>
-                            </div>
-                            <div className="rounded-2xl border border-[var(--border)] bg-white/75 px-3 py-2.5 lg:col-span-1 xl:col-span-1">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Expected Completion</p>
-                                <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]"><CalendarClock className="h-3.5 w-3.5 text-[var(--text-muted)]" /> {summary.expectedCompletionDate}</p>
+                            <div className="min-w-0">
+                                <p className="text-xs font-medium text-[var(--text-muted)]">Expected completion</p>
+                                <p className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]"><CalendarClock className="h-3.5 w-3.5 text-[var(--text-muted)]" /> {summary.expectedCompletionDate}</p>
                             </div>
                         </div>
                     </div>

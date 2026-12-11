@@ -1,3 +1,4 @@
+import { applyTotalCountHeader, parsePageRequest } from '../pagination.js';
 import type { FastifyInstance } from 'fastify';
 import {
     authorizeCompany,
@@ -23,10 +24,12 @@ export function registerReceiptRoutes(app: FastifyInstance) {
 
         const { projectId, customerId } = request.query as { projectId?: string; customerId?: string };
         try {
+            const paging = parsePageRequest(request.query);
             const receipts = await listReceiptsForCompany(membership.companyId, {
                 projectId: projectId && projectId !== 'null' ? projectId : null,
                 customerId: customerId && customerId !== 'null' ? customerId : null,
-            });
+            }, paging);
+            applyTotalCountHeader(reply, paging);
             return reply.send({ receipts });
         } catch (err: any) {
             app.log.error(err, 'Failed to list receipts');

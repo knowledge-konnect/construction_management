@@ -30,17 +30,19 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
     const [company, setCompany] = useState<CompanyRecord | null>(null);
     const [loading, setLoading] = useState(true);
 
+    const userId = user?.id ?? null;
+
     const loadCompany = useCallback(async () => {
-        if (!user) {
+        if (!userId) {
             setCompany(null);
             setLoading(false);
             return;
         }
         setLoading(true);
-        const companyRecord = await getCompanyByUserId(user.id);
+        const companyRecord = await getCompanyByUserId(userId);
         setCompany(companyRecord);
         setLoading(false);
-    }, [user]);
+    }, [userId]); // stable string dependency — prevents re-fetch on every user object re-render
 
     useEffect(() => {
         void loadCompany();
@@ -48,15 +50,15 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
 
     const createCompany = useCallback(
         async (settings: CompanySettings) => {
-            if (!user) return false;
-            const created = await createCompanyService(user.id, settings);
+            if (!userId) return false;
+            const created = await createCompanyService(userId, settings);
             if (created) {
                 setCompany(created);
                 return true;
             }
             return false;
         },
-        [user],
+        [userId],
     );
 
     const updateSettings = useCallback(

@@ -106,7 +106,7 @@ export class QuotationLimitReachedError extends Error {
     statusCode = 403;
     code = 'QUOTATION_LIMIT_REACHED';
     constructor() {
-        super('You\u2019ve reached your 3 quotation limit for this month. Upgrade to SOPAN for unlimited quotations.');
+        super(`You\u2019ve reached your ${FREE_MONTHLY_QUOTATION_LIMIT} quotation limit for this month. Paid plans with unlimited quotations are coming soon.`);
     }
 }
 
@@ -302,39 +302,94 @@ export function verifyRazorpaySignature(orderId: string, paymentId: string, sign
     return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/** Adds one billing period (calendar month or year) to a date. */
+export function nextPeriodEnd(from: Date, billingCycle: BillingCycle): Date {
+    const next = new Date(from.getTime());
+    if (billingCycle === 'yearly') next.setUTCFullYear(next.getUTCFullYear() + 1);
+    else next.setUTCMonth(next.getUTCMonth() + 1);
+    return next;
+}
+
+/** Looks up an order we created. Returns null for an order we have no record of. */
+export async function getPaymentOrder(razorpayOrderId: string): Promise<{ company_id: string; status: string; billing_cycle: BillingCycle; amount_paise: number } | null> {
+    const { data, error } = await supabaseAdmin
+        .from('subscription_payments')
+        .select('company_id, status, billing_cycle, amount_paise')
+        .eq('razorpay_order_id', razorpayOrderId)
+        .maybeSingle();
+    if (error) throw error;
+    return (data as any) ?? null;
+}
+
 /**
- * Called ONLY after verifyRazorpaySignature() has returned true. Marks the
- * matching subscription_payments row 'paid' and activates the company's
- * subscription for the billing cycle purchased — this is the single place
- * a company's plan actually changes from 'free' to 'paid'.
+ * Called ONLY after the payment signature (or webhook signature) has been
+ * verified. Activates the plan for a payment exactly once:
+ *  - the billing cycle comes from the order WE stored, never from the caller,
+ *    so a monthly payment can't be passed off as a yearly one;
+ *  - the order is claimed with a conditional update (status 'created' -> 'paid'),
+ *    so replaying the same payment, or the browser callback and the webhook
+ *    arriving together, can only ever extend the plan once;
+ *  - renewing before expiry adds a period on top of the remaining time.
+ * Returns true if this call activated the plan, false if the order was
+ * unknown, belongs to another company, or was already applied.
  */
 export async function applySuccessfulPayment(
     companyId: string,
-    billingCycle: BillingCycle,
     razorpayOrderId: string,
     razorpayPaymentId: string,
-): Promise<void> {
-    const { error: paymentError } = await supabaseAdmin
+): Promise<boolean> {
+    const { data: claimed, error: claimError } = await supabaseAdmin
         .from('subscription_payments')
         .update({ status: 'paid', razorpay_payment_id: razorpayPaymentId })
         .eq('razorpay_order_id', razorpayOrderId)
-        .eq('company_id', companyId);
-    if (paymentError) throw paymentError;
+        .eq('company_id', companyId)
+        .eq('status', 'created')
+        .select('billing_cycle')
+        .maybeSingle();
+    if (claimError) throw claimError;
+    if (!claimed) return false;
 
-    const periodMs = billingCycle === 'yearly' ? 365 * 24 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000;
-    const currentPeriodEnd = new Date(Date.now() + periodMs).toISOString();
+    const billingCycle = claimed.billing_cycle as BillingCycle;
 
-    const { error } = await supabaseAdmin.from('company_subscriptions').upsert(
-        {
-            company_id: companyId,
-            plan: 'paid',
-            billing_cycle: billingCycle,
-            status: 'active',
-            current_period_end: currentPeriodEnd,
-        },
-        { onConflict: 'company_id' },
-    );
-    if (error) throw error;
+    try {
+        const { data: current, error: readError } = await supabaseAdmin
+            .from('company_subscriptions')
+            .select('plan, status, current_period_end')
+            .eq('company_id', companyId)
+            .maybeSingle();
+        if (readError) throw readError;
+
+        const now = new Date();
+        const stillPaid =
+            current?.plan === 'paid' &&
+            current?.status === 'active' &&
+            current.current_period_end &&
+            new Date(current.current_period_end).getTime() > now.getTime();
+        const base = stillPaid ? new Date(current!.current_period_end as string) : now;
+
+        const { error } = await supabaseAdmin.from('company_subscriptions').upsert(
+            {
+                company_id: companyId,
+                plan: 'paid',
+                billing_cycle: billingCycle,
+                status: 'active',
+                current_period_end: nextPeriodEnd(base, billingCycle).toISOString(),
+            },
+            { onConflict: 'company_id' },
+        );
+        if (error) throw error;
+    } catch (err) {
+        // The customer has paid but the plan was not applied: release the claim so a
+        // retry (the browser callback again, or Razorpay's webhook retry) can apply it.
+        await supabaseAdmin
+            .from('subscription_payments')
+            .update({ status: 'created', razorpay_payment_id: null })
+            .eq('razorpay_order_id', razorpayOrderId)
+            .eq('company_id', companyId);
+        throw err;
+    }
+
+    return true;
 }
 
 /**
@@ -361,21 +416,18 @@ export function verifyRazorpayWebhookSignature(rawBody: Buffer, signature: strin
  * payment, the webhook arrives first, or Razorpay retries the webhook
  * delivery.
  */
-export async function confirmPaymentFromWebhook(razorpayOrderId: string, razorpayPaymentId: string): Promise<void> {
-    const { data: payment, error } = await supabaseAdmin
-        .from('subscription_payments')
-        .select('company_id, billing_cycle, status')
-        .eq('razorpay_order_id', razorpayOrderId)
-        .maybeSingle();
-    if (error) throw error;
+export async function confirmPaymentFromWebhook(razorpayOrderId: string, razorpayPaymentId: string, paidAmountPaise?: number): Promise<void> {
+    const order = await getPaymentOrder(razorpayOrderId);
 
     // An order we have no record of creating — ignore rather than throw, so
     // an unrelated/test webhook event can't cause Razorpay retry-storms.
-    if (!payment) return;
+    if (!order) return;
     // Already applied (the Checkout callback got there first) — no-op.
-    if (payment.status === 'paid') return;
+    if (order.status === 'paid') return;
+    // The amount actually paid must match the amount we asked for.
+    if (typeof paidAmountPaise === 'number' && paidAmountPaise !== order.amount_paise) return;
 
-    await applySuccessfulPayment(payment.company_id, payment.billing_cycle as BillingCycle, razorpayOrderId, razorpayPaymentId);
+    await applySuccessfulPayment(order.company_id, razorpayOrderId, razorpayPaymentId);
 }
 
 /**

@@ -65,9 +65,9 @@ export default function PaymentStep() {
                       <td className="px-3 py-2 text-right font-medium text-[var(--primary)]">{formatINR(calcPaymentAmount(stage, commercial.grandTotal))}</td>
                       <td className="px-3 py-2"><input value={stage.notes} onChange={(e) => updateStage(stage.id, { notes: e.target.value })} placeholder="Optional" className="w-full px-2 py-1 text-sm border border-[var(--border)] rounded focus:outline-none focus:ring-1 focus:ring-[var(--ring)]" /></td>
                       <td className="px-3 py-2"><div className="flex items-center justify-center gap-0.5">
-                        <button onClick={() => moveStage(stage.id, -1)} disabled={idx === 0} className="p-1 text-slate-400 disabled:opacity-30"><ChevronUp className="w-4 h-4" /></button>
-                        <button onClick={() => moveStage(stage.id, 1)} disabled={idx === q.paymentSchedule.length - 1} className="p-1 text-slate-400 disabled:opacity-30"><ChevronDown className="w-4 h-4" /></button>
-                        <button onClick={() => deleteStage(stage.id)} className="p-1 text-red-400 hover:text-[var(--danger-fg)]"><Trash2 className="w-4 h-4" /></button>
+                        <button aria-label="Move stage up" onClick={() => moveStage(stage.id, -1)} disabled={idx === 0} className="p-1 text-slate-400 disabled:opacity-30"><ChevronUp className="w-4 h-4" /></button>
+                        <button aria-label="Move stage down" onClick={() => moveStage(stage.id, 1)} disabled={idx === q.paymentSchedule.length - 1} className="p-1 text-slate-400 disabled:opacity-30"><ChevronDown className="w-4 h-4" /></button>
+                        <button aria-label="Delete stage" onClick={() => deleteStage(stage.id)} className="p-1 text-red-400 hover:text-[var(--danger-fg)]"><Trash2 className="w-4 h-4" /></button>
                       </div></td>
                     </tr>
                   ))}

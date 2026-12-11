@@ -1,0 +1,99 @@
+import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
+import type { ServiceResult } from '@/services/serviceResult';
+import { toServiceResult } from '@/services/serviceResult';
+import { normalizeReceiptPaymentMethod } from './shared';
+import { ProjectExpensePaymentRecord, ProjectReceiptPaymentMethod } from './types';
+
+export function mapExpensePaymentRow(row: any): ProjectExpensePaymentRecord {
+    return {
+        id: row.id,
+        projectExpenseId: row.project_expense_id,
+        amount: Number(row.amount ?? 0),
+        paymentDate: row.payment_date ?? null,
+        paymentMethodId: row.payment_method_id ?? null,
+        paymentMethod: normalizeReceiptPaymentMethod(row.payment_method),
+        referenceNumber: row.reference_number ?? null,
+        notes: row.notes ?? null,
+        voidedAt: row.voided_at ?? null,
+        createdAt: row.created_at ?? undefined,
+        updatedAt: row.updated_at ?? undefined,
+    };
+}
+export async function listProjectExpensePayments(projectExpenseId: string): Promise<ProjectExpensePaymentRecord[]> {
+    const { data, error } = await apiGet<{ payments?: any[] }>(`/api/project-expense-payments?projectExpenseId=${encodeURIComponent(projectExpenseId)}`);
+    if (error || !data?.payments) {
+        console.warn('Failed to load project expense payments', error);
+        return [];
+    }
+    return data.payments.map(mapExpensePaymentRow);
+}
+export async function createProjectExpensePaymentResult(input: {
+    projectExpenseId: string;
+    amount: number;
+    paymentDate?: string | null;
+    paymentMethodId?: string | null;
+    paymentMethod?: ProjectReceiptPaymentMethod;
+    referenceNumber?: string | null;
+    notes?: string | null;
+}): Promise<ServiceResult<ProjectExpensePaymentRecord>> {
+    const base = toServiceResult(await apiPost<{ payment?: any }>('/api/project-expense-payments', {
+        payment: {
+            projectExpenseId: input.projectExpenseId,
+            amount: Number(input.amount ?? 0),
+            paymentDate: input.paymentDate ?? null,
+            paymentMethodId: input.paymentMethodId ?? null,
+            paymentMethod: input.paymentMethod ?? 'cash',
+            referenceNumber: input.referenceNumber ?? null,
+            notes: input.notes ?? null,
+        },
+    }));
+
+    if (!base.ok || !base.data?.payment) {
+        console.warn('Failed to create project expense payment', base.ok ? undefined : base.error);
+        return {
+            ok: false,
+            error: base.ok ? 'We could not record this supplier payment right now. Please try again.' : base.error,
+            status: base.status,
+        };
+    }
+
+    return { ok: true, data: mapExpensePaymentRow(base.data.payment), status: base.status };
+}
+export async function createProjectExpensePayment(input: {
+    projectExpenseId: string;
+    amount: number;
+    paymentDate?: string | null;
+    paymentMethodId?: string | null;
+    paymentMethod?: ProjectReceiptPaymentMethod;
+    referenceNumber?: string | null;
+    notes?: string | null;
+}): Promise<ProjectExpensePaymentRecord | null> {
+    const result = await createProjectExpensePaymentResult(input);
+    return result.ok ? result.data : null;
+}
+export async function updateProjectExpensePayment(id: string, input: Partial<ProjectExpensePaymentRecord>): Promise<ProjectExpensePaymentRecord | null> {
+    const { data, error } = await apiPut<{ payment?: any }>(`/api/project-expense-payments/${id}`, {
+        payment: {
+            amount: input.amount,
+            paymentDate: input.paymentDate,
+            paymentMethodId: input.paymentMethodId,
+            paymentMethod: input.paymentMethod,
+            referenceNumber: input.referenceNumber,
+            notes: input.notes,
+        },
+    });
+
+    if (error || !data?.payment) {
+        console.warn('Failed to update project expense payment', error);
+        return null;
+    }
+    return mapExpensePaymentRow(data.payment);
+}
+export async function deleteProjectExpensePayment(id: string): Promise<boolean> {
+    const { error } = await apiDelete<{ ok: boolean }>(`/api/project-expense-payments/${id}`);
+    if (error) {
+        console.warn('Failed to delete project expense payment', error);
+        return false;
+    }
+    return true;
+}

@@ -1,4 +1,5 @@
 ﻿import ConfirmDialog from '@/components/ConfirmDialog';
+import { MaskedPrice } from '@/components/ui/MaskedPrice';
 import { AppButton, PageHeader, PremiumCard } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
@@ -108,15 +109,15 @@ export default function BillingPage() {
         ) : (
           <p className="text-sm text-[var(--text-muted)]">
             {sub ? `${sub.used} of ${sub.limit} quotations used this month.` : 'Up to 3 quotations per month.'}
-            {' '}Upgrade for unlimited quotations.
+            {' '}Paid plans with unlimited quotations are coming soon.
           </p>
         )}
       </PremiumCard>
 
       {!isPaid && (
         <div className="rounded-2xl border border-[var(--info-border)] bg-[#F5F8FF] p-6 shadow-[0_6px_18px_rgba(15,23,42,0.03)]">
-          <h2 className="text-base font-semibold text-[var(--text)] mb-1">Upgrade to BuilderDocs</h2>
-          <p className="text-sm text-[var(--text-muted)] mb-5">One plan. All features. No complicated tiers.</p>
+          <h2 className="text-base font-semibold text-[var(--text)] mb-1">BuilderDocs Pro is coming soon</h2>
+          <p className="text-sm text-[var(--text-muted)] mb-5">The price will be revealed soon.</p>
           <ul className="space-y-2 mb-6">
             {PAID_FEATURES.map((f) => (
               <li key={f} className="flex items-center gap-2.5 text-sm text-[var(--text-secondary)]">
@@ -129,11 +130,12 @@ export default function BillingPage() {
             <p className="text-sm text-slate-400">Only a company owner or admin can upgrade billing.</p>
           ) : (
             <div className="flex flex-col gap-3 sm:flex-row">
-              <AppButton onClick={() => handleUpgrade('monthly')} disabled={busy !== null} className="flex-1 justify-center">
-                <CreditCard className="h-4 w-4" /> {busy === 'monthly' ? 'Opening…' : '₹499 / month'}
+              {/* Upgrades are switched off until paid plans launch. Remove `disabled` on both buttons to turn them back on. */}
+              <AppButton onClick={() => handleUpgrade('monthly')} disabled className="flex-1 justify-center">
+                <CreditCard className="h-4 w-4" /> {busy === 'monthly' ? 'Opening…' : <><MaskedPrice /> / month</>}
               </AppButton>
-              <AppButton variant="secondary" onClick={() => handleUpgrade('yearly')} disabled={busy !== null} className="flex-1 justify-center border-[var(--info-border)] bg-[var(--primary-soft)] text-[var(--primary)] hover:bg-[var(--primary-soft)]">
-                <CreditCard className="h-4 w-4" /> {busy === 'yearly' ? 'Opening…' : '₹4,999 / year'}
+              <AppButton variant="secondary" onClick={() => handleUpgrade('yearly')} disabled className="flex-1 justify-center border-[var(--info-border)] bg-[var(--primary-soft)] text-[var(--primary)] hover:bg-[var(--primary-soft)]">
+                <CreditCard className="h-4 w-4" /> {busy === 'yearly' ? 'Opening…' : <><MaskedPrice pattern="✕,✕✕✕" /> / year</>}
               </AppButton>
             </div>
           )}

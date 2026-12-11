@@ -1,4 +1,5 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
+import { ProjectInvestorsPanel } from '@/components/projects/tabs/ProjectInvestorsPanel';
 import DataTable, { CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, EmptyState, Modal, PremiumCard, SkeletonRow, StatusPill } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
@@ -13,51 +14,39 @@ import { listParties, type PartyRecord } from '@/services/party.service';
 import { getProject, type ProjectRecord } from '@/services/project.service';
 import {
     cancelPurchaseOrder,
-    createInvestorContribution,
     createMaterialReceipt,
     createProjectAttachment,
     createProjectClientAccessResult,
     createProjectExpense,
-    createProjectInvestorResult,
     createProjectProgressUpdate,
     createProjectReceipt,
     createProjectStage,
     createPurchaseOrder,
-    deleteInvestorContribution,
     deleteMaterialReceipt,
     deleteProjectAttachment,
     deleteProjectExpense,
-    deleteProjectInvestor,
-    deleteProjectInvestorResult,
     deleteProjectProgressUpdate,
     deleteProjectReceipt,
     deleteProjectStage,
-    listInvestorContributions,
     listMaterialReceipts,
     listProjectAttachments,
     listProjectClientAccess,
-    listProjectExpensePayments,
     listProjectExpenses,
-    listProjectInvestors,
     listProjectProgressUpdates,
     listProjectReceipts,
     listProjectStages,
     listPurchaseOrdersForProject,
     revokeProjectClientAccessResult,
-    updateInvestorContribution,
     updateProjectExpense,
-    updateProjectInvestor,
     updateProjectProgressUpdate,
     updateProjectReceipt,
     updateProjectStage,
     updatePurchaseOrderStatus,
-    type InvestorContributionRecord,
     type MaterialReceiptRecord,
     type ProjectAttachmentRecord,
     type ProjectClientAccessRecord,
     type ProjectExpenseRecord,
     type ProjectExpenseStatus,
-    type ProjectInvestorRecord,
     type ProjectProgressUpdateRecord,
     type ProjectProgressVisibility,
     type ProjectReceiptPaymentMethod,
@@ -76,7 +65,8 @@ import {
     type ProjectUnitStatus,
     type ProjectUnitSummary,
 } from '@/services/projectUnit.service';
-import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Link2, MessageCircle, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { getProjectFinancials } from '@/services/report.service';
+import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Link2, MessageCircle, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 const stageStatuses: ProjectStageStatus[] = ['pending', 'in_progress', 'completed', 'on_hold', 'skipped'];
@@ -354,25 +344,11 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
     const kpiCards = useMemo(() => {
         switch (project.businessModel) {
             case 'property_development': {
-                const commonPropertyCards = [
-                    { label: 'Total Project Flats', value: formatCountValue(project.totalProjectFlats), tone: 'Projected baseline' },
-                    { label: 'Estimated Construction Cost', value: project.budgetAmount == null ? 'N/A' : formatCurrencyValue(project.budgetAmount), tone: 'Projected' },
-                    { label: 'Projected Profit', value: projectedProfit === null ? 'N/A' : formatCurrencyValue(projectedProfit), tone: 'Projected' },
-                ];
-
-                if (project.developmentArrangement === 'joint_development') {
-                    return [
-                        { label: 'Builder Share Flats', value: formatCountValue(project.builderShareUnits), tone: 'Allocation' },
-                        { label: 'Landowner Share Flats', value: formatCountValue(project.landownerShareUnits), tone: 'Allocation' },
-                        { label: 'Builder Share Expected Sales Value', value: formatCurrencyValue(project.projectedSalesValue), tone: 'Projected revenue' },
-                        ...commonPropertyCards,
-                    ];
-                }
-
+                const projectedSales = project.projectedSalesValue == null ? 'N/A' : formatCurrencyValue(project.projectedSalesValue);
                 return [
-                    { label: 'Expected Sales Value', value: formatCurrencyValue(project.projectedSalesValue), tone: 'Projected revenue' },
-                    { label: 'Land Purchase Cost', value: formatCurrencyValue(project.landCost), tone: 'Projected cost' },
-                    ...commonPropertyCards,
+                    { label: 'Projected Sales', value: projectedSales, tone: 'Projected revenue' },
+                    { label: 'Project Budget', value: project.budgetAmount == null ? 'N/A' : formatCurrencyValue(project.budgetAmount), tone: 'Construction cost' },
+                    { label: 'Projected Profit', value: projectedProfit === null ? 'N/A' : formatCurrencyValue(projectedProfit), tone: 'Estimated' },
                 ];
             }
             case 'civil_works_contract':
@@ -417,7 +393,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
 
     return (
         <div className="space-y-6">
-            {error && <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">{error}</div>}
+            {error && <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var,--danger-fg)]">{error}</div>}
 
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {kpiCards.map((item) => (
@@ -435,150 +411,40 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
 
             <div className="grid gap-4 xl:grid-cols-[1.5fr_0.9fr]">
                 <PremiumCard className="p-5">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Project overview</p>
-                        <StatusPill label={statusLabelMap[project.status] ?? project.status} tone={statusToneMap[project.status] ?? 'neutral'} />
-                    </div>
-                    <h2 className="mt-3 text-2xl font-bold tracking-[-0.04em] text-[var(--text)]">{project.name}</h2>
-                    <dl className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                        {overviewFields.map((field) => (
-                            <div key={field.label} className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                                <dt className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{field.label}</dt>
-                                <dd className="mt-1 text-sm font-medium text-[var(--text)]">{field.value}</dd>
-                            </div>
-                        ))}
-                    </dl>
-                    <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-3">
-                        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Project notes</p>
-                        <p className="mt-2 text-xs text-[var(--text-secondary)]">{project.description || 'No notes yet.'}</p>
-                    </div>
-                </PremiumCard>
-
-                <PremiumCard className="p-5">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Quick navigation</p>
-                    <div className="mt-4 space-y-2">
-                        {quickNavigation.map((item) => (
-                            <a key={item.label} href={item.href} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-left transition hover:border-[var(--primary)] hover:bg-[var(--primary-soft)]">
-                                <div>
-                                    <p className="text-sm font-semibold text-[var(--text)]">{item.label}</p>
-                                    <p className="text-xs text-[var(--text-muted)]">{item.helper}</p>
-                                </div>
-                                <ArrowUpRight className="h-4 w-4 text-[var(--primary)]" />
-                            </a>
-                        ))}
-                    </div>
-                </PremiumCard>
-            </div>
-
-            <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-                <PremiumCard className="p-5">
                     <div className="flex items-center justify-between gap-3">
                         <p className="text-base font-semibold text-[var(--text)]">Project progress</p>
                         {projectProgress.overallCompletion !== null ? (
-                            <div className="rounded-full border border-[var(--info-border)] bg-[var(--primary-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)]">
-                                {projectProgress.overallCompletion}% complete
-                            </div>
+                            <span className="text-sm font-semibold text-[var(--primary)]">{projectProgress.overallCompletion}% complete</span>
                         ) : null}
                     </div>
-
                     <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Completed</p>
-                            <p className="mt-2 text-xl font-semibold text-[var(--text)]">{projectProgress.completedStages}</p>
+                        <div>
+                            <p className="text-xs text-[var(--text-muted)]">Completed</p>
+                            <p className="mt-1 text-xl font-semibold text-[var,--text)]">{projectProgress.completedStages}</p>
                         </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Current stage</p>
-                            <p className="mt-2 text-sm font-semibold text-[var(--text)]">{projectProgress.currentStage || 'Not started'}</p>
+                        <div>
+                            <p className="text-xs text-[var(--text-muted)]">Current stage</p>
+                            <p className="mt-1 text-sm font-semibold text-[var,--text)]">{projectProgress.currentStage || 'Not started'}</p>
                         </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Expected completion</p>
-                            <p className="mt-2 text-sm font-semibold text-[var(--text)]">{projectProgress.expectedCompletionDate ? formatDate(projectProgress.expectedCompletionDate) : (project.expectedEndDate ? formatDate(project.expectedEndDate) : 'Pending')}</p>
-                        </div>
-                    </div>
-
-                    <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Upcoming stages</p>
-                        <div className="mt-2 flex flex-wrap gap-2">
-                            {projectProgress.upcomingStages.length > 0 ? (
-                                projectProgress.upcomingStages.map((stage) => (
-                                    <span key={stage} className="rounded-full border border-[var(--border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--text)]">{stage}</span>
-                                ))
-                            ) : (
-                                <span className="text-sm text-[var(--text-muted)]">No upcoming stages pending.</span>
-                            )}
+                        <div>
+                            <p className="text-xs text-[var,--text-muted)]">Expected completion</p>
+                            <p className="mt-1 text-sm font-semibold text-[var,--text)]">{projectProgress.expectedCompletionDate ? formatDate(projectProgress.expectedCompletionDate) : 'Pending'}</p>
                         </div>
                     </div>
                 </PremiumCard>
 
                 <PremiumCard className="p-5">
                     <p className="text-base font-semibold text-[var(--text)]">Recent activity</p>
-                    <div className="mt-4 space-y-3">
-                        {recentActivity.length > 0 ? (
-                            recentActivity.map((item) => (
-                                <a key={item.id} href={item.href} className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3 text-left hover:border-[var(--primary)]">
-                                    <div>
-                                        <p className="text-sm font-semibold text-[var(--text)]">{item.label}</p>
-                                        <p className="mt-1 text-xs text-[var(--text-muted)]">{item.description}</p>
-                                    </div>
-                                    <div className="flex flex-col items-end gap-2">
-                                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] ${item.tone === 'success' ? 'border border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)]' : item.tone === 'warning' ? 'border border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-fg)]' : 'border border-[var(--info-border)] bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
-                                            {item.tone}
-                                        </span>
-                                        <span className="text-xs text-[var(--text-muted)]">{item.date ? formatDate(item.date) : 'Recent'}</span>
-                                    </div>
-                                </a>
-                            ))
-                        ) : (
-                            <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-muted)]">
-                                No recent activity is available yet for this project.
-                            </div>
-                        )}
+                    <div className="mt-3 space-y-2">
+                        {recentActivity.length > 0 ? recentActivity.slice(0, 4).map((item) => (
+                            <a key={item.id} href={item.href} className="block rounded-lg border border-[var(--border)] px-3 py-2 hover:border-[var(--primary)]">
+                                <p className="text-sm font-medium text-[var(--text)]">{item.label}</p>
+                                <p className="mt-0.5 text-xs text-[var(--text-muted)]">{item.description}</p>
+                            </a>
+                        )) : <p className="text-sm text-[var(--text-muted)]">No recent activity yet.</p>}
                     </div>
                 </PremiumCard>
             </div>
-
-            {project.businessModel === 'property_development' && project.developmentArrangement === 'joint_development' && (
-                <PremiumCard className="p-5">
-                    <p className="text-base font-semibold text-[var(--text)]">Joint development details</p>
-                    <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Landowner</p>
-                            <p className="mt-1 text-sm font-medium text-[var(--text)]">{landownerParty?.name || 'Not assigned'}</p>
-                        </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Total flats</p>
-                            <p className="mt-1 text-sm font-medium text-[var(--text)]">{project.totalProjectFlats ?? 'N/A'}</p>
-                        </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Builder's flats</p>
-                            <p className="mt-1 text-sm font-medium text-[var(--text)]">{project.builderShareUnits ?? 'N/A'}</p>
-                        </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft] px-3 py-2.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Landowner's flats</p>
-                            <p className="mt-1 text-sm font-medium text-[var(--text)]">{project.landownerShareUnits ?? 'N/A'}</p>
-                        </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA agreement number</p>
-                            <p className="mt-1 text-sm font-medium text-[var(--text)]">{project.jdaAgreementReference || 'N/A'}</p>
-                        </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA agreement date</p>
-                            <p className="mt-1 text-sm font-medium text-[var(--text)]">{project.jdaAgreementDate ? formatDate(project.jdaAgreementDate) : 'N/A'}</p>
-                        </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 md:col-span-2 xl:col-span-2">
-                            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA document link</p>
-                            {project.jdaAgreementDocumentUrl ? (
-                                <a href={project.jdaAgreementDocumentUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-[var(--primary)] underline-offset-2 hover:underline">
-                                    {project.jdaAgreementDocumentUrl}
-                                    <Link2 className="h-3.5 w-3.5" />
-                                </a>
-                            ) : (
-                                <p className="mt-1 text-sm font-medium text-[var(--text)]">N/A</p>
-                            )}
-                        </div>
-                    </div>
-                </PremiumCard>
-            )}
         </div>
     );
 }
@@ -616,162 +482,172 @@ export function ProjectFinancePanel({
     onManageReceipts: () => void;
 }) {
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
     const [summary, setSummary] = useState({
         businessModel: 'contract_construction' as NonNullable<ProjectRecord['businessModel']>,
+        contractValue: 0,
         projectBudget: 0,
         hasProjectBudget: false,
         actualCost: 0,
         customerCollections: 0,
+        projectReceiptCollections: 0,
+        bookingReceiptCollections: 0,
+        bookingReceiptOutstanding: 0,
         supplierPayments: 0,
-        hasInvestors: false,
+        supplierOutstanding: 0,
         investorFunding: 0,
+        expectedProjectMargin: null as number | null,
         budgetRemaining: 0,
         budgetUtilization: 0,
         netCashFlow: 0,
     });
 
+    const loadSummary = async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            const [projectRow, financial] = await Promise.all([
+                getProject(projectId),
+                getProjectFinancials(projectId),
+            ]);
+            if (!financial) throw new Error('Project financial API returned no data');
+
+            const businessModel = projectRow?.businessModel ?? 'contract_construction';
+            const budget = Number(projectRow?.budgetAmount ?? projectBudget ?? financial.projectBudget ?? 0);
+            const hasProjectBudget = projectRow?.budgetAmount !== null && projectRow?.budgetAmount !== undefined && budget > 0;
+            setSummary({
+                businessModel,
+                contractValue: Number(projectRow?.contractAmount ?? contractValue ?? financial.contractValue ?? 0),
+                projectBudget: budget,
+                hasProjectBudget,
+                actualCost: financial.actualCost,
+                customerCollections: financial.customerCollections,
+                projectReceiptCollections: financial.projectReceiptCollections,
+                bookingReceiptCollections: financial.bookingReceiptCollections,
+                bookingReceiptOutstanding: financial.bookingReceiptOutstanding,
+                supplierPayments: financial.supplierPayments,
+                supplierOutstanding: financial.supplierOutstanding,
+                investorFunding: financial.investorContributions,
+                expectedProjectMargin: financial.expectedProjectMargin,
+                budgetRemaining: hasProjectBudget ? budget - financial.actualCost : 0,
+                budgetUtilization: hasProjectBudget ? (financial.actualCost / budget) * 100 : 0,
+                netCashFlow: financial.netCashFlow,
+            });
+        } catch (loadError) {
+            console.error('Could not load project financial summary.', loadError);
+            setError('Unable to load financial totals. Refresh or open Expenses and Receipts to verify records.');
+        } finally {
+            setLoading(false);
+        }
+    };
+
     useEffect(() => {
-        let active = true;
-
-        const load = async () => {
-            setLoading(true);
-            try {
-                const [projectRow, expenseRows, receiptRows, investorRows] = await Promise.all([
-                    getProject(projectId),
-                    listProjectExpenses(projectId),
-                    listProjectReceipts(projectId),
-                    listProjectInvestors(projectId),
-                ]);
-
-                const contributionLists = await Promise.all(investorRows.map(async (investor) => listInvestorContributions(investor.id)));
-                const expensePaymentLists = await Promise.all(expenseRows.map(async (expense) => listProjectExpensePayments(expense.id)));
-                const investorFunding = contributionLists.flat().reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
-                const supplierPayments = expensePaymentLists
-                    .flat()
-                    .filter((row) => !row.voidedAt)
-                    .reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
-                const actualCost = expenseRows.filter((row) => row.status !== 'void').reduce((sum, row) => sum + Number(row.billAmount ?? 0), 0);
-                const customerCollections = receiptRows.filter((row) => !row.voidedAt).reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
-                const projectBudgetValue = Number(projectRow?.budgetAmount ?? projectBudget ?? 0);
-                const businessModel = projectRow?.businessModel ?? 'contract_construction';
-                const hasProjectBudget = projectRow?.budgetAmount !== null && projectRow?.budgetAmount !== undefined;
-                const budgetRemaining = projectBudgetValue - actualCost;
-                const budgetUtilization = projectBudgetValue > 0 ? (actualCost / projectBudgetValue) * 100 : 0;
-                const netCashFlow = customerCollections - actualCost;
-
-                if (!active) return;
-                setSummary({
-                    businessModel,
-                    projectBudget: projectBudgetValue,
-                    hasProjectBudget,
-                    actualCost,
-                    customerCollections,
-                    supplierPayments,
-                    hasInvestors: investorRows.length > 0,
-                    investorFunding,
-                    budgetRemaining,
-                    budgetUtilization,
-                    netCashFlow,
-                });
-            } catch (error) {
-                console.error('Could not load project financial summary.', error);
-                if (!active) return;
-                setSummary({
-                    businessModel: 'contract_construction',
-                    projectBudget: 0,
-                    hasProjectBudget: false,
-                    actualCost: 0,
-                    customerCollections: 0,
-                    supplierPayments: 0,
-                    hasInvestors: false,
-                    investorFunding: 0,
-                    budgetRemaining: 0,
-                    budgetUtilization: 0,
-                    netCashFlow: 0,
-                });
-            } finally {
-                if (active) setLoading(false);
-            }
-        };
-
-        void load();
-        return () => {
-            active = false;
-        };
+        void loadSummary();
     }, [projectId, contractValue, projectBudget]);
 
-    const actualCost = summary.actualCost;
-    const budgetRemaining = summary.projectBudget - actualCost;
-    const budgetUtilization = summary.projectBudget > 0 ? (actualCost / summary.projectBudget) * 100 : 0;
-    const showBudget = summary.hasProjectBudget || summary.businessModel !== 'material_supply';
-    const showInvestorFunding = summary.hasInvestors || summary.businessModel === 'property_development';
-    const showNetCashFlow = summary.businessModel !== 'material_supply';
+    const showBudget = summary.hasProjectBudget;
+    const showInvestorFunding = summary.investorFunding > 0 || summary.businessModel === 'property_development';
 
     const financialSummaryCards = [
-        ...(showBudget ? [{ label: 'Project budget', value: formatINR(summary.projectBudget) }] : []),
-        { label: 'Actual expenses', value: formatINR(summary.actualCost) },
-        { label: 'Actual customer receipts', value: formatINR(summary.customerCollections) },
-        { label: 'Actual supplier payments', value: formatINR(summary.supplierPayments) },
-        ...(showInvestorFunding ? [{ label: 'Investor contributions', value: formatINR(summary.investorFunding) }] : []),
-        ...(showNetCashFlow ? [{ label: 'Net cash flow', value: formatINR(summary.netCashFlow) }] : []),
+        { label: 'Project value', value: formatINR(summary.contractValue), helper: summary.businessModel === 'property_development' ? 'Contract or sales value' : 'Commercial project value' },
+        ...(showBudget ? [{ label: 'Project budget', value: formatINR(summary.projectBudget), helper: 'Approved estimated cost' }] : []),
+        { label: 'Expense bills', value: formatINR(summary.actualCost), helper: 'Valid supplier and internal bills' },
+        { label: 'Customer received', value: formatINR(summary.customerCollections), helper: 'Receipts plus paid booking schedules' },
+        { label: 'Supplier paid', value: formatINR(summary.supplierPayments), helper: 'Recorded non-voided payments' },
+        { label: 'Supplier outstanding', value: formatINR(summary.supplierOutstanding), helper: 'Bills less recorded payments' },
+        ...(showInvestorFunding ? [{ label: 'Investor funding', value: formatINR(summary.investorFunding), helper: 'Contributions linked to this project' }] : []),
+        { label: 'Cash balance', value: formatINR(summary.netCashFlow), helper: 'Customer received minus supplier paid' },
     ];
 
     return (
         <div className="space-y-6">
             <PremiumCard className="p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-base font-semibold text-[var(--text)]">Financial summary</p>
+                    <div>
+                        <p className="text-base font-semibold text-[var(--text)]">Financial summary</p>
+                        <p className="mt-1 text-sm text-[var(--text-muted)]">Actual money in, money out and project budget status.</p>
+                    </div>
                     <div className="flex flex-wrap gap-2">
+                        <AppButton variant="secondary" onClick={() => void loadSummary()} loading={loading} loadingText="Refreshing…">
+                            <RefreshCcw className="h-4 w-4" /> Refresh
+                        </AppButton>
                         <AppButton variant="secondary" onClick={onManageInvoices}>Open Invoices</AppButton>
                         <AppButton variant="secondary" onClick={onManageReceipts}>Open Receipts</AppButton>
                     </div>
                 </div>
-                <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-6">
+
+                {error && (
+                    <div role="alert" className="mt-4 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var,--danger-fg]">{error}</div>
+                )}
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     {financialSummaryCards.map((item) => (
                         <div key={item.label} className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{item.label}</p>
-                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{loading ? '…' : item.value}</p>
+                            <p className="text-xs font-semibold text-[var(--text-muted)]">{item.label}</p>
+                            <p className="mt-2 text-lg font-semibold tabular-nums text-[var(--text)]">{loading ? '…' : item.value}</p>
+                            <p className="mt-1 text-xs text-[var(--text-muted)]">{item.helper}</p>
                         </div>
                     ))}
                 </div>
-                <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                    <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Budget remaining</p>
-                        <p className="mt-2 text-base font-semibold text-[var(--text)]">{loading ? '…' : formatINR(budgetRemaining)}</p>
+
+                {summary.businessModel === 'property_development' && (
+                    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                        <div className="rounded-xl border border-[var(--border)] p-3">
+                            <p className="text-xs font-semibold text-[var(--text-muted)]">Project receipts</p>
+                            <p className="mt-1 text-base font-semibold text-[var,--text)]">{loading ? '…' : formatINR(summary.projectReceiptCollections)}</p>
+                        </div>
+                        <div className="rounded-xl border border-[var(--border)] p-3">
+                            <p className="text-xs font-semibold text-[var(--text-muted)]">Booking receipt paid</p>
+                            <p className="mt-1 text-base font-semibold text-[var,--text)]">{loading ? '…' : formatINR(summary.bookingReceiptCollections)}</p>
+                        </div>
+                        <div className="rounded-xl border border-[var(--border)] p-3">
+                            <p className="text-xs font-semibold text-[var(--text-muted)]">Booking due</p>
+                            <p className="mt-1 text-base font-semibold text-[var,--text)]">{loading ? '…' : formatINR(summary.bookingReceiptOutstanding)}</p>
+                        </div>
                     </div>
-                    <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Supplier payments settled</p>
-                        <p className="mt-2 text-base font-semibold text-[var(--text)]">{loading ? '…' : formatINR(summary.supplierPayments)}</p>
-                    </div>
-                </div>
+                )}
+
                 <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
                     <div className="flex items-center justify-between gap-3">
                         <div>
-                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Budget status</p>
-                            <p className="mt-1 text-sm text-[var(--text-secondary)]">{loading ? 'Loading budget summary…' : `${formatINR(Math.max(budgetRemaining, 0))} remaining against the project budget`}</p>
+                            <p className="text-xs font-semibold text-[var(--text-muted)]">Budget status</p>
+                            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                                {loading
+                                    ? 'Loading budget summary…'
+                                    : showBudget
+                                        ? `${formatINR(Math.max(summary.budgetRemaining, 0))} remaining against the project budget`
+                                        : 'No project budget has been set'}
+                            </p>
                         </div>
-                        <StatusPill label={budgetRemaining >= 0 ? 'On track' : 'Over budget'} tone={budgetRemaining >= 0 ? 'success' : 'warning'} />
+                        <StatusPill
+                            label={loading ? 'Loading' : !showBudget ? 'Not set' : summary.budgetRemaining >= 0 ? 'On track' : 'Over budget'}
+                            tone={loading || !showBudget ? 'neutral' : summary.budgetRemaining >= 0 ? 'success' : 'warning'}
+                        />
                     </div>
-                    <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--border)]">
-                        <div className="h-full rounded-full bg-[var(--primary)]" style={{ width: `${summary.projectBudget > 0 ? Math.max(6, Math.min(100, budgetUtilization)) : 0}%` }} />
-                    </div>
-                    <p className="mt-2 text-xs text-[var(--text-muted)]">Budget utilization: {loading ? '…' : `${Math.min(100, Math.max(0, Math.round(budgetUtilization)))}%`}</p>
+                    {showBudget && (
+                        <>
+                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--border)]">
+                                <div className="h-full rounded-full bg-[var(--primary)]" style={{ width: `${Math.max(0, Math.min(100, summary.budgetUtilization))}%` }} />
+                            </div>
+                            <p className="mt-2 text-xs text-[var(--text-muted)]">Budget utilization: {loading ? '…' : `${Math.round(summary.budgetUtilization)}%`}</p>
+                        </>
+                    )}
                 </div>
+
+                {summary.expectedProjectMargin !== null && (
+                    <p className="mt-3 text-sm text-[var(--text-muted)]">
+                        Expected project margin: <span className="font-semibold text-[var(--text)]">{formatINR(summary.expectedProjectMargin)}</span>
+                    </p>
+                )}
             </PremiumCard>
 
             <PremiumCard className="p-4 sm:p-5">
                 <div className="mb-3 flex items-center justify-between gap-3">
                     <div>
                         <p className="text-sm font-semibold text-[var(--text)]">Supplier expenses</p>
-                        <div className="mt-1 flex flex-wrap gap-1.5">
-                            <span className="rounded-md border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">Read-only</span>
-                            <span className="rounded-md border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">Project records only</span>
-                        </div>
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">Read-only view of project bills and supplier costs.</p>
                     </div>
-                    <AppButton variant="secondary" onClick={onManageExpenses}>
-                        <ArrowUpRight className="h-4 w-4" />
-                        Open Expenses
-                    </AppButton>
+                    <AppButton variant="secondary" onClick={onManageExpenses}><ArrowUpRight className="h-4 w-4" /> Open Expenses</AppButton>
                 </div>
                 <ProjectExpensePanel projectId={projectId} readOnly />
             </PremiumCard>
@@ -780,40 +656,16 @@ export function ProjectFinancePanel({
                 <div className="mb-3 flex items-center justify-between gap-3">
                     <div>
                         <p className="text-sm font-semibold text-[var(--text)]">Customer receipts</p>
-                        <div className="mt-1 flex flex-wrap gap-1.5">
-                            <span className="rounded-md border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">Read-only</span>
-                            <span className="rounded-md border border-[var(--border)] bg-[var(--surface-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">Project records only</span>
-                        </div>
+                        <p className="mt-1 text-xs text-[var,--text-muted)]">Read-only view of customer payments received.</p>
                     </div>
-                    <AppButton variant="secondary" onClick={onManageReceipts}>
-                        <ArrowUpRight className="h-4 w-4" />
-                        Open Reports
-                    </AppButton>
+                    <AppButton variant="secondary" onClick={onManageReceipts}><ArrowUpRight className="h-4 w-4" /> Open Receipts</AppButton>
                 </div>
                 <ProjectReceiptPanel projectId={projectId} customerMobile={customerMobile} projectName={projectName} readOnly />
             </PremiumCard>
 
             <PremiumCard className="p-4 sm:p-5">
                 <div className="mb-3 flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-sm font-semibold text-[var(--text)]">Procurement and delivery</p>
-                    </div>
-                    <span className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)]">
-                        Commitment only
-                    </span>
-                </div>
-                <ProjectMaterialReceiptPanel projectId={projectId} />
-            </PremiumCard>
-
-            <PremiumCard className="p-4 sm:p-5">
-                <div className="mb-3 flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-sm font-semibold text-[var(--text)]">Investors and contributions</p>
-                        <p className="text-xs text-[var(--text-muted)]">Investor funding linked to this project.</p>
-                    </div>
-                    <span className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)]">
-                        Project-scoped module
-                    </span>
+                    <div><p className="text-sm font-semibold text-[var,--text)]">Investors and contributions</p></div>
                 </div>
                 <ProjectInvestorsPanel projectId={projectId} />
             </PremiumCard>
@@ -1003,24 +855,24 @@ function ProjectUnitInventoryPanel({ projectId }: { projectId: string }) {
                 {summary ? (
                     <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Registered</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Registered</p>
                             <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.registered} / {summary.total}</p>
                         </div>
                         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Builder share</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var,--text-muted)]">Builder share</p>
                             <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.builder}</p>
                         </div>
                         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Landowner share</p>
-                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.landowner}</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var,--text-muted)]">Landowner share</p>
+                            <p className="mt-2 text-base font-semibold text-[var(--text]">{summary.landowner}</p>
                         </div>
-                        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Available</p>
-                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.available}</p>
+                        <div className="rounded-lg border border-[var,--border)] bg-[var(--surface-soft)] p-3">
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Available</p>
+                            <p className="mt-2 text-base font-semibold text-[var,--text)]">{summary.available}</p>
                         </div>
-                        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Booked</p>
-                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.booked}</p>
+                        <div className="rounded-lg border border-[var,--border)] bg-[var(--surface-soft)] p-3">
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Booked</p>
+                            <p className="mt-2 text-base font-semibold text-[var,--text)]">{summary.booked}</p>
                         </div>
                     </div>
                 ) : null}
@@ -1052,16 +904,22 @@ function ProjectUnitInventoryPanel({ projectId }: { projectId: string }) {
                                 <input className={inputClass} value={form.blockTower} onChange={(event) => setForm((prev) => ({ ...prev, blockTower: event.target.value }))} />
                             </Field>
                             <Field label="Share type">
-                                <select className={inputClass} value={form.shareType} onChange={(event) => setForm((prev) => ({ ...prev, shareType: event.target.value as ProjectUnitShareType }))}>
+                                <select className={inputClass} value={form.shareType} onChange={(event) => {
+                                    const shareType = event.target.value as ProjectUnitShareType;
+                                    setForm((prev) => ({
+                                        ...prev,
+                                        shareType,
+                                        status: shareType === 'landowner' ? 'allocated' : prev.status === 'allocated' ? 'allocated' : 'available',
+                                    }));
+                                }}>
                                     <option value="builder">Builder</option>
                                     <option value="landowner">Landowner</option>
                                 </select>
                             </Field>
                             <Field label="Status">
                                 <select className={inputClass} value={form.status} onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as ProjectUnitStatus }))}>
-                                    <option value="available">Available</option>
+                                    {form.shareType === 'builder' && <option value="available">Available</option>}
                                     <option value="allocated">Allocated</option>
-                                    <option value="booked">Booked</option>
                                 </select>
                             </Field>
                         </div>
@@ -1360,7 +1218,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
         await loadData();
     };
 
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading purchase orders and deliveries...</div>;
+    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var,--text-muted)]">Loading purchase orders and deliveries...</div>;
 
     return (
         <div className="space-y-4">
@@ -1399,16 +1257,16 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                     </div>
                     <div className="mt-3 grid gap-3 md:grid-cols-3">
                         <div className="rounded-lg border border-[var(--border)] bg-white p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Ordered</p>
-                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{formatINR(selectedPo.totalAmount)}</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Ordered</p>
+                            <p className="mt-2 text-base font-semibold text-[var,--text]">{formatINR(selectedPo.totalAmount)}</p>
                         </div>
                         <div className="rounded-lg border border-[var(--border)] bg-white p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Lines</p>
-                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{selectedPo.lineItems.length}</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var,--text-muted)]">Lines</p>
+                            <p className="mt-2 text-base font-semibold text-[var,--text]">{selectedPo.lineItems.length}</p>
                         </div>
-                        <div className="rounded-lg border border-[var(--border)] bg-white p-3">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Receipts</p>
-                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{selectedPoReceipts.length}</p>
+                        <div className="rounded-lg border border-[var,--border)] bg-white p-3">
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Receipts</p>
+                            <p className="mt-2 text-base font-semibold text-[var,--text)]">{selectedPoReceipts.length}</p>
                         </div>
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -1717,7 +1575,7 @@ export function ProjectStagePanel({ projectId }: { projectId: string }) {
     return (
         <>
             <PremiumCard className="p-4">
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <p className="text-base font-semibold text-[var(--text)]">Project stages</p>
                         <p className="mt-1 text-sm text-[var(--text-muted)]">Track the project lifecycle across physical milestones.</p>
@@ -2237,7 +2095,7 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
         await loadReceipts();
     };
 
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading payments received...</div>;
+    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var,--text-muted)]">Loading payments received...</div>;
 
     const receiptActionsColumn: Column<ProjectReceiptRecord> = {
         key: 'actions',
@@ -2270,7 +2128,7 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
                     <div className="flex items-center gap-2">
                         {!readOnly && <AppButton variant="primary" onClick={openCreate}><Plus className="h-4 w-4" /> Add receipt</AppButton>}
                         {!readOnly && customerMobile ? (
-                            <a href={`https://wa.me/${customerMobile}?text=${encodeURIComponent(`Project: ${projectName || 'Project'}\nPayment received summary\nTotal collected: ${formatINR(receipts.reduce((sum, item) => sum + Number(item.amount ?? 0), 0))}`)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-xl border border-[var(--success-border)] bg-[var(--success-soft)] px-3 py-2 text-sm font-medium text-[var(--success-fg)]">
+                            <a href={`https://wa.me/${customerMobile}?text=${encodeURIComponent(`Project: ${projectName || 'Project'}\nPayment received summary\nTotal collected: ${formatINR(receipts.reduce((sum, item) => sum + Number(item.amount ?? 0), 0))}`)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-3 py-2 text-sm font-medium text-[var(--success-fg)]">
                                 <MessageCircle className="h-4 w-4" /> Share summary
                             </a>
                         ) : null}
@@ -2453,7 +2311,7 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
         );
     };
 
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading documents...</div>;
+    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var,--text-muted)]">Loading documents...</div>;
 
     return (
         <>
@@ -2470,83 +2328,80 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                     <a href="/quotations" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)]">
                         Open quotations
                     </a>
-                    <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)]">
+                    <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var,--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)]">
                         Open booking receipts
                     </a>
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] p-4">
-                    <p className="text-sm font-semibold text-[var(--text)]">Quotations ({quotationCount})</p>
+                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var,--text-secondary)]">
+                    <p className="font-medium">Linked quotations</p>
                     {linkedQuotations.length === 0 ? (
-                        <div className="mt-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-muted)]">No linked quotations yet.</div>
+                        <p className="mt-2 text-sm text-[var(--text-muted)]">No linked quotations yet.</p>
                     ) : (
-                        <div className="mt-3 space-y-2">
+                        <div className="mt-2 space-y-1">
                             {linkedQuotations.slice(0, 5).map((quote) => (
-                                <a key={quote.id} href={`/quotations/${quote.id}/edit`} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] p-3 hover:bg-[var(--surface-soft)]">
+                                <div key={quote.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm">
                                     <div>
-                                        <p className="text-sm font-medium text-[var(--text)]">{quote.quotationNumber || 'Quotation'}</p>
+                                        <p className="font-medium text-[var(--text)]">{quote.quotationNumber || 'Quotation'}</p>
                                         <p className="text-xs text-[var(--text-muted)]">{quote.updatedAt ? formatDate(quote.updatedAt) : 'Recent'}</p>
                                     </div>
                                     <span className="text-xs font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">{quote.status}</span>
-                                </a>
+                                </div>
                             ))}
                         </div>
                     )}
-                    {renderAttachmentRows(quotationAttachments, 'No quotation attachments yet.')}
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] p-4">
-                    <p className="text-sm font-semibold text-[var(--text)]">Booking receipts ({bookingCount})</p>
+                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var,--text-secondary)]">
+                    <p className="font-medium">Recent booking receipts</p>
                     {recentBookingReceipts.length === 0 ? (
-                        <div className="mt-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-muted)]">No booking receipts yet.</div>
+                        <p className="mt-2 text-sm text-[var(--text-muted)]">No recent booking receipts.</p>
                     ) : (
-                        <div className="mt-3 space-y-2">
+                        <div className="mt-2 space-y-1">
                             {recentBookingReceipts.map((receipt) => (
-                                <a key={receipt.id} href={`/client-receipts/${receipt.id}/edit`} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] p-3 hover:bg-[var(--surface-soft)]">
+                                <div key={receipt.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm">
                                     <div>
-                                        <p className="text-sm font-medium text-[var(--text)]">{receipt.receiptNumber || 'Receipt'}</p>
+                                        <p className="font-medium text-[var(--text)]">{receipt.receiptNumber || 'Receipt'}</p>
                                         <p className="text-xs text-[var(--text-muted)]">{receipt.updatedAt ? formatDate(receipt.updatedAt) : 'Recent'}</p>
                                     </div>
-                                    <span className="text-xs text-[var(--text-muted)]">{receipt.buyerName || 'Buyer pending'}</span>
-                                </a>
+                                    <span className="text-xs text-[var,--text-muted)]">{receipt.buyerName || 'Buyer pending'}</span>
+                                </div>
                             ))}
                         </div>
                     )}
-                    {renderAttachmentRows(bookingAttachments, 'No booking receipt attachments yet.')}
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] p-4">
-                    <p className="text-sm font-semibold text-[var(--text)]">Agreements ({agreementCount})</p>
+                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var,--text-secondary)]">
+                    <p className="font-medium">Agreements</p>
                     {project.businessModel === 'property_development' && project.developmentArrangement === 'joint_development' ? (
-                        <div className="mt-3 grid gap-3 md:grid-cols-2">
+                        <div className="mt-2 grid gap-3 md:grid-cols-2">
                             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA reference</p>
-                                <p className="mt-1 text-sm text-[var(--text)]">{project.jdaAgreementReference || 'N/A'}</p>
+                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA reference</p>
+                                <p className="mt-1 text-sm text-[var,--text]">{project.jdaAgreementReference || 'N/A'}</p>
                             </div>
                             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA date</p>
-                                <p className="mt-1 text-sm text-[var(--text)]">{project.jdaAgreementDate ? formatDate(project.jdaAgreementDate) : 'N/A'}</p>
+                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var,--text-muted)]">JDA date</p>
+                                <p className="mt-1 text-sm text-[var,--text]">{project.jdaAgreementDate ? formatDate(project.jdaAgreementDate) : 'N/A'}</p>
                             </div>
-                            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 md:col-span-2">
-                                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA document</p>
+                            <div className="rounded-xl border border-[var,--surface-soft)] px-3 py-2.5 md:col-span-2">
+                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA document</p>
                                 {project.jdaAgreementDocumentUrl ? (
                                     <a href={project.jdaAgreementDocumentUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-[var(--primary)] hover:underline">
                                         Open JDA document
                                         <Link2 className="h-3.5 w-3.5" />
                                     </a>
                                 ) : (
-                                    <p className="mt-1 text-sm text-[var(--text)]">N/A</p>
+                                    <p className="mt-1 text-sm text-[var,--text]">N/A</p>
                                 )}
                             </div>
                         </div>
                     ) : (
-                        <div className="mt-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-muted)]">No JDA agreement details for this project type.</div>
+                        <div className="mt-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-muted)]">No JDA agreement details for this project type.</div>
                     )}
-                    {renderAttachmentRows(agreementAttachments, 'No agreement attachments yet.')}
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] p-4">
-                    <p className="text-sm font-semibold text-[var(--text)]">Other attachments ({otherCount})</p>
+                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var,--text-secondary)]">
+                    <p className="font-medium">Other attachments</p>
                     {renderAttachmentRows(otherAttachments, 'No other attachments yet.')}
                 </div>
 
@@ -2632,7 +2487,7 @@ export function ProjectClientAccessPanel({ projectId }: { projectId: string }) {
         event.preventDefault();
         const email = selectedContactEmail.trim();
         if (!selectedContactId && !email) {
-            push('error', 'Select an existing customer first.');
+            push('error', 'Select an active customer before granting access.');
             return;
         }
 
@@ -2668,7 +2523,7 @@ export function ProjectClientAccessPanel({ projectId }: { projectId: string }) {
         await loadAccess();
     };
 
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading client access...</div>;
+    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var,--text-muted)]">Loading client access...</div>;
 
     return (
         <>
@@ -2721,11 +2576,11 @@ export function ProjectClientAccessPanel({ projectId }: { projectId: string }) {
                             </select>
                         </Field>
 
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-secondary)]">
+                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var,--text-secondary)]">
                             <span className="font-medium">Email:</span> {selectedContactEmail || 'No customer selected'}
                         </div>
 
-                        <div className="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-fg)]">
+                        <div className="rounded-xl border border-[var,--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-fg)]">
                             The customer must already have an application account. If not, invite or create the user account first.
                         </div>
 
@@ -2745,783 +2600,6 @@ export function ProjectClientAccessPanel({ projectId }: { projectId: string }) {
                 confirmLabel="Revoke customer access"
                 onConfirm={handleDelete}
                 onCancel={() => setDeleteId(null)}
-            />
-        </>
-    );
-}
-
-export function ProjectInvestorAccessPanel({ projectId }: { projectId: string }) {
-    const [rows, setRows] = useState<ProjectInvestorRecord[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [modalOpen, setModalOpen] = useState(false);
-    const [deleteId, setDeleteId] = useState<string | null>(null);
-    const [saving, setSaving] = useState(false);
-    const [availableContacts, setAvailableContacts] = useState<PartyRecord[]>([]);
-    const [selectedContactId, setSelectedContactId] = useState('');
-    const [selectedContactEmail, setSelectedContactEmail] = useState('');
-    const [selectedContactName, setSelectedContactName] = useState('');
-    const { push } = useToast();
-
-    const loadRows = async () => {
-        setLoading(true);
-        setRows(await listProjectInvestors(projectId));
-        setLoading(false);
-    };
-
-    useEffect(() => {
-        void loadRows();
-    }, [projectId]);
-
-    useEffect(() => {
-        if (!modalOpen) return;
-
-        let active = true;
-        const loadInvestorContacts = async () => {
-            const contacts = await listParties(undefined, 'investor', '', { activeOnly: true });
-            if (!active) return;
-            setAvailableContacts(contacts.filter((party) => party.isInvestor && party.isActive));
-        };
-
-        void loadInvestorContacts();
-        return () => {
-            active = false;
-        };
-    }, [modalOpen]);
-
-    const handleCreate = async (event: React.FormEvent) => {
-        event.preventDefault();
-        const name = selectedContactName.trim();
-        const email = selectedContactEmail.trim();
-        if (!selectedContactId || !name) {
-            push('error', 'Select an existing investor first.');
-            return;
-        }
-
-        setSaving(true);
-        const created = await createProjectInvestorResult({
-            projectId,
-            userId: null,
-            partyId: selectedContactId,
-            name,
-            email: email || null,
-            phone: null,
-            investmentPercentage: null,
-            canViewFinancials: true,
-            canApprovePayments: false,
-            canViewClientReceipts: true,
-            isActive: true,
-        });
-        setSaving(false);
-
-        if (!created.ok) {
-            if (created.status === 404) {
-                push('error', 'No user account exists for that investor. Invite or create the account first, then grant project access.');
-            } else {
-                push('error', created.error || 'Could not grant investor access right now. Please try again.');
-            }
-            return;
-        }
-
-        push('success', 'Investor access granted successfully.');
-        setSelectedContactId('');
-        setSelectedContactEmail('');
-        setSelectedContactName('');
-        setModalOpen(false);
-        await loadRows();
-    };
-
-    const handleDelete = async () => {
-        if (!deleteId) return;
-        const result = await deleteProjectInvestorResult(deleteId);
-        setDeleteId(null);
-        if (!result.ok) {
-            push('error', result.error || 'Could not revoke investor access right now. Please try again.');
-            return;
-        }
-        push('success', 'Investor access revoked successfully.');
-        await loadRows();
-    };
-
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading investor access...</div>;
-
-    return (
-        <>
-            <PremiumCard className="p-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Investor access</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Who can view project progress, milestones, and assigned funding information.</p>
-                    </div>
-                    <AppButton variant="primary" onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> Grant access</AppButton>
-                </div>
-                {rows.length === 0 ? (
-                    <div className="mt-4"><EmptyState icon={<Users className="h-5 w-5" />} title="No investor access entries" description="Grant project visibility to relevant investor contacts once their account exists." /></div>
-                ) : (
-                    <div className="mt-4 space-y-2">
-                        {rows.filter((row) => row.isActive).map((row) => (
-                            <div key={row.id} className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-white px-3 py-2.5">
-                                <div>
-                                    <p className="text-sm font-medium text-[var(--text)]">{row.name}</p>
-                                    <p className="text-xs text-[var(--text-muted)]">{row.email || 'No email linked'}</p>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <StatusPill label="Active" tone="success" />
-                                    <AppButton variant="danger" className={tableDeleteButtonClass} onClick={() => setDeleteId(row.id)}><Trash2 className="h-4 w-4" /></AppButton>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </PremiumCard>
-
-            {modalOpen && (
-                <Modal eyebrow="Investor access" title="Grant investor access" onClose={() => setModalOpen(false)} size="md">
-                    <form onSubmit={handleCreate} className="space-y-4">
-                        <Field label="Investor" required>
-                            <select
-                                className={inputClass}
-                                value={selectedContactId}
-                                onChange={(event) => {
-                                    const nextValue = event.target.value;
-                                    setSelectedContactId(nextValue);
-                                    const selectedParty = availableContacts.find((party) => party.id === nextValue);
-                                    setSelectedContactName(selectedParty?.name ?? '');
-                                    setSelectedContactEmail(selectedParty?.email ?? '');
-                                }}
-                            >
-                                <option value="">Select an existing investor</option>
-                                {availableContacts.map((party) => (
-                                    <option key={party.id} value={party.id}>{party.name} {party.email ? `- ${party.email}` : ''}</option>
-                                ))}
-                            </select>
-                        </Field>
-
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-secondary)]">
-                            <span className="font-medium">Name:</span> {selectedContactName || 'No investor selected'}
-                        </div>
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-secondary)]">
-                            <span className="font-medium">Email:</span> {selectedContactEmail || 'No investor selected'}
-                        </div>
-
-                        <div className="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-fg)]">
-                            The investor must already have an application account. If not, invite or create the user account first.
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={saving || !selectedContactId}>{saving ? 'Saving...' : 'Grant access'}</AppButton>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
-            <ConfirmDialog
-                open={!!deleteId}
-                title="Revoke investor access?"
-                message="This removes project access while preserving the investor record and funding history."
-                danger
-                confirmLabel="Revoke investor access"
-                onConfirm={handleDelete}
-                onCancel={() => setDeleteId(null)}
-            />
-        </>
-    );
-}
-
-export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
-    const { company } = useCompany();
-    const canManageInvestors = company?.callerRole === 'owner' || company?.callerRole === 'admin';
-    const [investors, setInvestors] = useState<ProjectInvestorRecord[]>([]);
-    const [selectedInvestorId, setSelectedInvestorId] = useState('');
-    const [contributions, setContributions] = useState<InvestorContributionRecord[]>([]);
-    const [contributionModalOpen, setContributionModalOpen] = useState(false);
-    const [editingContribution, setEditingContribution] = useState<InvestorContributionRecord | null>(null);
-    const [deleteContributionId, setDeleteContributionId] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [linkModalOpen, setLinkModalOpen] = useState(false);
-    const [termsModalOpen, setTermsModalOpen] = useState(false);
-    const [editingTermsInvestor, setEditingTermsInvestor] = useState<ProjectInvestorRecord | null>(null);
-    const [deleteId, setDeleteId] = useState<string | null>(null);
-    const [savingLink, setSavingLink] = useState(false);
-    const [savingTerms, setSavingTerms] = useState(false);
-    const [savingContribution, setSavingContribution] = useState(false);
-    const [availableInvestorContacts, setAvailableInvestorContacts] = useState<PartyRecord[]>([]);
-    const [selectedContactId, setSelectedContactId] = useState('');
-    const [contactSearch, setContactSearch] = useState('');
-    const [linkForm, setLinkForm] = useState({
-        investmentPercentage: '',
-    });
-    const [termsForm, setTermsForm] = useState({
-        investmentPercentage: '',
-        isActive: true,
-    });
-    const [projectContractValue, setProjectContractValue] = useState(0);
-    const [contributionTotalsByInvestorId, setContributionTotalsByInvestorId] = useState<Record<string, number>>({});
-    const [contributionForm, setContributionForm] = useState({
-        investorId: '',
-        amount: '',
-        contributionDate: '',
-        referenceNumber: '',
-        notes: '',
-    });
-    const { push } = useToast();
-
-    const refreshContributionTotals = async (rows: ProjectInvestorRecord[]) => {
-        if (!rows.length) {
-            setContributionTotalsByInvestorId({});
-            return;
-        }
-
-        const totals = await Promise.all(rows.map(async (investor) => {
-            const records = await listInvestorContributions(investor.id);
-            return [
-                investor.id,
-                records.reduce((sum, row) => sum + Number(row.amount ?? 0), 0),
-            ] as const;
-        }));
-
-        setContributionTotalsByInvestorId(
-            totals.reduce<Record<string, number>>((acc, [investorId, amount]) => {
-                acc[investorId] = amount;
-                return acc;
-            }, {}),
-        );
-    };
-
-    const loadInvestors = async () => {
-        setLoading(true);
-        try {
-            const [rows, project] = await Promise.all([
-                listProjectInvestors(projectId),
-                getProject(projectId),
-            ]);
-
-            setInvestors(rows);
-            setProjectContractValue(Number(project?.contractAmount ?? 0));
-            setSelectedInvestorId((prev) => {
-                if (prev && rows.some((item) => item.id === prev)) return prev;
-                return rows[0]?.id ?? '';
-            });
-            await refreshContributionTotals(rows);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const loadContributions = async (investorId: string) => {
-        if (!investorId) {
-            setContributions([]);
-            return;
-        }
-        setContributions(await listInvestorContributions(investorId));
-    };
-
-    useEffect(() => {
-        void loadInvestors();
-    }, [projectId]);
-
-    useEffect(() => {
-        void loadContributions(selectedInvestorId);
-    }, [selectedInvestorId]);
-
-    useEffect(() => {
-        if (!linkModalOpen) return;
-
-        let active = true;
-        const loadInvestorContacts = async () => {
-            const contacts = await listParties(undefined, 'investor', '', { activeOnly: true });
-            if (!active) return;
-            setAvailableInvestorContacts(contacts.filter((party) => party.isInvestor && party.isActive));
-        };
-
-        void loadInvestorContacts();
-        return () => {
-            active = false;
-        };
-    }, [linkModalOpen]);
-
-    const filteredInvestorContacts = useMemo(() => {
-        const term = contactSearch.trim().toLowerCase();
-        return availableInvestorContacts.filter((party) => {
-            if (!term) return true;
-            return (
-                party.name.toLowerCase().includes(term) ||
-                (party.email ?? '').toLowerCase().includes(term) ||
-                (party.mobile ?? '').toLowerCase().includes(term)
-            );
-        });
-    }, [availableInvestorContacts, contactSearch]);
-
-    const linkedPartyIds = useMemo(
-        () => new Set(investors.map((investor) => investor.partyId).filter((id): id is string => Boolean(id))),
-        [investors],
-    );
-
-    const linkableInvestorContacts = useMemo(
-        () => filteredInvestorContacts.filter((party) => !linkedPartyIds.has(party.id)),
-        [filteredInvestorContacts, linkedPartyIds],
-    );
-
-    const openLinkInvestor = () => {
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to link investors.');
-            return;
-        }
-        setSelectedContactId('');
-        setContactSearch('');
-        setLinkForm({ investmentPercentage: '' });
-        setLinkModalOpen(true);
-    };
-
-    const openEditTerms = (investor: ProjectInvestorRecord) => {
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to edit project investor terms.');
-            return;
-        }
-        setEditingTermsInvestor(investor);
-        setTermsForm({
-            investmentPercentage: investor.investmentPercentage !== null && investor.investmentPercentage !== undefined ? String(investor.investmentPercentage) : '',
-            isActive: investor.isActive,
-        });
-        setTermsModalOpen(true);
-    };
-
-    const handleLinkInvestor = async (event: React.FormEvent) => {
-        event.preventDefault();
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to link investors.');
-            return;
-        }
-        if (!selectedContactId) {
-            push('error', 'Select an existing investor from the Investors page.');
-            return;
-        }
-
-        if (linkedPartyIds.has(selectedContactId)) {
-            push('error', 'This investor contact is already attached to this project.');
-            return;
-        }
-
-        const selectedInvestorContact = availableInvestorContacts.find((party) => party.id === selectedContactId);
-        if (!selectedInvestorContact) {
-            push('error', 'The selected investor contact is no longer available.');
-            return;
-        }
-
-        const investmentPercentage = parseOptionalNumber(linkForm.investmentPercentage);
-        if (investmentPercentage !== null && (investmentPercentage < 0 || investmentPercentage > 100)) {
-            push('error', 'Share must be between 0 and 100.');
-            return;
-        }
-
-        setSavingLink(true);
-        const result = await createProjectInvestorResult({
-            projectId,
-            userId: null,
-            partyId: selectedInvestorContact.id,
-            name: selectedInvestorContact.name,
-            email: selectedInvestorContact.email || null,
-            phone: selectedInvestorContact.mobile || null,
-            investmentPercentage,
-            isActive: true,
-            canViewFinancials: true,
-            canApprovePayments: false,
-            canViewClientReceipts: true,
-        });
-        setSavingLink(false);
-
-        if (!result.ok) {
-            push('error', result.error || 'Could not link this investor right now. Please try again.');
-            return;
-        }
-
-        push('success', 'Investor linked to this project successfully.');
-        setLinkModalOpen(false);
-        setSelectedContactId('');
-        setContactSearch('');
-        await loadInvestors();
-    };
-
-    const handleSaveTerms = async (event: React.FormEvent) => {
-        event.preventDefault();
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to edit project investor terms.');
-            return;
-        }
-        if (!editingTermsInvestor) return;
-
-        const investmentPercentage = parseOptionalNumber(termsForm.investmentPercentage);
-        if (investmentPercentage !== null && (investmentPercentage < 0 || investmentPercentage > 100)) {
-            push('error', 'Share must be between 0 and 100.');
-            return;
-        }
-
-        setSavingTerms(true);
-        const result = await updateProjectInvestor(editingTermsInvestor.id, {
-            investmentPercentage,
-            isActive: termsForm.isActive,
-        });
-        setSavingTerms(false);
-
-        if (!result) {
-            push('error', 'Could not update project investor terms right now. Please try again.');
-            return;
-        }
-
-        push('success', 'Project investor terms updated successfully.');
-        setTermsModalOpen(false);
-        setEditingTermsInvestor(null);
-        await loadInvestors();
-    };
-
-    const handleDelete = async () => {
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to unlink investors.');
-            return;
-        }
-        if (!deleteId) return;
-        const ok = await deleteProjectInvestor(deleteId);
-        setDeleteId(null);
-        if (!ok) {
-            push('error', 'Could not delete this investor right now. Please try again.');
-            return;
-        }
-        push('success', 'Investor unlinked from this project successfully.');
-        await loadInvestors();
-    };
-
-    const openContributionCreate = () => {
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to add contributions.');
-            return;
-        }
-        if (!selectedInvestorId) {
-            push('error', 'Select an investor first.');
-            return;
-        }
-        setEditingContribution(null);
-        setContributionForm({ investorId: selectedInvestorId, amount: '', contributionDate: '', referenceNumber: '', notes: '' });
-        setContributionModalOpen(true);
-    };
-
-    const openContributionEdit = (row: InvestorContributionRecord) => {
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to edit contributions.');
-            return;
-        }
-        setEditingContribution(row);
-        setContributionForm({
-            investorId: row.investorId,
-            amount: String(row.amount ?? ''),
-            contributionDate: asInputDate(row.contributionDate),
-            referenceNumber: row.referenceNumber || '',
-            notes: row.notes || '',
-        });
-        setContributionModalOpen(true);
-    };
-
-    const handleContributionSave = async (event: React.FormEvent) => {
-        event.preventDefault();
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to save contributions.');
-            return;
-        }
-        if (!contributionForm.investorId) {
-            push('error', 'Investor is required for contribution.');
-            return;
-        }
-
-        const amount = parseNumber(contributionForm.amount);
-        if (amount === null || amount <= 0) {
-            push('error', 'Contribution amount must be greater than 0.');
-            return;
-        }
-
-        setSavingContribution(true);
-        const payload = {
-            amount,
-            contributionDate: contributionForm.contributionDate || null,
-            referenceNumber: contributionForm.referenceNumber.trim() || null,
-            notes: contributionForm.notes.trim() || null,
-        };
-
-        const result = editingContribution
-            ? await updateInvestorContribution(editingContribution.id, payload)
-            : await createInvestorContribution({ investorId: contributionForm.investorId, ...payload });
-
-        setSavingContribution(false);
-
-
-        if (!result) {
-            push('error', editingContribution ? 'Could not update this contribution right now. Please try again.' : 'Could not add this contribution right now. Please try again.');
-            return;
-        }
-
-        push('success', editingContribution ? 'Contribution updated successfully.' : 'Contribution added successfully.');
-        setSelectedInvestorId(contributionForm.investorId);
-        setContributionModalOpen(false);
-        await loadInvestors();
-        await loadContributions(contributionForm.investorId);
-    };
-
-    const handleContributionDelete = async () => {
-        if (!canManageInvestors) {
-            push('error', 'You do not have permission to delete contributions.');
-            return;
-        }
-        if (!deleteContributionId) return;
-        const ok = await deleteInvestorContribution(deleteContributionId);
-        setDeleteContributionId(null);
-        if (!ok) {
-            push('error', 'Could not delete this contribution right now. Please try again.');
-            return;
-        }
-        push('success', 'Contribution deleted successfully.');
-        await loadInvestors();
-        await loadContributions(selectedInvestorId);
-    };
-
-    const selectedInvestor = investors.find((item) => item.id === selectedInvestorId) || null;
-    const activeInvestors = investors.filter((item) => item.isActive);
-    const agreedSharePercentage = activeInvestors.reduce((sum, item) => sum + Number(item.investmentPercentage ?? 0), 0);
-    const agreedInvestmentAmount = projectContractValue > 0 ? (projectContractValue * agreedSharePercentage) / 100 : 0;
-    const projectContributionTotal = Object.values(contributionTotalsByInvestorId).reduce((sum, amount) => sum + Number(amount ?? 0), 0);
-    const contributionTotal = contributions.reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
-
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading investors...</div>;
-
-    const contributionActionsColumn: Column<InvestorContributionRecord> = {
-        key: 'actions',
-        header: 'Actions',
-        kind: 'actions',
-        cell: (row) => (
-            <RowActions>
-                <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openContributionEdit(row)} />
-                <RowActionButton label="Delete" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteContributionId(row.id)} />
-            </RowActions>
-        ),
-    };
-
-    const investorActionsColumn: Column<ProjectInvestorRecord> = {
-        key: 'actions',
-        header: 'Actions',
-        kind: 'actions',
-        cell: (investor) => (
-            <RowActions>
-                <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openEditTerms(investor)} />
-                <RowActionButton label="Delete" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteId(investor.id)} />
-            </RowActions>
-        ),
-    };
-
-    const contributionsColumns: Column<InvestorContributionRecord>[] = [
-        { key: 'date', header: 'Date', cell: (row) => <CellText>{row.contributionDate ? formatDate(row.contributionDate) : '-'}</CellText> },
-        { key: 'amount', header: 'Amount', align: 'right', cell: (row) => <span className="font-medium text-[var(--text)]">{formatINR(Number(row.amount ?? 0))}</span> },
-        { key: 'reference', header: 'Reference', cell: (row) => <CellText>{row.referenceNumber || '-'}</CellText> },
-        { key: 'notes', header: 'Notes', cell: (row) => <CellText>{row.notes || '-'}</CellText> },
-        ...(canManageInvestors ? [contributionActionsColumn] : []),
-    ];
-
-    const investorsColumns: Column<ProjectInvestorRecord>[] = [
-        { key: 'investor', header: 'Investor', cell: (investor) => <span className="font-medium text-[var(--text)]">{investor.name}</span> },
-        { key: 'contact', header: 'Contact', cell: (investor) => <CellText>{investor.email || investor.phone || 'No contact'}</CellText> },
-        { key: 'agreedshare', header: 'Agreed share', cell: (investor) => <CellText>{investor.investmentPercentage !== null && investor.investmentPercentage !== undefined ? `${Number(investor.investmentPercentage).toFixed(2)}%` : '-'}</CellText> },
-        {
-            key: 'agreedinvestment', header: 'Agreed investment', align: 'right', cell: (investor) => <CellText>{projectContractValue > 0 && investor.investmentPercentage !== null && investor.investmentPercentage !== undefined
-                ? formatINR((projectContractValue * Number(investor.investmentPercentage)) / 100)
-                : '-'}</CellText>
-        },
-        { key: 'status', header: 'Status', cell: (investor) => <StatusPill label={investor.isActive ? 'Active' : 'Inactive'} tone={investor.isActive ? 'success' : 'neutral'} /> },
-        ...(canManageInvestors ? [investorActionsColumn] : []),
-    ];
-
-    return (
-        <>
-            <div className="grid gap-3 md:grid-cols-3">
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Linked investors</p>
-                    <p className="mt-2 text-lg font-semibold text-[var(--text)]">{activeInvestors.length}</p>
-                </div>
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Agreed investment</p>
-                    <p className="mt-2 text-lg font-semibold text-[var(--text)]">{formatINR(agreedInvestmentAmount)}</p>
-                    <p className="mt-1 text-xs text-[var(--text-muted)]">Agreed share: {agreedSharePercentage.toFixed(2)}%</p>
-                </div>
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Actual contributions</p>
-                    <p className="mt-2 text-lg font-semibold text-[var(--text)]">{formatINR(projectContributionTotal)}</p>
-                </div>
-            </div>
-
-            <PremiumCard className="p-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Investors</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Link existing investor contacts to this project and maintain project-specific terms.</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <a href="/investors" className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-soft)]">
-                            <ArrowUpRight className="h-4 w-4" />
-                            Open Investors
-                        </a>
-                        {canManageInvestors ? <AppButton variant="primary" onClick={openLinkInvestor}><Plus className="h-4 w-4" /> Link investor</AppButton> : null}
-                    </div>
-                </div>
-                {investors.length === 0 ? (
-                    <div className="mt-4"><EmptyState icon={<Users className="h-5 w-5" />} title="No investors linked" description="Link an existing investor from the Investors page to track project-level share and contributions." /></div>
-                ) : (
-                    <DataTable className="mt-4" caption="Investors" columns={investorsColumns} rows={investors} rowKey={(investor) => String(investor.id)} />
-                )}
-            </PremiumCard>
-
-            <PremiumCard className="p-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Investor contributions</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Track contribution history and capital inflow by investor.</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        {canManageInvestors ? <AppButton variant="primary" onClick={openContributionCreate}><Plus className="h-4 w-4" /> Add contribution</AppButton> : null}
-                    </div>
-                </div>
-
-                {!selectedInvestor ? (
-                    <div className="mt-4"><EmptyState icon={<Users className="h-5 w-5" />} title="No investor selected" description="Choose an investor to view and manage contribution records." /></div>
-                ) : contributions.length === 0 ? (
-                    <div className="mt-4">
-                        <EmptyState icon={<FileText className="h-5 w-5" />} title="No contributions added" description="Record contributions from this investor to build the funding ledger." />
-                    </div>
-                ) : (
-                    <>
-                        <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-                            <span className="font-medium text-[var(--text)]">{selectedInvestor.name}</span> total contribution: <span className="font-semibold text-[var(--text)]">{formatINR(contributionTotal)}</span>
-                        </div>
-                        <DataTable className="mt-4" caption="Contributions" columns={contributionsColumns} rows={contributions} rowKey={(row) => String(row.id)} />
-                    </>
-                )}
-            </PremiumCard>
-
-            {canManageInvestors && linkModalOpen && (
-                <Modal eyebrow="Investor" title="Link existing investor" onClose={() => setLinkModalOpen(false)} size="lg">
-                    <form onSubmit={handleLinkInvestor} className="space-y-4">
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <span className="text-sm font-medium text-[var(--text)]">Select investor from company master</span>
-                            <input
-                                value={contactSearch}
-                                onChange={(event) => setContactSearch(event.target.value)}
-                                placeholder="Search investor contacts by name or phone"
-                                className={`${inputClass} mb-2`}
-                            />
-                            {linkableInvestorContacts.length === 0 ? (
-                                <div className="rounded-lg border border-dashed border-[var(--border)] bg-white px-3 py-2 text-sm text-[var(--text-muted)]">
-                                    No unlinked active investor contacts are available.
-                                </div>
-                            ) : (
-                                <select
-                                    value={selectedContactId}
-                                    onChange={(event) => setSelectedContactId(event.target.value)}
-                                    className={inputClass}
-                                >
-                                    <option value="">Select an investor</option>
-                                    {linkableInvestorContacts.map((party) => (
-                                        <option key={party.id} value={party.id}>
-                                            {party.name}{party.email ? ` • ${party.email}` : ''}{party.mobile ? ` • ${party.mobile}` : ''}
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
-                        </div>
-
-                        <div className="grid gap-3 md:grid-cols-1">
-                            <Field label="Agreed share % for this project">
-                                <input type="number" min="0" max="100" step="0.01" className={inputClass} value={linkForm.investmentPercentage} onChange={(event) => setLinkForm((prev) => ({ ...prev, investmentPercentage: event.target.value }))} placeholder="Optional" />
-                            </Field>
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <AppButton variant="secondary" onClick={() => setLinkModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={savingLink}>{savingLink ? 'Linking...' : 'Link investor'}</AppButton>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
-            {canManageInvestors && termsModalOpen && editingTermsInvestor && (
-                <Modal eyebrow="Project investor terms" title="Update project-specific terms" onClose={() => setTermsModalOpen(false)} size="lg">
-                    <form onSubmit={handleSaveTerms} className="space-y-4">
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-secondary)]">
-                            <span className="font-medium">Investor:</span> {editingTermsInvestor.name}
-                        </div>
-                        <div className="grid gap-3 md:grid-cols-2">
-                            <Field label="Agreed share %">
-                                <input type="number" min="0" max="100" step="0.01" className={inputClass} value={termsForm.investmentPercentage} onChange={(event) => setTermsForm((prev) => ({ ...prev, investmentPercentage: event.target.value }))} />
-                            </Field>
-                            <label className="inline-flex items-center gap-2 text-sm text-[var(--text-secondary)] pt-8">
-                                <input type="checkbox" checked={termsForm.isActive} onChange={(event) => setTermsForm((prev) => ({ ...prev, isActive: event.target.checked }))} />
-                                Active for this project
-                            </label>
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <AppButton variant="secondary" onClick={() => setTermsModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={savingTerms}>{savingTerms ? 'Saving...' : 'Save terms'}</AppButton>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
-            <ConfirmDialog
-                open={canManageInvestors && !!deleteId}
-                title="Unlink investor?"
-                message="This removes the investor from this project while keeping the master profile in the Investors page."
-                danger
-                confirmLabel="Unlink investor"
-                onConfirm={handleDelete}
-                onCancel={() => setDeleteId(null)}
-            />
-
-            {canManageInvestors && contributionModalOpen && (
-                <Modal eyebrow="Contribution" title={editingContribution ? 'Edit contribution' : 'Add contribution'} onClose={() => setContributionModalOpen(false)} size="lg">
-                    <form onSubmit={handleContributionSave} className="space-y-4">
-                        <div className="grid gap-3 md:grid-cols-2">
-                            <Field label="Investor" required>
-                                <select className={inputClass} value={contributionForm.investorId} onChange={(event) => setContributionForm((prev) => ({ ...prev, investorId: event.target.value }))}>
-                                    <option value="">Select investor</option>
-                                    {activeInvestors.map((investor) => (
-                                        <option key={investor.id} value={investor.id}>{investor.name}</option>
-                                    ))}
-                                </select>
-                            </Field>
-                            <Field label="Amount" required>
-                                <input type="number" min="0" step="0.01" className={inputClass} value={contributionForm.amount} onChange={(event) => setContributionForm((prev) => ({ ...prev, amount: event.target.value }))} />
-                            </Field>
-                            <Field label="Contribution date">
-                                <input type="date" className={inputClass} value={contributionForm.contributionDate} onChange={(event) => setContributionForm((prev) => ({ ...prev, contributionDate: event.target.value }))} />
-                            </Field>
-                            <Field label="Reference number">
-                                <input className={inputClass} value={contributionForm.referenceNumber} onChange={(event) => setContributionForm((prev) => ({ ...prev, referenceNumber: event.target.value }))} />
-                            </Field>
-                            <Field label="Notes">
-                                <textarea className={`${inputClass} min-h-[96px]`} value={contributionForm.notes} onChange={(event) => setContributionForm((prev) => ({ ...prev, notes: event.target.value }))} />
-                            </Field>
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <AppButton variant="secondary" onClick={() => setContributionModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={savingContribution}>{savingContribution ? 'Saving...' : editingContribution ? 'Save changes' : 'Add contribution'}</AppButton>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
-            <ConfirmDialog
-                open={canManageInvestors && !!deleteContributionId}
-                title="Delete contribution?"
-                message="This removes the selected contribution entry from investor funding history."
-                danger
-                confirmLabel="Delete contribution"
-                onConfirm={handleContributionDelete}
-                onCancel={() => setDeleteContributionId(null)}
             />
         </>
     );

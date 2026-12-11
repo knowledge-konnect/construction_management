@@ -68,11 +68,15 @@ export default function ReportsPage() {
         setLoading(false);
     };
 
-    useEffect(() => { void load(); }, [projectId, status, from, to]);
+    useEffect(() => { void load(); }, []); // load once on mount; subsequent loads are triggered by Apply filters button
 
     useEffect(() => {
         const fromQuery = searchParams.get('projectId') ?? '';
-        setProjectId(fromQuery);
+        if (fromQuery !== projectId) {
+            setProjectId(fromQuery);
+            // Trigger a load when the project filter arrives from the URL (e.g. navigating from dashboard)
+            void load();
+        }
     }, [searchParams]);
 
     useEffect(() => {

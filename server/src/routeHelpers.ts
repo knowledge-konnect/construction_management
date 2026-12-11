@@ -173,17 +173,75 @@ export async function getOutstandingByExpenseId(
 
 // ─── Financial report helpers ─────────────────────────────────────────────────
 
-export async function getCompanyFinancialReport(companyId: string, projectId?: string | null) {
+export interface CompanyFinancialSource {
+    projects: any[];
+    invoices: any[];
+    expenses: any[];
+    receipts: any[];
+    allocations: any[];
+    investors: any[];
+    customers: any[];
+    expensePayments: any[];
+}
+
+/** One company-scoped read of the tables shared by the dashboard, monthly series, and v2 extras.
+ *  Fetches only the columns each consumer actually needs to minimise wire payload. */
+export async function loadCompanyFinancialSource(companyId: string): Promise<CompanyFinancialSource> {
     const [projects, invoices, expenses, receipts, allocations, investors, customers, expensePayments] = await Promise.all([
         (await import('./projects.js')).listProjectsForCompany(companyId),
-        supabaseAdmin.from('invoices').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin.from('project_expenses').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin.from('project_receipts').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin.from('payment_allocations').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin.from('project_investor_contributions').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
+        // Only the columns used by buildCompanyFinancialReport / buildMonthlySeriesFromSource
+        supabaseAdmin
+            .from('invoices')
+            .select('id, project_id, customer_id, status, grand_total, invoice_date, due_date, created_at')
+            .eq('company_id', companyId)
+            .then((r) => r.data ?? []),
+        supabaseAdmin
+            .from('project_expenses')
+            .select('id, project_id, status, bill_amount, bill_date, due_date, created_at')
+            .eq('company_id', companyId)
+            .then((r) => r.data ?? []),
+        supabaseAdmin
+            .from('project_receipts')
+            .select('id, project_id, customer_id, amount, received_date, voided_at, created_at')
+            .eq('company_id', companyId)
+            .then((r) => r.data ?? []),
+        supabaseAdmin
+            .from('payment_allocations')
+            .select('invoice_id, receipt_id, allocated_amount')
+            .eq('company_id', companyId)
+            .then((r) => r.data ?? []),
+        supabaseAdmin
+            .from('project_investor_contributions')
+            .select('id, project_id, amount, contribution_date, created_at')
+            .eq('company_id', companyId)
+            .then((r) => r.data ?? []),
         supabaseAdmin.from('customers').select('id, name').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin.from('project_expense_payments').select('project_expense_id, amount, voided_at').eq('company_id', companyId).then((r) => r.data ?? []),
+        supabaseAdmin
+            .from('project_expense_payments')
+            .select('project_expense_id, amount, voided_at')
+            .eq('company_id', companyId)
+            .then((r) => r.data ?? []),
     ]);
+
+    return {
+        projects: projects ?? [],
+        invoices: invoices ?? [],
+        expenses: expenses ?? [],
+        receipts: receipts ?? [],
+        allocations: allocations ?? [],
+        investors: investors ?? [],
+        customers: customers ?? [],
+        expensePayments: expensePayments ?? [],
+    };
+}
+
+export async function getCompanyFinancialReport(companyId: string, projectId?: string | null) {
+    const source = await loadCompanyFinancialSource(companyId);
+    return buildCompanyFinancialReport(source, projectId);
+}
+
+export function buildCompanyFinancialReport(source: CompanyFinancialSource, projectId?: string | null) {
+    const { projects, invoices, expenses, receipts, allocations, investors, customers, expensePayments } = source;
 
     const allProjects = projects ?? [];
     const scopedProjects = projectId
@@ -209,7 +267,10 @@ export async function getCompanyFinancialReport(companyId: string, projectId?: s
 
     const issuedInvoices = invoiceRows.filter((inv: any) => String(inv.status ?? '').trim() === 'Issued');
     const issuedInvoiceIds = new Set(issuedInvoices.map((inv: any) => inv.id));
-    const paidAllocations = (allocations ?? []).filter((a: any) => issuedInvoiceIds.has(a.invoice_id));
+    const validReceiptIds = new Set(receiptRows.filter((r: any) => !r.voided_at).map((r: any) => r.id));
+    const paidAllocations = (allocations ?? []).filter((a: any) =>
+        issuedInvoiceIds.has(a.invoice_id) && validReceiptIds.has(a.receipt_id)
+    );
 
     const allocatedByInvoice = new Map<string, number>();
     for (const allocation of paidAllocations) {
@@ -357,30 +418,24 @@ export async function getCompanyFinancialReport(companyId: string, projectId?: s
         defaulters,
         projectSummaries,
         projectsCount: scopedProjects.length,
-        activeProjects: scopedProjects.filter((p: any) => p.status === 'in_progress' || p.status === 'planned').length,
+        activeProjects: scopedProjects.filter((p: any) => p.status === 'in_progress').length,
         projectsAtRisk: projectsAtRiskSet.size,
     };
 }
 
-export async function getCompanyFinancialMonthlySeries(companyId: string, projectId?: string | null) {
-    const report = await getCompanyFinancialReport(companyId, projectId);
+export function buildMonthlySeriesFromSource(source: CompanyFinancialSource, projectId?: string | null) {
     const isInScope = (rowProjectId: string | null | undefined) => {
         if (!projectId) return true;
         return rowProjectId === projectId || (!rowProjectId && projectId === 'company-wide');
     };
-    const [invoices, expenses, receipts] = await Promise.all([
-        supabaseAdmin.from('invoices').select('*').eq('company_id', companyId).then((r) =>
-            (r.data ?? []).filter((inv: any) => {
-                return isInScope(inv.project_id);
-            }),
-        ),
-        supabaseAdmin.from('project_expenses').select('*').eq('company_id', companyId).then((r) =>
-            (r.data ?? []).filter((exp: any) => isInScope(exp.project_id)),
-        ),
-        supabaseAdmin.from('project_receipts').select('*').eq('company_id', companyId).then((r) =>
-            (r.data ?? []).filter((rec: any) => isInScope(rec.project_id)),
-        ),
-    ]);
+    const invoices = (source.invoices ?? []).filter((inv: any) => isInScope(inv.project_id));
+    const expenses = (source.expenses ?? []).filter((exp: any) => isInScope(exp.project_id));
+    const receipts = (source.receipts ?? []).filter((rec: any) => isInScope(rec.project_id));
+
+    return monthlySeriesFromRows(invoices, expenses, receipts);
+}
+
+function monthlySeriesFromRows(invoices: any[], expenses: any[], receipts: any[]) {
 
     const monthMap = new Map<string, any>();
     for (const inv of invoices.filter((r: any) => String(r.status ?? '').trim() === 'Issued')) {
@@ -405,7 +460,7 @@ export async function getCompanyFinancialMonthlySeries(companyId: string, projec
         monthMap.set(key, cur);
     }
 
-    const monthly = Array.from(monthMap.values())
+    return Array.from(monthMap.values())
         .map((entry: any) => ({
             month: entry.month,
             billed: formatMoneyNumber(entry.billed),
@@ -414,6 +469,12 @@ export async function getCompanyFinancialMonthlySeries(companyId: string, projec
             netCashFlow: formatMoneyNumber(entry.collected - entry.expenses),
         }))
         .sort((a: any, b: any) => a.month.localeCompare(b.month));
+}
+
+export async function getCompanyFinancialMonthlySeries(companyId: string, projectId?: string | null) {
+    const source = await loadCompanyFinancialSource(companyId);
+    const report = buildCompanyFinancialReport(source, projectId);
+    const monthly = buildMonthlySeriesFromSource(source, projectId);
 
     return {
         summary: {
@@ -427,13 +488,12 @@ export async function getCompanyFinancialMonthlySeries(companyId: string, projec
     };
 }
 
-export async function getCompanyFinancialYearlySeries(companyId: string, projectId?: string | null) {
-    const [invoices, expenses, receipts, investorContributions] = await Promise.all([
-        supabaseAdmin.from('invoices').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin.from('project_expenses').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin.from('project_receipts').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin.from('project_investor_contributions').select('*').eq('company_id', companyId).then((r) => r.data ?? []),
-    ]);
+export async function getCompanyFinancialYearlySeries(companyId: string, projectId?: string | null, preloaded?: CompanyFinancialSource) {
+    const source = preloaded ?? await loadCompanyFinancialSource(companyId);
+    const invoices = source.invoices ?? [];
+    const expenses = source.expenses ?? [];
+    const receipts = source.receipts ?? [];
+    const investorContributions = source.investors ?? [];
 
     const filteredInvoices = invoices.filter((r: any) => {
         const inScope = projectId

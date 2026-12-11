@@ -75,15 +75,15 @@ function safeWrite(key: string, value: unknown): void {
 // correctly scoped is the ONLY thing preventing one company's booking
 // receipts from appearing for another company signed into the same browser.
 function billingKey(scope: StorageScope, id: string): string {
-  return `sopan.flatBilling.${scope.userId}.${scope.companyId}.${id}`;
+  return `builderdocs.flatBilling.${scope.userId}.${scope.companyId}.${id}`;
 }
 
 function billingIndexKey(scope: StorageScope): string {
-  return `sopan.flatBilling_index.${scope.userId}.${scope.companyId}`;
+  return `builderdocs.flatBilling_index.${scope.userId}.${scope.companyId}`;
 }
 
 function billingSequenceKey(scope: StorageScope): string {
-  return `sopan.flatBillingSequence.${scope.userId}.${scope.companyId}`;
+  return `builderdocs.flatBillingSequence.${scope.userId}.${scope.companyId}`;
 }
 
 export const flatBillingRepo = {

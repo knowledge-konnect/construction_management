@@ -9,7 +9,7 @@ import { INDIAN_STATES, VALIDITY_OPTIONS } from '@/lib/constants';
 import { DEFAULT_SETTINGS } from '@/lib/defaults';
 import type { CompanySettings } from '@/lib/models';
 import { getSafeRedirectPath, validateCompanySettings } from '@/lib/utils';
-import { CheckCircle2, Eye, EyeOff, FileText, Info, Loader2, Save, ShieldCheck, Upload, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, FileText, Info, Loader2, Save, ShieldCheck, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -159,6 +159,14 @@ function UploadArea({
     );
 }
 
+const PROFILE_STEP_KEYS = ['companyName', 'email', 'gstin', 'mobile', 'pan', 'pincode', 'website'];
+
+const SETUP_STEPS = [
+    { label: 'Company', hint: 'Name and contact' },
+    { label: 'Branding', hint: 'Logo and signature' },
+    { label: 'Banking & defaults', hint: 'Bank, tax and terms' },
+];
+
 export default function CompanySetupPage() {
     const { user, logout } = useAuth();
     const { company, loading, createCompany } = useCompany();
@@ -167,6 +175,7 @@ export default function CompanySetupPage() {
     const { push } = useToast();
     const [settings, setSettings] = useState<CompanySettings>(DEFAULT_SETTINGS);
     const [saving, setSaving] = useState(false);
+    const [step, setStep] = useState(0);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [touched, setTouched] = useState<Record<string, boolean>>({});
     const [logoProcessing, setLogoProcessing] = useState(false);
@@ -259,6 +268,7 @@ export default function CompanySetupPage() {
         const nextErrors = validateCompanySettings(settings);
         if (Object.keys(nextErrors).length > 0) {
             setErrors(nextErrors);
+            setStep(Object.keys(nextErrors).some((key) => PROFILE_STEP_KEYS.includes(key)) ? 0 : 2);
             setTouched({
                 companyName: true,
                 mobile: true,
@@ -338,6 +348,34 @@ export default function CompanySetupPage() {
                     </div>
                 </div>
 
+                <nav aria-label="Setup steps" className="rounded-xl border border-[var(--border)] bg-white px-3 py-2.5">
+                    <ol className="grid grid-cols-3 gap-2">
+                        {SETUP_STEPS.map((item, index) => {
+                            const current = index === step;
+                            const done = index < step;
+                            return (
+                                <li key={item.label}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setStep(index)}
+                                        aria-current={current ? 'step' : undefined}
+                                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--surface-soft)]"
+                                    >
+                                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${current ? 'bg-[var(--primary)] text-white' : done ? 'bg-[var(--success)] text-white' : 'bg-[var(--surface-muted)] text-[var(--text-secondary)]'}`}>
+                                            {done ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : index + 1}
+                                        </span>
+                                        <span className="min-w-0">
+                                            <span className={`block truncate text-sm font-medium ${current ? 'text-[var(--primary)]' : 'text-[var(--text)]'}`}>{item.label}</span>
+                                            <span className="hidden truncate text-xs text-[var(--text-muted)] sm:block">{item.hint}</span>
+                                        </span>
+                                    </button>
+                                </li>
+                            );
+                        })}
+                    </ol>
+                </nav>
+
+                <div hidden={step !== 0}>
                 <SectionCard title="Essential Company Profile" description="Required for quotations, receipts, and branding.">
                     <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
                         <Field label="Company Name" required={true} error={fieldError('companyName')}>
@@ -438,7 +476,9 @@ export default function CompanySetupPage() {
                         </Field>
                     </div>
                 </SectionCard>
+                </div>
 
+                <div hidden={step !== 1}>
                 <SectionCard title="Branding & Document Preview" description="Keep quotation and receipt branding consistent.">
                     <div className="grid grid-cols-1 gap-3 xl:grid-cols-[0.85fr_1.15fr]">
                         <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-1">
@@ -542,7 +582,9 @@ export default function CompanySetupPage() {
                         </div>
                     </div>
                 </SectionCard>
+                </div>
 
+                <div hidden={step !== 2}>
                 <SectionCard title="Banking & Document Defaults" description="Optional banking details and defaults for new documents.">
                     <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
                         <Field label="Bank Name">
@@ -651,6 +693,7 @@ export default function CompanySetupPage() {
                         </Field>
                     </div>
                 </SectionCard>
+                </div>
 
                 <div className="flex flex-wrap items-center justify-between rounded-xl border border-[#DCE7FF] bg-[#F4F8FF] px-3 py-2 text-xs text-[var(--text-secondary)]">
                     <div className="flex items-center gap-2 text-[var(--text)]">
@@ -668,9 +711,22 @@ export default function CompanySetupPage() {
                         <div className="text-xs text-[var(--text-muted)]">
                             {hasUnsavedChanges ? 'You have unsaved changes.' : 'All changes saved.'}
                         </div>
-                        <AppButton onClick={handleSave} loading={saving} loadingText="Saving company…" className="min-w-[150px] py-2 text-sm">
-                            <Save className="h-4 w-4" /> Save & Continue
-                        </AppButton>
+                        <div className="flex items-center gap-2">
+                            {step > 0 && (
+                                <AppButton variant="secondary" onClick={() => setStep(step - 1)} className="py-2 text-sm">
+                                    <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
+                                </AppButton>
+                            )}
+                            {step < SETUP_STEPS.length - 1 ? (
+                                <AppButton onClick={() => setStep(step + 1)} className="min-w-[120px] py-2 text-sm">
+                                    Next <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                                </AppButton>
+                            ) : (
+                                <AppButton onClick={handleSave} loading={saving} loadingText="Saving company…" className="min-w-[150px] py-2 text-sm">
+                                    <Save className="h-4 w-4" /> Save & Continue
+                                </AppButton>
+                            )}
+                        </div>
                     </div>
                 </div>
             </div>

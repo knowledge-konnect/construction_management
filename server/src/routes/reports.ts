@@ -10,13 +10,14 @@ import { calculateProjectedMargin } from '../businessModels.js';
 import { listFlatBillingsForCompany } from '../flatBilling.js';
 import {
     getProjectRowById,
-    listInvestorContributionsForInvestor,
     listProjectExpensesForCompany,
     listProjectInvestorsForProject,
     listProjectReceiptsForProject,
-    listProjectsForCompany,
+    listProjectsForCompany
 } from '../projects.js';
 import {
+    buildCompanyFinancialReport,
+    buildMonthlySeriesFromSource,
     getCompanyFinancialMonthlySeries,
     getCompanyFinancialReport,
     getCompanyFinancialYearlySeries,
@@ -24,8 +25,13 @@ import {
     getProjectScopedAccessForRead,
     getQuotationRowsForCompany,
     inDateRange,
+    loadCompanyFinancialSource,
     parseDateOrNull,
 } from '../routeHelpers.js';
+
+function logDuration(app: FastifyInstance, operation: string, startedAt: number) {
+    app.log.info({ operation, durationMs: Date.now() - startedAt }, 'performance');
+}
 
 export function registerReportRoutes(app: FastifyInstance) {
     app.get('/api/reports/dashboard', async (request, reply) => {
@@ -49,17 +55,18 @@ export function registerReportRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            // Step 1: get project rows for this company (needed for .in() filters and progress base rows).
-            // Use service-level listing to avoid schema drift (e.g. is_deleted vs deleted_at).
-            const projectRows = await listProjectsForCompany(membership.companyId);
-            const scopedProjectRows = (projectRows ?? [])
+            // Load the shared financial source once — shared by the financial report,
+            // the pending supplier payments calculation, and the yearly series if needed.
+            const source = await loadCompanyFinancialSource(membership.companyId);
+
+            const scopedProjectRows = (source.projects ?? [])
                 .filter((row: any) => !row?.deleted_at && row?.is_deleted !== true)
                 .filter((row: any) => Boolean(row?.id));
             const projectIds = scopedProjectRows.map((row: any) => String(row.id));
 
-            // Step 2: fetch everything in parallel
-            const [report, stagesData, progressData, expensePaymentsData, expensesData] = await Promise.all([
-                getCompanyFinancialReport(membership.companyId, null),
+            // Fetch stages and progress in parallel alongside the financial report build
+            const [report, stagesData, progressData] = await Promise.all([
+                Promise.resolve(buildCompanyFinancialReport(source, null)),
                 projectIds.length > 0
                     ? supabaseAdmin
                         .from('project_stages')
@@ -76,16 +83,6 @@ export function registerReportRoutes(app: FastifyInstance) {
                         .order('update_date', { ascending: false })
                         .then((r) => r.data ?? [])
                     : Promise.resolve([]),
-                supabaseAdmin
-                    .from('project_expense_payments')
-                    .select('project_expense_id, amount, voided_at')
-                    .eq('company_id', membership.companyId)
-                    .then((r) => r.data ?? []),
-                supabaseAdmin
-                    .from('project_expenses')
-                    .select('id, project_id, bill_amount, status, due_date')
-                    .eq('company_id', membership.companyId)
-                    .then((r) => r.data ?? []),
             ]);
 
             // Per-project: current stage, latest progress, expected end date
@@ -114,7 +111,6 @@ export function registerReportRoutes(app: FastifyInstance) {
                 const latestUpdate = latestProgressByProject.get(projectId) ?? null;
                 const latestProgressDate = latestProgressDateByProject.get(projectId) ?? null;
 
-                // Progress: prefer latest update percentage, fall back to stage completion
                 const progressPercent = latestUpdate?.progress_percentage != null
                     ? Number(latestUpdate.progress_percentage)
                     : currentStage?.completion_percentage != null
@@ -132,9 +128,9 @@ export function registerReportRoutes(app: FastifyInstance) {
                 };
             });
 
-            // Pending supplier payments: non-void expenses with an outstanding balance
+            // Pending supplier payments: derive from the already-loaded source data
             const paidByExpense = new Map<string, number>();
-            for (const payment of expensePaymentsData) {
+            for (const payment of source.expensePayments ?? []) {
                 if (payment.voided_at) continue;
                 const expId = String(payment.project_expense_id ?? '');
                 if (!expId) continue;
@@ -142,7 +138,7 @@ export function registerReportRoutes(app: FastifyInstance) {
             }
             const today = new Date();
             today.setHours(0, 0, 0, 0);
-            const pendingSupplierPayments = (expensesData as any[])
+            const pendingSupplierPayments = (source.expenses as any[])
                 .filter((e) => (e.status ?? 'void') !== 'void')
                 .reduce<Array<{ expenseId: string; projectId: string | null; outstanding: number; dueDate: string | null; isOverdue: boolean }>>((acc, e) => {
                     const bill = Number(e.bill_amount ?? 0);
@@ -167,6 +163,148 @@ export function registerReportRoutes(app: FastifyInstance) {
             });
         } catch (err: any) {
             app.log.error(err, 'Failed to generate v2 dashboard report');
+            return reply.status(500).send({ error: 'Failed to generate dashboard report.' });
+        }
+    });
+
+    // Merged endpoint that returns everything the DashboardPage needs in one round trip:
+    // financial report + project progress + pending supplier payments + monthly series.
+    app.get('/api/reports/dashboard-full', async (request, reply) => {
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
+        if (!membership) return;
+
+        const { projectId } = request.query as { projectId?: string };
+
+        try {
+            // Single load of all financial source data — reused by every sub-computation below.
+            const source = await loadCompanyFinancialSource(membership.companyId);
+
+            const scopedProjectRows = (source.projects ?? [])
+                .filter((row: any) => !row?.deleted_at && row?.is_deleted !== true)
+                .filter((row: any) => Boolean(row?.id));
+            const projectIds = scopedProjectRows.map((row: any) => String(row.id));
+
+            // Stages and progress fetched in parallel with report/monthly build (synchronous from source)
+            const [stagesData, progressData, flatBillings] = await Promise.all([
+                projectIds.length > 0
+                    ? supabaseAdmin
+                        .from('project_stages')
+                        .select('id, project_id, name, sequence_number, status, completion_percentage')
+                        .in('project_id', projectIds)
+                        .order('sequence_number', { ascending: true })
+                        .then((r) => r.data ?? [])
+                    : Promise.resolve([]),
+                projectIds.length > 0
+                    ? supabaseAdmin
+                        .from('project_progress_updates')
+                        .select('id, project_id, progress_percentage, update_date, created_at')
+                        .in('project_id', projectIds)
+                        .order('update_date', { ascending: false })
+                        .then((r) => r.data ?? [])
+                    : Promise.resolve([]),
+                listFlatBillingsForCompany(membership.companyId, projectId ?? null),
+            ]);
+
+            // Build financial report and monthly series from the same source — no extra DB calls
+            const report = buildCompanyFinancialReport(source, projectId ?? null);
+            const monthlyArr = buildMonthlySeriesFromSource(source, projectId ?? null);
+
+            // Project progress
+            const stagesByProject = new Map<string, any[]>();
+            for (const stage of stagesData) {
+                const arr = stagesByProject.get(stage.project_id) ?? [];
+                arr.push(stage);
+                stagesByProject.set(stage.project_id, arr);
+            }
+            const latestProgressByProject = new Map<string, any>();
+            const latestProgressDateByProject = new Map<string, string>();
+            for (const update of progressData) {
+                if (!latestProgressByProject.has(update.project_id)) {
+                    latestProgressByProject.set(update.project_id, update);
+                    latestProgressDateByProject.set(update.project_id, update.update_date ?? update.created_at ?? '');
+                }
+            }
+            const projectProgress = scopedProjectRows.map((project: any) => {
+                const pid = String(project.id);
+                const stages = stagesByProject.get(pid) ?? [];
+                const inProgressStage = stages.find((s: any) => s.status === 'in_progress');
+                const currentStage = inProgressStage ?? stages[stages.length - 1] ?? null;
+                const latestUpdate = latestProgressByProject.get(pid) ?? null;
+                const progressPercent = latestUpdate?.progress_percentage != null
+                    ? Number(latestUpdate.progress_percentage)
+                    : currentStage?.completion_percentage != null
+                        ? Number(currentStage.completion_percentage)
+                        : null;
+                return {
+                    projectId: pid,
+                    projectName: project.name,
+                    status: project.status ?? 'planned',
+                    expectedEndDate: project.expected_end_date ?? null,
+                    currentStageName: currentStage?.name ?? null,
+                    progressPercent,
+                    latestProgressDate: latestProgressDateByProject.get(pid) ?? null,
+                };
+            });
+
+            // Pending supplier payments from pre-loaded source
+            const paidByExpense = new Map<string, number>();
+            for (const payment of source.expensePayments ?? []) {
+                if (payment.voided_at) continue;
+                const expId = String(payment.project_expense_id ?? '');
+                if (!expId) continue;
+                paidByExpense.set(expId, (paidByExpense.get(expId) ?? 0) + Number(payment.amount ?? 0));
+            }
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const pendingSupplierPayments = (source.expenses as any[])
+                .filter((e) => (e.status ?? 'void') !== 'void')
+                .reduce<Array<{ expenseId: string; projectId: string | null; outstanding: number; dueDate: string | null; isOverdue: boolean }>>((acc, e) => {
+                    const bill = Number(e.bill_amount ?? 0);
+                    const paid = paidByExpense.get(e.id) ?? 0;
+                    const outstanding = Math.max(0, bill - paid);
+                    if (outstanding > 0) {
+                        acc.push({
+                            expenseId: e.id,
+                            projectId: e.project_id ?? null,
+                            outstanding,
+                            dueDate: e.due_date ?? null,
+                            isOverdue: e.due_date ? new Date(e.due_date) < today : false,
+                        });
+                    }
+                    return acc;
+                }, []);
+
+            return reply.send({
+                dashboard: report,
+                projectProgress,
+                pendingSupplierPayments,
+                monthly: monthlyArr,
+                monthlySummary: {
+                    totalBilled: report.totalBilled,
+                    totalCollected: report.totalCollected,
+                    totalExpenses: report.totalExpenses,
+                    totalOutstanding: report.totalOutstanding,
+                    netCashFlow: report.netCashFlow,
+                },
+                projects: scopedProjectRows.map((p: any) => ({
+                    id: p.id,
+                    name: p.name,
+                    status: p.status ?? 'planned',
+                    projectNumber: p.project_number ?? null,
+                    businessModel: p.business_model ?? null,
+                    contractAmount: Number(p.contract_amount ?? 0),
+                    projectedSalesValue: Number(p.projected_sales_value ?? 0),
+                    landCost: Number(p.land_cost ?? 0),
+                    budgetAmount: p.budget_amount != null ? Number(p.budget_amount) : null,
+                    startDate: p.start_date ?? null,
+                    expectedEndDate: p.expected_end_date ?? null,
+                    developmentArrangement: p.development_arrangement ?? null,
+                    projectTypeSnapshot: p.project_type_snapshot ?? null,
+                })),
+                bookingReceipts: [],
+            });
+        } catch (err: any) {
+            app.log.error(err, 'Failed to generate full dashboard report');
             return reply.status(500).send({ error: 'Failed to generate dashboard report.' });
         }
     });
@@ -311,15 +449,16 @@ export function registerReportRoutes(app: FastifyInstance) {
             const toDate = parseDateOrNull(to);
 
             try {
-                const projectIds = projectId
-                    ? [projectId]
-                    : (await supabaseAdmin.from('projects').select('id').eq('company_id', membership.companyId)).data?.map((row: any) => row.id) ?? [];
-
-                const { data, error } = await supabaseAdmin
+                // Query receipts directly by company_id (or narrow to a single project).
+                // Avoids a separate "get all project ids" round trip when no projectId filter is set.
+                let query = supabaseAdmin
                     .from('project_receipts')
                     .select('*')
-                    .in('project_id', projectIds)
+                    .eq('company_id', membership.companyId)
                     .order('received_date', { ascending: false });
+                if (projectId) query = query.eq('project_id', projectId);
+
+                const { data, error } = await query;
                 if (error) throw error;
 
                 const receipts = (data ?? []).filter((row: any) => inDateRange(row.received_date ?? row.created_at, fromDate, toDate));
@@ -423,13 +562,34 @@ export function registerReportRoutes(app: FastifyInstance) {
 
         try {
             const investors = await listProjectInvestorsForProject(projectId, membership.companyId);
-            const investorSummaries = await Promise.all(
-                investors.map(async (investor: any) => {
-                    const contributions = await listInvestorContributionsForInvestor(investor.id, membership.companyId);
-                    const totalContributed = contributions.reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
-                    return { investor, contributions, totalContributed };
-                }),
-            );
+
+            if (investors.length === 0) {
+                return reply.send({ investors: [] });
+            }
+
+            // Batch fetch all contributions in one query instead of N sequential queries
+            const investorIds = investors.map((inv: any) => inv.id);
+            const { data: allContributions, error: contribError } = await supabaseAdmin
+                .from('project_investor_contributions')
+                .select('id, project_investor_id, amount, contribution_date, reference_number, notes, created_at')
+                .in('project_investor_id', investorIds)
+                .eq('company_id', membership.companyId);
+            if (contribError) throw contribError;
+
+            // Group contributions by investor id
+            const contribByInvestor = new Map<string, any[]>();
+            for (const contrib of allContributions ?? []) {
+                const list = contribByInvestor.get(contrib.project_investor_id) ?? [];
+                list.push(contrib);
+                contribByInvestor.set(contrib.project_investor_id, list);
+            }
+
+            const investorSummaries = investors.map((investor: any) => {
+                const contributions = contribByInvestor.get(investor.id) ?? [];
+                const totalContributed = contributions.reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
+                return { investor, contributions, totalContributed };
+            });
+
             return reply.send({ investors: investorSummaries });
         } catch (err: any) {
             app.log.error(err, 'Failed to generate investor report');
@@ -438,87 +598,101 @@ export function registerReportRoutes(app: FastifyInstance) {
     });
 
     app.get('/api/reports/project-financials', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
-        if (membership) {
-            const projectId = (request.query as { projectId?: string }).projectId;
-            if (!projectId) return reply.status(400).send({ error: 'Project is required.' });
-
-            try {
-                const [expenses, receipts, investors] = await Promise.all([
-                    listProjectExpensesForCompany(membership.companyId, projectId),
-                    listProjectReceiptsForProject(projectId, membership.companyId),
-                    listProjectInvestorsForProject(projectId, membership.companyId),
-                ]);
-
-                const project = await getProjectRowById(projectId);
-                const contractValue = Number(project?.contract_amount ?? 0);
-                const projectBudget = Number(project?.budget_amount ?? 0);
-                const actualCost = expenses.filter((row: any) => row.status !== 'void').reduce((sum: number, row: any) => sum + Number(row.bill_amount ?? 0), 0);
-                const customerCollections = receipts.filter((row: any) => !row.voided_at).reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
-
-                let investorContributions = 0;
-                for (const investor of investors) {
-                    const contributions = await listInvestorContributionsForInvestor(investor.id, membership.companyId);
-                    investorContributions += contributions.reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
-                }
-
-                const expectedProjectMargin = calculateProjectedMargin({
-                    businessModel: (project as any)?.business_model,
-                    developmentArrangement: (project as any)?.development_arrangement,
-                    contractAmount: project?.contract_amount,
-                    budgetAmount: project?.budget_amount,
-                    projectedSalesValue: (project as any)?.projected_sales_value,
-                    landCost: (project as any)?.land_cost,
-                });
-                const budgetRemaining = projectBudget - actualCost;
-                const budgetUtilization = projectBudget > 0 ? (actualCost / projectBudget) * 100 : 0;
-                const cashBasedProfitLoss = customerCollections - actualCost;
-                const netCashFlow = customerCollections - actualCost;
-                return reply.send({
-                    summary: {
-                        contractValue,
-                        projectBudget,
-                        actualCost,
-                        customerCollections,
-                        investorContributions,
-                        expectedProjectMargin,
-                        cashBasedProfitLoss,
-                        budgetRemaining,
-                        budgetUtilization,
-                        netCashFlow,
-                    },
-                });
-            } catch (err: any) {
-                app.log.error(err, 'Failed to generate project financial report');
-                return reply.status(500).send({ error: 'Failed to generate project financial report.' });
-            }
-        }
-
         const projectId = (request.query as { projectId?: string }).projectId;
         if (!projectId) return reply.status(400).send({ error: 'Project is required.' });
-        const projectScope = await getProjectScopedAccessForRead(request, reply, 'project financial report', projectId, {
-            requireFinancialAccess: true,
-        });
-        if (!projectScope) return;
+
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
+        let project: any;
+
+        if (membership) {
+            project = await getProjectRowById(projectId);
+            if (!project || project.company_id !== membership.companyId) {
+                return reply.status(project ? 403 : 404).send({ error: project ? 'Forbidden.' : 'Project not found.' });
+            }
+        } else {
+            const projectScope = await getProjectScopedAccessForRead(request, reply, 'project financial report', projectId, {
+                requireFinancialAccess: true,
+            });
+            if (!projectScope) return;
+            project = await getProjectRowById(projectId);
+            if (!project) return reply.status(404).send({ error: 'Project not found.' });
+        }
 
         try {
-            const project = await getProjectRowById(projectId);
-            if (!project) return reply.status(404).send({ error: 'Project not found.' });
-            const [expenses, receipts, investors] = await Promise.all([
+            const [expenses, receipts, investors, flatBillings] = await Promise.all([
                 listProjectExpensesForCompany(project.company_id, projectId),
                 listProjectReceiptsForProject(projectId, project.company_id),
                 listProjectInvestorsForProject(projectId, project.company_id),
+                membership ? listFlatBillingsForCompany(membership.companyId, projectId) : Promise.resolve([]),
             ]);
 
             const contractValue = Number(project.contract_amount ?? 0);
             const projectBudget = Number(project.budget_amount ?? 0);
-            const actualCost = expenses.filter((row: any) => row.status !== 'void').reduce((sum: number, row: any) => sum + Number(row.bill_amount ?? 0), 0);
-            const customerCollections = receipts.filter((row: any) => !row.voided_at).reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
+            const activeExpenses = expenses.filter((row: any) => row.status !== 'void');
+            const actualCost = activeExpenses.reduce((sum: number, row: any) => sum + Number(row.bill_amount ?? 0), 0);
+            const expenseIds = activeExpenses.map((row: any) => String(row.id)).filter(Boolean);
 
+            let supplierPayments = 0;
+            let supplierOutstanding = 0;
+            if (expenseIds.length > 0) {
+                const { data: expensePayments, error: expensePaymentsError } = await supabaseAdmin
+                    .from('project_expense_payments')
+                    .select('project_expense_id, amount, voided_at')
+                    .in('project_expense_id', expenseIds)
+                    .eq('company_id', project.company_id);
+                if (expensePaymentsError) throw expensePaymentsError;
+
+                const paidByExpense = new Map<string, number>();
+                for (const payment of expensePayments ?? []) {
+                    if (payment.voided_at) continue;
+                    const expenseId = String(payment.project_expense_id ?? '');
+                    paidByExpense.set(expenseId, (paidByExpense.get(expenseId) ?? 0) + Number(payment.amount ?? 0));
+                }
+
+                supplierPayments = activeExpenses.reduce(
+                    (sum: number, row: any) => sum + (paidByExpense.get(String(row.id)) ?? 0),
+                    0,
+                );
+                supplierOutstanding = activeExpenses.reduce(
+                    (sum: number, row: any) => sum + Math.max(0, Number(row.bill_amount ?? 0) - (paidByExpense.get(String(row.id)) ?? 0)),
+                    0,
+                );
+            }
+
+            const projectReceiptCollections = receipts.filter((row: any) => !row.voided_at)
+                .reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
+
+            let bookingReceiptCollections = 0;
+            let bookingReceiptOutstanding = 0;
+            if (membership) {
+                for (const row of flatBillings ?? []) {
+                    const details = Array.isArray((row as any).booking_receipt_details)
+                        ? (row as any).booking_receipt_details[0]
+                        : (row as any).booking_receipt_details;
+                    const schedules = Array.isArray((row as any).payment_schedules)
+                        ? (row as any).payment_schedules
+                        : [];
+                    const paid = schedules
+                        .filter((schedule: any) => String(schedule.status ?? '').trim().toLowerCase() === 'paid')
+                        .reduce((sum: number, schedule: any) => sum + Number(schedule.amount ?? 0), 0);
+                    const agreementValue = Number(details?.agreement_value ?? (row as any).grand_total ?? 0);
+                    bookingReceiptCollections += paid;
+                    bookingReceiptOutstanding += Math.max(0, agreementValue - paid);
+                }
+            }
+
+            const customerCollections = projectReceiptCollections + bookingReceiptCollections;
+
+            const investorIds = investors.map((inv: any) => String(inv.id)).filter(Boolean);
             let investorContributions = 0;
-            for (const investor of investors) {
-                const contributions = await listInvestorContributionsForInvestor(investor.id, project.company_id);
-                investorContributions += contributions.reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
+            if (investorIds.length > 0) {
+                const { data: allContribs, error: contribError } = await supabaseAdmin
+                    .from('project_investor_contributions')
+                    .select('project_investor_id, amount')
+                    .in('project_investor_id', investorIds)
+                    .eq('company_id', project.company_id);
+                if (contribError) throw contribError;
+                investorContributions = (allContribs ?? []).reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
             }
 
             const expectedProjectMargin = calculateProjectedMargin({
@@ -531,24 +705,28 @@ export function registerReportRoutes(app: FastifyInstance) {
             });
             const budgetRemaining = projectBudget - actualCost;
             const budgetUtilization = projectBudget > 0 ? (actualCost / projectBudget) * 100 : 0;
-            const cashBasedProfitLoss = customerCollections - actualCost;
-            const netCashFlow = customerCollections - actualCost;
+
             return reply.send({
                 summary: {
                     contractValue,
                     projectBudget,
                     actualCost,
                     customerCollections,
+                    projectReceiptCollections,
+                    bookingReceiptCollections,
+                    bookingReceiptOutstanding,
+                    supplierPayments,
+                    supplierOutstanding,
                     investorContributions,
                     expectedProjectMargin,
-                    cashBasedProfitLoss,
+                    cashBasedProfitLoss: customerCollections - supplierPayments,
                     budgetRemaining,
                     budgetUtilization,
-                    netCashFlow,
+                    netCashFlow: customerCollections - supplierPayments,
                 },
             });
         } catch (err: any) {
-            app.log.error(err, 'Failed to generate project-scoped financial report');
+            app.log.error(err, 'Failed to generate project financial report');
             return reply.status(500).send({ error: 'Failed to generate project financial report.' });
         }
     });
@@ -568,7 +746,15 @@ export function registerReportRoutes(app: FastifyInstance) {
                 listProjectExpensesForCompany(membership.companyId),
             ]);
 
-            const quotationRevenue = quotations
+            // acceptedQuotationValue: total value of accepted quotations only.
+            // This is a planning/pipeline metric, NOT actual revenue.
+            // Actual revenue = Amount Billed (invoices issued).
+            // Actual money in = Money Received (project_receipts).
+            const acceptedQuotationValue = quotations
+                .filter((row) => {
+                    const s = String(row.status ?? '').trim();
+                    return s === 'Accepted' || s === 'ACCEPTED';
+                })
                 .filter((row) => inDateRange(row.quotation_date ?? row.created_at, fromDate, toDate))
                 .reduce((sum, row) => sum + Number(row.grand_total ?? 0), 0);
 
@@ -579,9 +765,12 @@ export function registerReportRoutes(app: FastifyInstance) {
             return reply.send({
                 summary: {
                     projectsTracked: projects.length,
-                    quotationRevenue,
+                    // Keep quotationRevenue for backward compatibility with existing frontend consumers.
+                    // Frontend should display this as "Accepted Quotation Value", not "Revenue".
+                    quotationRevenue: acceptedQuotationValue,
+                    acceptedQuotationValue,
                     expenseTotal,
-                    profitEstimate: quotationRevenue - expenseTotal,
+                    profitEstimate: acceptedQuotationValue - expenseTotal,
                 },
             });
         } catch (err: any) {
@@ -606,16 +795,17 @@ export function registerReportRoutes(app: FastifyInstance) {
                 .filter((row) => String(row.status ?? '').trim() === 'Accepted' || String(row.status ?? '').trim() === 'ACCEPTED')
                 .reduce((sum, row) => sum + Number(row.grand_total ?? 0), 0);
 
-            const bookingRevenue = flatBillings.reduce((sum, row) => {
-                const amount = Number(row.grand_total ?? 0);
-                return sum + (Number.isFinite(amount) ? amount : 0);
-            }, 0);
+            // Booking receipt agreement values are planning documents only —
+            // they are NEVER counted as actual revenue or money received.
+            // The previous code added bookingRevenue here which inflated revenue incorrectly.
+            const acceptedQuotationValue = acceptedRevenue;
 
             const projectCost = expenses
                 .filter((row) => (row.status ?? 'void') !== 'void')
                 .reduce((sum, row) => sum + Number(row.bill_amount ?? 0), 0);
 
-            const revenue = acceptedRevenue + bookingRevenue;
+            // revenue is now only accepted quotation value, not booking agreement totals.
+            const revenue = acceptedQuotationValue;
             const profit = revenue - projectCost;
             const margin = revenue > 0 ? (profit / revenue) * 100 : 0;
             const projectsAtRisk = projects.filter((row) => row.status === 'on_hold' || row.status === 'cancelled').length;
@@ -633,8 +823,10 @@ export function registerReportRoutes(app: FastifyInstance) {
             });
 
             const monthSummaries = months.map(({ key, label, start, end }) => {
-                const revenueForMonth = [...quotations, ...flatBillings].reduce((sum, row) => {
-                    const rawDate = (row as any).quotation_date ?? (row as any).created_at ?? (row as any).date ?? (row as any).updated_at ?? null;
+                // Monthly revenue uses accepted quotations only — no booking receipt values.
+                const revenueForMonth = quotations.reduce((sum, row) => {
+                    if (String((row as any).status ?? '').trim() !== 'Accepted' && String((row as any).status ?? '').trim() !== 'ACCEPTED') return sum;
+                    const rawDate = (row as any).quotation_date ?? (row as any).created_at ?? null;
                     if (!rawDate) return sum;
                     const valueDate = new Date(rawDate);
                     if (Number.isNaN(valueDate.getTime()) || valueDate < start || valueDate > end) return sum;
@@ -658,6 +850,10 @@ export function registerReportRoutes(app: FastifyInstance) {
 
             return reply.send({
                 summary: {
+                    // acceptedQuotationValue: total value of accepted quotations (planning metric).
+                    // This is NOT actual revenue — money billed comes from invoices,
+                    // money received comes from project_receipts.
+                    acceptedQuotationValue: revenue,
                     revenue,
                     cost: projectCost,
                     profit,

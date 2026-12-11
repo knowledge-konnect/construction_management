@@ -8,6 +8,7 @@ import {
 import {
     applySuccessfulPayment,
     cancelSubscription,
+    getPaymentOrder,
     confirmPaymentFromWebhook,
     createRazorpayOrder,
     getSubscriptionSummary,
@@ -32,6 +33,11 @@ export function registerSubscriptionRoutes(app: FastifyInstance) {
     });
 
     app.post('/api/subscription/checkout', async (request, reply) => {
+        // Paid plans are switched off until launch. Set SUBSCRIPTIONS_ENABLED=true to accept payments.
+        if (process.env.SUBSCRIPTIONS_ENABLED !== 'true') {
+            return reply.status(503).send({ error: 'Paid plans are coming soon.' });
+        }
+
         const body = request.body as { billingCycle?: BillingCycle };
         if (body?.billingCycle !== 'monthly' && body?.billingCycle !== 'yearly') {
             return reply.status(400).send({ error: 'billingCycle must be "monthly" or "yearly".' });
@@ -62,13 +68,11 @@ export function registerSubscriptionRoutes(app: FastifyInstance) {
 
     app.post('/api/subscription/verify', async (request, reply) => {
         const body = request.body as {
-            billingCycle?: BillingCycle;
             razorpayOrderId?: string;
             razorpayPaymentId?: string;
             razorpaySignature?: string;
         };
         if (
-            (body?.billingCycle !== 'monthly' && body?.billingCycle !== 'yearly') ||
             !isNonEmptyString(body?.razorpayOrderId) ||
             !isNonEmptyString(body?.razorpayPaymentId) ||
             !isNonEmptyString(body?.razorpaySignature)
@@ -85,7 +89,15 @@ export function registerSubscriptionRoutes(app: FastifyInstance) {
                 return reply.status(400).send({ error: 'Payment verification failed.' });
             }
 
-            await applySuccessfulPayment(membership.companyId, body.billingCycle!, body.razorpayOrderId!, body.razorpayPaymentId!);
+            const applied = await applySuccessfulPayment(membership.companyId, body.razorpayOrderId!, body.razorpayPaymentId!);
+            if (!applied) {
+                // Not applied now: either an order that is not ours, or one already applied.
+                const order = await getPaymentOrder(body.razorpayOrderId!);
+                if (!order || order.company_id !== membership.companyId) {
+                    return reply.status(404).send({ error: 'Payment not found.' });
+                }
+                return reply.send({ ok: true, alreadyApplied: true });
+            }
             return reply.send({ ok: true });
         } catch (err: any) {
             app.log.error(err, 'Failed to verify payment');
@@ -132,7 +144,7 @@ export function registerSubscriptionRoutes(app: FastifyInstance) {
             if (event?.event === 'payment.captured') {
                 const payment = event?.payload?.payment?.entity;
                 if (payment?.order_id && payment?.id) {
-                    await confirmPaymentFromWebhook(payment.order_id, payment.id);
+                    await confirmPaymentFromWebhook(payment.order_id, payment.id, typeof payment.amount === 'number' ? payment.amount : undefined);
                 }
             }
             return reply.send({ received: true });

@@ -1,8 +1,9 @@
 import BrandLogo from '@/components/BrandLogo';
 import { AppButton, StatCard } from '@/components/ui/DesignSystem';
+import { MaskedPrice } from '@/components/ui/MaskedPrice';
 import {
   ArrowRight, BarChart3, CalendarClock, Check, CheckCircle2, ChevronDown, FileText, FolderKanban,
-  IndianRupee, LayoutDashboard, Menu, PiggyBank, ReceiptText, Settings, Users, WalletCards, X,
+  IndianRupee, LayoutDashboard, ListChecks, Menu, PiggyBank, ReceiptText, Settings, Truck, UserCheck, Users, WalletCards, X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -23,6 +24,9 @@ const features = [
   { icon: Users, title: 'Customer and Supplier Management', description: 'Maintain customer and supplier records once, then use them across quotations, projects, receipts, and payments.' },
   { icon: PiggyBank, title: 'Investor Management', description: 'Track investor records and contributions with visibility through dedicated investor and reporting views.' },
   { icon: WalletCards, title: 'Expenses and Payments', description: 'Record project expenses, customer receipts, and supplier payments to keep balances and obligations visible.' },
+  { icon: Truck, title: 'Purchase Orders and Materials', description: 'Raise purchase orders against a project and record material receipts so received quantities stay visible.' },
+  { icon: ListChecks, title: 'Stages and Progress Tracking', description: 'Break each project into stages and update progress as work moves, so the current status is always clear.' },
+  { icon: UserCheck, title: 'Customer and Investor Access', description: 'Give customers and investors their own view of the projects they are linked to, managed by your owners and admins.' },
 ];
 
 const businessTypes = [
@@ -35,7 +39,7 @@ const businessTypes = [
 const steps = [
   { step: '01', title: 'Set up your company and business information', description: 'Configure company profile details and base records so your quotation and project workflows start with clean data.' },
   { step: '02', title: 'Create quotations and projects', description: 'Prepare project quotations, then create projects directly from accepted opportunities or start projects directly.' },
-  { step: '03', title: 'Track progress, expenses, and payments', description: 'Monitor execution progress, log project expenses, and record customer and supplier payment activity.' },
+  { step: '03', title: 'Track progress, expenses, and payments', description: 'Monitor stage progress, log project expenses, raise purchase orders, and record customer and supplier payment activity.' },
   { step: '04', title: 'Review financial reports and outstanding balances', description: 'Use dashboard and reports to review collections, expenses, and unpaid balances for informed decisions.' },
 ];
 
@@ -64,20 +68,17 @@ const proPlanFeatures = [
   'Unlimited quotation usage once your paid plan is active',
   'Project management and progress tracking',
   'Expense and supplier payment tracking',
+  'Purchase orders and material receipt tracking',
   'Customer receipt and payment tracking',
   'Financial reports and outstanding-balance visibility',
   'Company branding and document support in the app',
 ];
 
-// Annual saves 5,988 - 4,999 = 989 (about 17%).
-const PRO_MONTHLY = 499;
-const PRO_ANNUAL = 4999;
-const PRO_ANNUAL_SAVING = PRO_MONTHLY * 12 - PRO_ANNUAL;
-const PRO_ANNUAL_PER_MONTH = Math.round(PRO_ANNUAL / 12);
-
 const faqs = [
   { question: 'Which construction businesses can use BuilderDocs?', answer: 'BuilderDocs is built for individual house contractors, apartment developers, civil contractors, and teams that need centralized quotation, project, and finance tracking.' },
-  { question: 'Can I track project expenses and payments?', answer: 'Yes. BuilderDocs supports project expense tracking, customer payment receipts, supplier payments, and outstanding-balance visibility.' },
+  { question: 'Can I track project expenses and payments?', answer: 'Yes. BuilderDocs supports project expense tracking, customer payment receipts, supplier payments, purchase orders with material receipts, and outstanding-balance visibility.' },
+  { question: 'Can my customers or investors see their projects?', answer: 'Yes. Owners and admins can give customers and investors access to the projects they are linked to, and remove that access at any time.' },
+  { question: 'When will paid plans be available?', answer: 'Paid plans are coming soon and pricing will be shared on this page. The free plan is available now and includes up to 3 quotations a month.' },
   { question: 'Can I manage apartment bookings?', answer: 'Yes. The application includes booking receipt workflows with booking IDs, staged payments, and receipt documents.' },
   { question: 'Can I migrate existing data?', answer: 'There is no one-click migration wizard in the current app. Existing records can be moved in using your current process and then managed in BuilderDocs.' },
   { question: 'Is my company data secure?', answer: 'BuilderDocs keeps company data scoped by organization and user access through the existing authentication and company access controls.' },
@@ -91,9 +92,9 @@ const previewNav = [
   { label: 'Dashboard', icon: LayoutDashboard, active: true },
   { label: 'Projects', icon: FolderKanban },
   { label: 'Quotations', icon: FileText },
-  { label: 'Customers', icon: Users },
-  { label: 'Expenses', icon: IndianRupee },
-  { label: 'Payments', icon: ReceiptText },
+  { label: 'Finance', icon: IndianRupee },
+  { label: 'Expenses', icon: WalletCards },
+  { label: 'Booking Receipts', icon: ReceiptText },
   { label: 'Reports', icon: BarChart3 },
   { label: 'Settings', icon: Settings },
 ];
@@ -513,11 +514,6 @@ export default function LandingPage() {
                     className={`rounded-full px-4 py-1.5 transition ${annual === k ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
                   >
                     {l}
-                    {k && (
-                      <span className={`ml-2 rounded-full px-1.5 py-0.5 text-xs font-semibold ${annual ? 'bg-white/20 text-white' : 'bg-[var(--success-soft)] text-[var(--success)]'}`}>
-                        Save 17%
-                      </span>
-                    )}
                   </button>
                 ))}
               </div>
@@ -547,18 +543,14 @@ export default function LandingPage() {
               <div className="flex flex-col rounded-3xl border-2 border-[#D9E7FF] bg-white p-8 shadow-[0_18px_42px_rgba(29,78,216,0.12)]">
                 <div className="flex items-center justify-between gap-4">
                   <p className="text-sm font-semibold text-[var(--primary)]">Pro</p>
-                  <span className="rounded-full bg-[var(--primary-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)]">Recommended</span>
+                  <span className="rounded-full bg-[var(--primary-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)]">Coming soon</span>
                 </div>
 
                 <div className="mt-4 flex items-baseline gap-2">
-                  <span className="text-4xl font-bold tabular-nums text-[var(--text)]">₹{(annual ? PRO_ANNUAL : PRO_MONTHLY).toLocaleString('en-IN')}</span>
+                  <MaskedPrice pattern={annual ? '✕,✕✕✕' : '✕✕✕'} className="text-4xl font-bold text-[var(--text)]" />
                   <span className="text-sm text-[var(--text-muted)]">/ {annual ? 'year' : 'month'}</span>
                 </div>
-                <p className={`mt-2 h-5 text-xs ${annual ? 'text-[var(--success)]' : 'text-[var(--text-muted)]'}`}>
-                  {annual
-                    ? `About ₹${PRO_ANNUAL_PER_MONTH} a month. You save ₹${PRO_ANNUAL_SAVING}.`
-                    : `Or ₹${PRO_ANNUAL.toLocaleString('en-IN')} / year with annual billing`}
-                </p>
+                <p className="mt-2 h-5 text-xs text-[var(--text-muted)]">The price will be revealed soon</p>
 
                 <ul className="mt-6 space-y-3">
                   {proPlanFeatures.map((feature) => (
@@ -569,8 +561,8 @@ export default function LandingPage() {
                   ))}
                 </ul>
 
-                <AppButton onClick={goToSignup} className="mt-8 w-full justify-center shadow-[0_12px_20px_rgba(29,78,216,0.16)]">
-                  Upgrade to BuilderDocs
+                <AppButton disabled className="mt-8 w-full justify-center">
+                  Coming soon
                 </AppButton>
               </div>
             </div>

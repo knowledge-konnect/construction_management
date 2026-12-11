@@ -1,3 +1,4 @@
+import { createKeyedLock } from '../keyedLock.js';
 import type { FastifyInstance } from 'fastify';
 import { supabaseAdmin } from '../auth.js';
 import {
@@ -135,6 +136,9 @@ async function saveQuotationToDatabase(quotation: any, companyId: string, expect
     }
 }
 
+// Saves of the same quotation run one at a time (see keyedLock.ts).
+const quotationSaveLock = createKeyedLock();
+
 export function registerQuotationRoutes(app: FastifyInstance) {
     app.post('/api/quotations', async (request, reply) => {
         const userId = requireAuth(request, reply);
@@ -167,14 +171,28 @@ export function registerQuotationRoutes(app: FastifyInstance) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
-            const result = await saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion);
+            const quotationId = typeof body.quotation?.id === 'string' ? body.quotation.id : null;
+            const result = quotationId
+                ? await quotationSaveLock(`${membership.companyId}:${quotationId}`, () =>
+                      saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion),
+                  )
+                : await saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion);
             return reply.send(result);
         } catch (err: any) {
-            app.log.error(err, 'Failed to save quotation');
+            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            // A version conflict, a plan limit or a validation problem is an expected answer to the
+            // caller, not a server fault, so it is logged briefly as a warning without a stack trace.
+            if (err?.code === 'QUOTATION_LIMIT_REACHED' || (statusCode >= 400 && statusCode < 500)) {
+                app.log.warn(
+                    { code: err?.code, statusCode, quotationId: body.quotation?.id },
+                    `Quotation save rejected: ${err?.message ?? 'unknown reason'}`,
+                );
+            } else {
+                app.log.error(err, 'Failed to save quotation');
+            }
             if (err?.code === 'QUOTATION_LIMIT_REACHED') {
                 return reply.status(403).send({ error: err.message, code: err.code });
             }
-            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (statusCode === 403) return reply.status(403).send({ error: 'Forbidden.' });
             if (statusCode === 409) return reply.status(409).send({ error: err.message, code: err.code });
             if (statusCode === 400) return reply.status(400).send({ error: err.message });

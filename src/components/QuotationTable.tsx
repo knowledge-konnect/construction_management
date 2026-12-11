@@ -9,10 +9,10 @@ import { useToast } from '@/context/ToastContext';
 import { QUOTATION_STATUSES } from '@/lib/constants';
 import type { Quotation, QuotationStatus } from '@/lib/models';
 import { formatDate, formatINR } from '@/lib/utils';
-import { deleteDocument, nextSequence, saveDocument } from '@/services/document.service';
+import { deleteDocument, fetchLatestFromServer, nextSequence, saveDocument } from '@/services/document.service';
 import { createProjectFromQuotation } from '@/services/project.service';
 import { Copy, Eye, FileDown, FileText, FolderKanban, MessageCircle, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { v4 as uuid } from 'uuid';
 
@@ -38,6 +38,8 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
   const [sortBy, setSortBy] = useState('updated');
   const [generatingPdfId, setGeneratingPdfId] = useState<string | null>(null);
   const [creatingProjectId, setCreatingProjectId] = useState<string | null>(null);
+  const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
+  const statusChangesInFlight = useRef(new Set<string>());
   const [deleting, setDeleting] = useState(false);
   const [page, setPage] = useState(1);
 
@@ -149,14 +151,40 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
 
   const handleStatusChange = async (q: Quotation, status: QuotationStatus) => {
     if (!company || !user) return;
-    const updated: Quotation = { ...q, status, updatedAt: new Date().toISOString() };
-    const result = await saveDocument(updated, company.companyId, user.id);
-    if (!result.ok) {
-      push('error', 'We could not update quotation status right now. Please try again.');
-      return;
+    // Ignore a second change for the same quotation while the first is still being saved.
+    if (statusChangesInFlight.current.has(q.id)) return;
+    statusChangesInFlight.current.add(q.id);
+    setStatusUpdatingId(q.id);
+    try {
+      // The list can be out of date: this quotation may have been saved in the editor, or in another
+      // tab, since the list loaded. Read the current server copy and change only its status.
+      const latest = await fetchLatestFromServer(q.id);
+      if (!latest) {
+        push('error', 'We could not load the latest version of this quotation. Please refresh and try again.');
+        return;
+      }
+      if (latest.status === status) {
+        onRefresh();
+        return;
+      }
+      const updated: Quotation = { ...latest, status, updatedAt: new Date().toISOString() };
+      const result = await saveDocument(updated, company.companyId, user.id);
+      if (!result.ok) {
+        if (result.code === 'VERSION_CONFLICT') {
+          // Not retried: the list is refreshed so the user can see the current state first.
+          push('error', 'This quotation was changed while you were updating its status. The list has been refreshed. Please check it and try again.');
+          onRefresh();
+          return;
+        }
+        push('error', 'We could not update quotation status right now. Please try again.');
+        return;
+      }
+      push('success', `Marked as ${QUOTATION_STATUSES.find((s) => s.value === status)?.label ?? status}.`);
+      onRefresh();
+    } finally {
+      statusChangesInFlight.current.delete(q.id);
+      setStatusUpdatingId(null);
     }
-    push('success', `Marked as ${QUOTATION_STATUSES.find((s) => s.value === status)?.label ?? status}.`);
-    onRefresh();
   };
 
   const handleCreateProject = async (q: Quotation) => {
@@ -215,13 +243,14 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
       header: 'Status',
       cell: (q) => (
         <div className="relative inline-block">
-          <button type="button" className="focus:outline-none" title="Click to change status" tabIndex={-1}>
+          <button type="button" className="focus:outline-none" title="Click to change status" aria-label="Click to change status" tabIndex={-1}>
             <StatusBadge status={q.status} />
           </button>
           <select
             value={q.status}
             onChange={(e) => handleStatusChange(q, e.target.value as QuotationStatus)}
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            disabled={statusUpdatingId === q.id}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
             aria-label={`Change status for ${q.quotationNumber}`}
           >
             {QUOTATION_STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}

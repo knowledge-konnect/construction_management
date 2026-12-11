@@ -2,6 +2,8 @@
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
+import { supabaseAdmin, verifyJwt } from './auth.js';
+import { createSupabaseIdempotencyStore, registerIdempotency } from './idempotency.js';
 import { sanitizeUserFacingError } from './routeHelpers.js';
 
 // ─── Route registrations ─────────────────────────────────────────────────────
@@ -51,16 +53,24 @@ app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, bo
 });
 
 // ─── CORS ─────────────────────────────────────────────────────────────────────
-const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173')
+const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174')
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
 if (!process.env.ALLOWED_ORIGINS) {
-    app.log.warn('ALLOWED_ORIGINS is not set — CORS is only allowing http://localhost:5173. Set it in .env for any other frontend origin.');
+    app.log.warn('ALLOWED_ORIGINS is not set — CORS is allowing the default localhost frontend origins. Set it in .env for production or additional hosts.');
 }
 
 await app.register(cors, {
-    origin: allowedOrigins,
+    origin: (origin, callback) => {
+        if (!origin || allowedOrigins.includes(origin)) {
+            callback(null, true);
+            return;
+        }
+
+        const isLocalDevelopmentOrigin = /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
+        callback(null, isLocalDevelopmentOrigin);
+    },
     credentials: true,
 });
 
@@ -74,6 +84,17 @@ await app.register(rateLimit, {
 });
 
 // ─── Register all route domains ───────────────────────────────────────────────
+// Duplicate-request protection for payment endpoints (see idempotency.ts).
+registerIdempotency(app, {
+    store: createSupabaseIdempotencyStore(supabaseAdmin),
+    resolveScope: (request) => {
+        const header = request.headers.authorization;
+        if (!header?.startsWith('Bearer ')) return null;
+        const payload = verifyJwt(header.slice(7)) as { sub?: string } | null;
+        return payload?.sub ?? null;
+    },
+});
+
 registerAuthRoutes(app);
 registerCompanyRoutes(app);
 registerPartyRoutes(app);

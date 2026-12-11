@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { supabaseAdmin } from '../auth.js';
+import { findUserById, supabaseAdmin } from '../auth.js';
 import {
     authorizeCompany,
     authorizeOwnedResource,
@@ -9,6 +9,7 @@ import {
     requireAuth,
     resolveProjectScopedAccess,
 } from '../authz.js';
+import { applyTotalCountHeader, parsePageRequest } from '../pagination.js';
 import {
     createProjectExpenseForProject,
     createProjectForCompany,
@@ -33,13 +34,6 @@ import {
     voidProjectExpenseRow,
     voidProjectReceiptRow,
 } from '../projects.js';
-import { findUserById } from '../auth.js';
-import {
-    listProjectStagesForProject,
-    listProjectProgressUpdatesForProject,
-    listProjectAttachmentsForProject,
-    listInvestorContributionsForInvestor,
-} from '../projects.js';
 import { getProjectScopedAccessForRead } from '../routeHelpers.js';
 import { validateProjectPayload } from '../validation.js';
 
@@ -49,7 +43,9 @@ export function registerProjectRoutes(app: FastifyInstance) {
         const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
         if (membership) {
             try {
-                const projects = await listProjectsForCompany(membership.companyId);
+                const paging = parsePageRequest(request.query);
+                const projects = await listProjectsForCompany(membership.companyId, paging);
+                applyTotalCountHeader(reply, paging);
                 return reply.send({ projects });
             } catch (err: any) {
                 app.log.error(err, 'Failed to list projects');
@@ -261,7 +257,11 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            const { error } = await supabaseAdmin.from('projects').delete().eq('id', id);
+            const { error } = await supabaseAdmin
+                .from('projects')
+                .update({ deleted_at: new Date().toISOString() })
+                .eq('id', id)
+                .eq('company_id', membership.companyId);
             if (error) throw error;
             return reply.send({ ok: true });
         } catch (err: any) {
@@ -293,17 +293,112 @@ export function registerProjectRoutes(app: FastifyInstance) {
         const clientProjectIds = new Set(projectScope.clientProjectIds);
         const userEmail = String(user.email ?? '').trim().toLowerCase();
 
-        const projects = await Promise.all(
-            Array.from(allowedProjectIds).map(async (projectId) => {
-                const project = await getProjectRowById(projectId);
-                if (!project) return null;
-                if (user.role === 'client' && !clientProjectIds.has(projectId)) return null;
-                if (user.role === 'investor' && clientProjectIds.has(projectId)) return null;
+        // Batch fetch all project data in parallel — no per-project queries
+        const projectIdList = Array.from(allowedProjectIds);
+        const [projectRows, allStages, allUpdates, allAttachments, allReceipts] = await Promise.all([
+            supabaseAdmin
+                .from('projects')
+                .select('*, customers(*)')
+                .in('id', projectIdList)
+                .is('deleted_at', null)
+                .then((r) => { if (r.error) throw r.error; return r.data ?? []; }),
+            supabaseAdmin
+                .from('project_stages')
+                .select('id, project_id, name, sequence_number, status, completion_percentage, target_date, due_date')
+                .in('project_id', projectIdList)
+                .order('sequence_number', { ascending: true })
+                .then((r) => r.data ?? []),
+            supabaseAdmin
+                .from('project_progress_updates')
+                .select('id, project_id, title, description, created_at')
+                .in('project_id', projectIdList)
+                .eq('visibility_status', 'published')
+                .order('created_at', { ascending: false })
+                .then((r) => r.data ?? []),
+            supabaseAdmin
+                .from('project_attachments')
+                .select('id, project_id, original_filename, mime_type, created_at')
+                .in('project_id', projectIdList)
+                .eq('visibility_status', 'published')
+                .is('deleted_at', null)
+                .then((r) => r.data ?? []),
+            supabaseAdmin
+                .from('project_receipts')
+                .select('id, project_id, amount, received_date, reference_number, voided_at')
+                .in('project_id', projectIdList)
+                .then((r) => r.data ?? []),
+        ]);
 
-                const stages = await listProjectStagesForProject(projectId, project.company_id);
-                const updates = await listProjectProgressUpdatesForProject(projectId, project.company_id);
-                const attachments = await listProjectAttachmentsForProject(projectId, project.company_id);
-                const receipts = await listProjectReceiptsForProject(projectId, project.company_id);
+        // For investors: batch fetch investor rows and contributions for all allowed projects
+        let allInvestorRows: any[] = [];
+        let allContributions: any[] = [];
+        if (user.role === 'investor' && projectIdList.length > 0) {
+            const investorResult = await supabaseAdmin
+                .from('project_investors')
+                .select('id, project_id, user_id, email, company_id')
+                .in('project_id', projectIdList)
+                .eq('is_active', true);
+            if (investorResult.error) throw investorResult.error;
+            allInvestorRows = investorResult.data ?? [];
+
+            if (allInvestorRows.length > 0) {
+                const investorIds = allInvestorRows.map((r: any) => r.id);
+                const { data: contribData, error: contribError } = await supabaseAdmin
+                    .from('project_investor_contributions')
+                    .select('id, project_investor_id, amount, contribution_date, reference_number')
+                    .in('project_investor_id', investorIds);
+                if (contribError) throw contribError;
+                allContributions = contribData ?? [];
+            }
+        }
+
+        // Index batched data by project_id for O(1) lookup
+        const stagesByProject = new Map<string, any[]>();
+        for (const s of allStages) {
+            const arr = stagesByProject.get(s.project_id) ?? [];
+            arr.push(s);
+            stagesByProject.set(s.project_id, arr);
+        }
+        const updatesByProject = new Map<string, any[]>();
+        for (const u of allUpdates) {
+            const arr = updatesByProject.get(u.project_id) ?? [];
+            arr.push(u);
+            updatesByProject.set(u.project_id, arr);
+        }
+        const attachmentsByProject = new Map<string, any[]>();
+        for (const a of allAttachments) {
+            const arr = attachmentsByProject.get(a.project_id) ?? [];
+            arr.push(a);
+            attachmentsByProject.set(a.project_id, arr);
+        }
+        const receiptsByProject = new Map<string, any[]>();
+        for (const r of allReceipts) {
+            const arr = receiptsByProject.get(r.project_id) ?? [];
+            arr.push(r);
+            receiptsByProject.set(r.project_id, arr);
+        }
+
+        // Index investor contributions by project_investor_id
+        const contribByInvestorId = new Map<string, any[]>();
+        for (const c of allContributions) {
+            const arr = contribByInvestorId.get(c.project_investor_id) ?? [];
+            arr.push(c);
+            contribByInvestorId.set(c.project_investor_id, arr);
+        }
+
+        const projects = projectRows
+            .filter((project: any) => {
+                if (!allowedProjectIds.has(project.id)) return false;
+                if (user.role === 'client' && !clientProjectIds.has(project.id)) return false;
+                if (user.role === 'investor' && clientProjectIds.has(project.id)) return false;
+                return true;
+            })
+            .map((project: any) => {
+                const stages = stagesByProject.get(project.id) ?? [];
+                const updates = updatesByProject.get(project.id) ?? [];
+                const attachments = attachmentsByProject.get(project.id) ?? [];
+                const receipts = receiptsByProject.get(project.id) ?? [];
+
                 const amountPaidByClient = receipts
                     .filter((row: any) => !row?.voided_at)
                     .reduce((sum: number, row: any) => sum + Number(row?.amount ?? 0), 0);
@@ -313,27 +408,13 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 let myInvestment = 0;
                 let myFundingHistory: Array<{ id: string; date: string | null; amount: number; reference: string | null }> = [];
                 if (user.role === 'investor') {
-                    const { data: investorRows, error: investorError } = await supabaseAdmin
-                        .from('project_investors')
-                        .select('*')
-                        .eq('project_id', projectId)
-                        .eq('is_active', true);
-
-                    if (investorError) throw investorError;
-
-                    const matchingInvestors = (investorRows ?? []).filter((row: any) => {
+                    const matchingInvestors = allInvestorRows.filter((row: any) => {
+                        if (row.project_id !== project.id) return false;
                         const rowEmail = String(row?.email ?? '').trim().toLowerCase();
                         const rowUserId = row?.user_id;
-                        const emailMatches = rowUserId == null && rowEmail && rowEmail === userEmail;
-                        const userMatches = rowUserId === userId;
-                        return userMatches || emailMatches;
+                        return rowUserId === userId || (rowUserId == null && rowEmail && rowEmail === userEmail);
                     });
-
-                    const contributions = await Promise.all(
-                        matchingInvestors.map(async (row: any) => listInvestorContributionsForInvestor(row.id, project.company_id)),
-                    );
-
-                    const fundingRows = contributions.flat();
+                    const fundingRows = matchingInvestors.flatMap((inv: any) => contribByInvestorId.get(inv.id) ?? []);
                     myFundingHistory = fundingRows.map((row: any) => ({
                         id: String(row.id),
                         date: row.contribution_date ?? null,
@@ -385,7 +466,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                     updates: updates.map((row: any) => ({
                         id: String(row.id),
                         title: String(row.title ?? 'Project update'),
-                        message: row.message ?? null,
+                        message: row.description ?? null,
                         createdAt: row.created_at ?? null,
                     })),
                     documents: attachments.map((row: any) => ({
@@ -395,8 +476,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                         createdAt: row.created_at ?? null,
                     })),
                 };
-            }),
-        );
+            });
 
         return reply.send({ projects: projects.filter(Boolean) });
     });
@@ -544,7 +624,9 @@ export function registerProjectRoutes(app: FastifyInstance) {
             const projectId = queryProjectId && queryProjectId !== 'undefined' ? queryProjectId : null;
 
             try {
-                const expenses = await listProjectExpensesForCompany(membership.companyId, projectId);
+                const paging = parsePageRequest(request.query);
+                const expenses = await listProjectExpensesForCompany(membership.companyId, projectId, paging);
+                applyTotalCountHeader(reply, paging);
                 return reply.send({ expenses });
             } catch (err: any) {
                 app.log.error(err, 'Failed to list project expenses');

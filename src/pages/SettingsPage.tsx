@@ -175,7 +175,7 @@ function ImageUploadField({ label, hint, currentUrl, type, onProcessed, onRemove
             />
           )}
           {sizeLabel && (
-            <span className="absolute bottom-1 right-1 bg-black/50 text-white text-[9px] px-1 rounded leading-4">
+            <span className="absolute bottom-1 right-1 bg-black/50 text-white text-xs px-1 rounded leading-4">
               {sizeLabel}
             </span>
           )}
@@ -183,7 +183,7 @@ function ImageUploadField({ label, hint, currentUrl, type, onProcessed, onRemove
             type="button"
             onClick={() => { onRemoved(); if (inputRef.current) inputRef.current.value = ''; }}
             className="absolute -top-2 -right-2 w-5 h-5 bg-[var(--danger)] hover:bg-[var(--danger)] text-white rounded-full flex items-center justify-center shadow"
-            title="Remove image"
+            title="Remove image" aria-label="Remove image"
           >
             <X className="w-3 h-3" />
           </button>
@@ -479,7 +479,7 @@ export default function SettingsPage() {
                             if (logoInputRef.current) logoInputRef.current.value = '';
                           }}
                           className="absolute -top-2 -right-2 w-5 h-5 bg-[var(--danger)] hover:bg-[var(--danger)] text-white rounded-full flex items-center justify-center shadow"
-                          title="Remove logo"
+                          title="Remove logo" aria-label="Remove logo"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -827,7 +827,7 @@ export default function SettingsPage() {
                     }
                     className="flex-1"
                   />
-                  <button
+                  <button aria-label="Remove term"
                     onClick={() =>
                       update({ defaultTerms: settings.defaultTerms.filter((t) => t.id !== term.id) })
                     }

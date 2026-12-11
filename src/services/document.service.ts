@@ -226,6 +226,17 @@ export async function getDocument(id: string, companyId?: string): Promise<Quota
     return quotationRepo.get(currentStorageScope(companyId), id);
 }
 
+/**
+ * Reads the quotation exactly as the server has it. Unlike getDocument(), this never falls back to a
+ * locally cached draft, so the version it returns is always the real current one. Used when resolving
+ * a version conflict and before changing a status from the list.
+ */
+export async function fetchLatestFromServer(id: string): Promise<Quotation | null> {
+    const { data, error } = await apiGet<{ quotation: Record<string, unknown> }>(`/api/quotations/${id}`);
+    if (error || !data?.quotation) return null;
+    return parseDocumentRow(data.quotation);
+}
+
 export interface SaveDocumentResult {
     ok: boolean;
     documentNumber?: string;

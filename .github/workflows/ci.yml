@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix server
+      - name: Typecheck (frontend)
+        run: npm run typecheck
+      - name: Typecheck (server)
+        run: npm run typecheck:server
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      # The codebase still has many `no-explicit-any` violations; report them without blocking merges
+      # until they are cleaned up, then remove continue-on-error.
+      - name: Lint
+        run: npm run lint
+        continue-on-error: true

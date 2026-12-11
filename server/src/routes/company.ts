@@ -6,8 +6,7 @@ import {
     COMPANY_READ_ROLES,
     ensureCompanyMembership,
     getPrimaryMembership,
-    QUOTATION_ROLES,
-    requireAuth,
+    requireAuth
 } from '../authz.js';
 import {
     BUSINESS_MODEL_VALUES,
@@ -200,6 +199,7 @@ export function registerCompanyRoutes(app: FastifyInstance) {
                 .from('projects')
                 .select('business_model')
                 .eq('company_id', membership.companyId)
+                .is('deleted_at', null)
                 .not('business_model', 'is', null);
             if (usedProjectError) throw usedProjectError;
 

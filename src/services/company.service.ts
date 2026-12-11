@@ -15,7 +15,7 @@ type FrontendOnlySettings = Pick<
     'tagline' | 'contactPerson' | 'city' | 'state' | 'pincode' | 'showBankOnPdf' | 'defaultState' | 'footerText'
 >;
 
-const FRONTEND_ONLY_SETTINGS_KEY = 'sopan.company.frontendOnlySettingsByCompany';
+const FRONTEND_ONLY_SETTINGS_KEY = 'builderdocs.company.frontendOnlySettingsByCompany';
 
 // ─── API helper ────────────────────────────────────────────────────────────────
 

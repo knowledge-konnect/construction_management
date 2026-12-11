@@ -118,6 +118,29 @@ export interface ProjectScopedAccess {
     clientProjectIds: string[];
 }
 
+interface InvestorAccessRow {
+    project_id: string | null;
+    user_id: string | null;
+    email: string | null;
+    can_view_financials: boolean | null;
+    can_view_client_receipts: boolean | null;
+}
+
+interface ClientAccessRow {
+    project_id: string | null;
+    user_id: string | null;
+    email: string | null;
+    invitation_status: string | null;
+}
+
+const INVESTOR_ACCESS_COLUMNS = 'project_id, user_id, email, can_view_financials, can_view_client_receipts';
+const CLIENT_ACCESS_COLUMNS = 'project_id, user_id, email, invitation_status';
+
+/** Escapes LIKE/ILIKE wildcards so an email is matched literally (case-insensitively). */
+function escapeLikePattern(value: string): string {
+    return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 export async function resolveProjectScopedAccess(userId: string): Promise<ProjectScopedAccess | null> {
     const { data: user, error: userError } = await supabaseAdmin
         .from('users')
@@ -130,16 +153,20 @@ export async function resolveProjectScopedAccess(userId: string): Promise<Projec
 
     const userEmail = String(user.email).trim().toLowerCase();
 
-    const { data: investorRows, error: investorError } = await supabaseAdmin
-        .from('project_investors')
-        .select('*')
-        .eq('is_active', true);
-    if (investorError) throw investorError;
-
-    const { data: clientRows, error: clientError } = await supabaseAdmin
-        .from('project_client_access')
-        .select('*');
-    if (clientError) throw clientError;
+    // Fetch only this user's rows (by user_id, or by email for not-yet-linked invitations) instead of
+    // scanning every tenant's rows and filtering in JS. Column lists are explicit on purpose.
+    const emailPattern = escapeLikePattern(userEmail);
+    const [investorByUser, investorByEmail, clientByUser, clientByEmail] = await Promise.all([
+        supabaseAdmin.from('project_investors').select(INVESTOR_ACCESS_COLUMNS).eq('is_active', true).eq('user_id', userId),
+        supabaseAdmin.from('project_investors').select(INVESTOR_ACCESS_COLUMNS).eq('is_active', true).is('user_id', null).ilike('email', emailPattern),
+        supabaseAdmin.from('project_client_access').select(CLIENT_ACCESS_COLUMNS).eq('user_id', userId),
+        supabaseAdmin.from('project_client_access').select(CLIENT_ACCESS_COLUMNS).is('user_id', null).ilike('email', emailPattern),
+    ]);
+    for (const result of [investorByUser, investorByEmail, clientByUser, clientByEmail]) {
+        if (result.error) throw result.error;
+    }
+    const investorRows = [...(investorByUser.data ?? []), ...(investorByEmail.data ?? [])] as unknown as InvestorAccessRow[];
+    const clientRows = [...(clientByUser.data ?? []), ...(clientByEmail.data ?? [])] as unknown as ClientAccessRow[];
 
     const investorProjectIds = new Set<string>();
     let investorFinancialAccess = false;
