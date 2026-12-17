@@ -49,6 +49,16 @@ function isValidDateString(v: unknown): boolean {
     return !Number.isNaN(new Date(v).getTime());
 }
 
+function isValidCalendarDate(v: unknown): v is string {
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+    const parsed = new Date(`${v}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === v;
+}
+
+function isValidQuotationMobile(v: unknown): boolean {
+    return typeof v === 'string' && /^[6-9]\d{9}$/.test(v.replace(/\s+/g, ''));
+}
+
 /** Returns an error message, or null if the payload is valid. */
 export function validateCustomerPayload(body: any): string | null {
     if (!isNonEmptyString(body?.name)) return 'Customer name is required.';
@@ -222,6 +232,69 @@ export function validateQuotationPayload(quotation: any): string | null {
     }
     if (!isValidDateString(quotation.quotationDate)) return 'Invalid quotation date.';
     if (!isValidDateString(quotation.validUntil)) return 'Invalid valid-until date.';
+
+    // Drafts may be saved incrementally, but any customer-facing status must meet
+    // the same minimum completeness rules enforced by the quotation editor.
+    if (String(quotation.status ?? 'DRAFT').trim().toUpperCase() !== 'DRAFT') {
+        if (!isNonEmptyString(quotation.quotationNumber)) return 'Quotation number is required before generating the PDF.';
+        if (!isValidCalendarDate(quotation.quotationDate)) return 'A valid quotation date is required before generating the PDF.';
+        if (!isValidCalendarDate(quotation.validUntil)) return 'A valid-until date is required before generating the PDF.';
+        if (quotation.validUntil < quotation.quotationDate) {
+            return 'The valid-until date must be on or after the quotation date.';
+        }
+        if (!isNonEmptyString(quotation.customer?.name)) return 'Customer name is required before generating the PDF.';
+        if (!isNonEmptyString(quotation.customer?.mobile) || !isValidQuotationMobile(quotation.customer.mobile)) {
+            return 'A valid Indian mobile number (10 digits starting with 6–9) is required before generating the PDF.';
+        }
+        if (!isValidEmail(quotation.customer?.email)) return 'Enter a valid customer email address or leave it blank.';
+        const pincode = quotation.customer?.pincode;
+        if (pincode !== undefined && pincode !== null && pincode !== '' && (typeof pincode !== 'string' || !/^\d{6}$/.test(pincode))) {
+            return 'PIN code must be exactly 6 digits.';
+        }
+        if (!isNonEmptyString(quotation.project?.name)) return 'Project name is required before generating the PDF.';
+
+        let validBoqItems = 0;
+        let boqSubtotal = 0;
+        for (const section of sections) {
+            for (const item of Array.isArray(section?.items) ? section.items : []) {
+                if (item?.rowType === 'note') continue;
+                const description = String(item?.description ?? '').trim();
+                const quantity = Number(item?.quantity ?? 0);
+                const rate = Number(item?.rate ?? 0);
+                if (!description && quantity === 0 && rate === 0) continue;
+                if (!description) return 'Every BOQ row with a quantity or rate needs a description.';
+                if (!Number.isFinite(quantity) || quantity <= 0) return `Quantity must be greater than zero for "${description}".`;
+                if (!Number.isFinite(rate) || rate < 0) return `Rate must be a valid non-negative number for "${description}".`;
+                validBoqItems += 1;
+                boqSubtotal += quantity * rate;
+            }
+        }
+        if (validBoqItems === 0) return 'Add at least one complete BOQ item before generating the PDF.';
+
+        let additionalCharges = 0;
+        for (const charge of Array.isArray(quotation.additionalCharges) ? quotation.additionalCharges : []) {
+            const amount = Number(charge?.amount ?? 0);
+            if (!Number.isFinite(amount) || amount < 0) return 'Additional charge amounts must be valid non-negative numbers.';
+            if (amount > 0 && !isNonEmptyString(charge?.description)) return 'Every additional charge with an amount needs a description.';
+            additionalCharges += amount;
+        }
+
+        const discountType = quotation.discount?.type ?? 'None';
+        const discountValue = Number(quotation.discount?.value ?? 0);
+        const discountBase = boqSubtotal + additionalCharges;
+        if (!['None', 'Percentage', 'Fixed Amount'].includes(discountType)) return 'Select a valid discount type.';
+        if (!Number.isFinite(discountValue) || discountValue < 0) return 'Discount must be a valid non-negative number.';
+        if (discountType === 'Percentage' && discountValue > 100) return 'Percentage discount cannot exceed 100%.';
+        if (discountType === 'Fixed Amount' && discountValue > discountBase) return 'Fixed discount cannot exceed the BOQ and additional-charge total.';
+        if (quotation.tax?.applicable && quotation.tax.rate > 0 && !isNonEmptyString(quotation.tax.name)) return 'Tax name is required when tax is applicable.';
+
+        const paymentSchedule = Array.isArray(quotation.paymentSchedule) ? quotation.paymentSchedule : [];
+        const paymentPercentTotal = paymentSchedule.reduce((sum: number, stage: any) => sum + Number(stage?.percentage ?? 0), 0);
+        if (paymentPercentTotal > 100.0001) return 'Payment schedule percentages cannot total more than 100%.';
+        for (const stage of paymentSchedule) {
+            if (Number(stage?.percentage ?? 0) > 0 && !isNonEmptyString(stage?.name)) return 'Every payment stage with a percentage needs a name.';
+        }
+    }
 
     return null;
 }

@@ -102,9 +102,9 @@ function parseDocumentRow(row: any): Quotation | null {
         mobile: customerData?.mobile ?? '',
         email: customerData?.email ?? '',
         address: customerData?.address ?? '',
-        city: '',
-        state: 'Andhra Pradesh',
-        pincode: '',
+        city: customerData?.city ?? '',
+        state: customerData?.state ?? '',
+        pincode: customerData?.pincode ?? '',
     };
 
     const boqSections = Array.isArray(row.document_sections)
@@ -121,6 +121,7 @@ function parseDocumentRow(row: any): Quotation | null {
                     rate: parseNumber(item.rate),
                     amount: parseNumber(item.amount),
                     displayOrder: item.display_order ?? 0,
+                    rowType: item.row_type === 'note' ? 'note' : 'item',
                 }))
                 : [],
         }))
@@ -129,13 +130,16 @@ function parseDocumentRow(row: any): Quotation | null {
     return {
         id: row.id,
         quotationNumber: row.document_number ?? '',
+        customerId: row.customer_id ?? null,
+        version: typeof row.version === 'number' ? row.version : Number(row.version) || undefined,
+        customerPartyId: row.party_id ?? null,
         status: mapStatusFromDb(row.status ?? ''),
         projectTypeId: row.project_type_id ?? null,
         areaUnitId: row.area_unit_id ?? null,
         taxRateId: row.tax_rate_id ?? null,
         quotationDate: row.quotation_date ? String(row.quotation_date) : '',
         validUntil: row.valid_until ? String(row.valid_until) : '',
-        validity: '30 Days',
+        validity: row.validity ?? '',
         customer,
         project: {
             name: row.project_name ?? '',
@@ -147,7 +151,10 @@ function parseDocumentRow(row: any): Quotation | null {
             city: '',
             state: '',
         },
-        questionnaire: defaultQuestionnaire(),
+        questionnaire:
+            row.questionnaire && typeof row.questionnaire === 'object'
+                ? { ...defaultQuestionnaire(), ...row.questionnaire }
+                : defaultQuestionnaire(),
         boqSections,
         specifications: Array.isArray(row.document_specifications)
             ? row.document_specifications.map((spec: any) => ({
@@ -159,18 +166,17 @@ function parseDocumentRow(row: any): Quotation | null {
             : [],
         inclusions: Array.isArray(row.document_inclusions) ? row.document_inclusions.map((item: any) => item.description ?? '') : [],
         exclusions: Array.isArray(row.document_exclusions) ? row.document_exclusions.map((item: any) => item.description ?? '') : [],
-        additionalCharges:
-            parseNumber(row.additional_charges) > 0
-                ? [
-                    {
-                        id: 'additional-1',
-                        description: 'Additional charges',
-                        amount: parseNumber(row.additional_charges),
-                    },
-                ]
+        additionalCharges: Array.isArray(row.additional_charge_items) && row.additional_charge_items.length > 0
+            ? row.additional_charge_items.map((charge: any, index: number) => ({
+                id: charge.id ?? `additional-${index + 1}`,
+                description: charge.description ?? '',
+                amount: parseNumber(charge.amount),
+            }))
+            : parseNumber(row.additional_charges) > 0
+                ? [{ id: 'additional-1', description: 'Additional charges', amount: parseNumber(row.additional_charges) }]
                 : [],
         discount: {
-            type: parseNumber(row.discount) > 0 ? 'Fixed Amount' : 'None',
+            type: row.discount_type ?? (parseNumber(row.discount) > 0 ? 'Fixed Amount' : 'None'),
             value: parseNumber(row.discount),
         },
         tax: {
@@ -183,8 +189,10 @@ function parseDocumentRow(row: any): Quotation | null {
                 id: schedule.id,
                 name: schedule.stage_name ?? '',
                 percentage: parseNumber(schedule.percentage),
-                notes: '',
+                notes: schedule.notes ?? '',
                 amount: parseNumber(schedule.amount),
+                dueDate: schedule.due_date ?? null,
+                status: schedule.status ?? null,
                 displayOrder: schedule.display_order ?? 0,
             }))
             : [],
@@ -196,7 +204,7 @@ function parseDocumentRow(row: any): Quotation | null {
             }))
             : [],
         customerNotes: row.notes ?? '',
-        internalNotes: '',
+        internalNotes: row.internal_notes ?? '',
         subtotal: parseNumber(row.subtotal),
         grandTotal: parseNumber(row.grand_total),
         createdAt: row.created_at ?? '',
@@ -205,14 +213,27 @@ function parseDocumentRow(row: any): Quotation | null {
     };
 }
 
-export async function listDocuments(companyId: string): Promise<Quotation[]> {
-    const { data, error } = await apiGet<{ quotations: any[] }>('/api/quotations');
-    if (!error && Array.isArray(data?.quotations)) {
-        return data!.quotations.map(parseDocumentRow).filter(Boolean) as Quotation[];
+export async function listDocumentsWithSource(
+    companyId: string,
+): Promise<{ quotations: Quotation[]; source: 'server' | 'cache' }> {
+    try {
+        const { data, error } = await apiGet<{ quotations: any[] }>('/api/quotations');
+        if (!error && Array.isArray(data?.quotations)) {
+            return {
+                quotations: data.quotations.map(parseDocumentRow).filter(Boolean) as Quotation[],
+                source: 'server',
+            };
+        }
+        console.warn('Failed to load documents from the server, showing locally cached drafts', error);
+    } catch (error) {
+        console.warn('Failed to load documents from the server, showing locally cached drafts', error);
     }
 
-    console.warn('Failed to load documents from the server, showing locally cached drafts', error);
-    return quotationRepo.list(currentStorageScope(companyId));
+    return { quotations: quotationRepo.list(currentStorageScope(companyId)), source: 'cache' };
+}
+
+export async function listDocuments(companyId: string): Promise<Quotation[]> {
+    return (await listDocumentsWithSource(companyId)).quotations;
 }
 
 export async function getDocument(id: string, companyId?: string): Promise<Quotation | null> {

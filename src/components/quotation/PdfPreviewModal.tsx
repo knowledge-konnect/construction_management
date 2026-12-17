@@ -1,7 +1,8 @@
-﻿import { DocumentGenerationLoader } from '@/components/loading/Loaders';
+import { DocumentGenerationLoader } from '@/components/loading/Loaders';
+import { AppButton } from '@/components/ui/DesignSystem';
 import type { CompanySettings, Quotation } from '@/lib/models';
 import { buildQuotationPDFBlob, quotationPdfFilename } from '@/lib/pdf';
-import { AlertTriangle, Download, Mail, MessageCircle, X } from 'lucide-react';
+import { AlertTriangle, Download, ExternalLink, Mail, MessageCircle, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 interface Props {
@@ -78,13 +79,13 @@ export default function PdfPreviewModal({ quotation, settings, onClose }: Props)
   }, [quotation, settings]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#17243A]/50 p-3 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy/50 p-3 sm:p-4" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="PDF preview"
         onClick={(event) => event.stopPropagation()}
-        className="relative flex w-full max-w-3xl flex-col rounded-2xl border border-[var(--border)] bg-white shadow-xl"
+        className="relative flex w-full max-w-3xl flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-modal"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
           <div className="min-w-0">
@@ -119,7 +120,7 @@ export default function PdfPreviewModal({ quotation, settings, onClose }: Props)
             href={blobUrl ? whatsappHref : undefined}
             target="_blank"
             rel="noopener noreferrer"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium ${blobUrl ? 'border-[#0F766E]/30 text-[var(--success)] hover:bg-[var(--success-soft)]' : 'cursor-not-allowed border-[var(--border)] text-slate-400'}`}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium ${blobUrl ? 'border-[var(--success-border)] text-[var(--success-fg)] hover:bg-[var(--success-soft)]' : 'cursor-not-allowed border-[var(--border)] text-[var(--text-muted)]'}`}
             onClick={(e) => {
               if (!blobUrl) e.preventDefault();
             }}
@@ -129,7 +130,7 @@ export default function PdfPreviewModal({ quotation, settings, onClose }: Props)
           </a>
           <a
             href={blobUrl ? mailtoHref : undefined}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium ${blobUrl ? 'border-[#1D4ED8]/30 text-[var(--primary)] hover:bg-[var(--primary-soft)]' : 'cursor-not-allowed border-[var(--border)] text-slate-400'}`}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium ${blobUrl ? 'border-[var(--border-strong)] text-[var(--primary)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary-fg)]' : 'cursor-not-allowed border-[var(--border)] text-[var(--text-muted)]'}`}
             onClick={(e) => {
               if (!blobUrl) e.preventDefault();
             }}
@@ -137,13 +138,21 @@ export default function PdfPreviewModal({ quotation, settings, onClose }: Props)
           >
             <Mail className="h-4 w-4" /> Email
           </a>
-          <button
-            onClick={handleDownload}
-            disabled={!blobUrl || generating}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
+          <a
+            href={blobUrl ?? undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-disabled={!blobUrl}
+            onClick={(e) => {
+              if (!blobUrl) e.preventDefault();
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium ${blobUrl ? 'border-[var(--border-strong)] text-[var(--text)] hover:bg-[var(--surface-soft)]' : 'cursor-not-allowed border-[var(--border)] text-[var(--text-muted)]'}`}
           >
+            <ExternalLink className="h-4 w-4" /> Open in new tab
+          </a>
+          <AppButton onClick={handleDownload} disabled={!blobUrl || generating}>
             <Download className="h-4 w-4" /> Download PDF
-          </button>
+          </AppButton>
         </div>
       </div>
     </div>

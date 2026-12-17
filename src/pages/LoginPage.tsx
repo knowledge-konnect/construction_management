@@ -2,317 +2,277 @@ import BrandLogo from '@/components/BrandLogo';
 import { AppButton } from '@/components/ui/DesignSystem';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import { tidyName } from '@/lib/avatar';
 import { getSafeRedirectPath } from '@/lib/utils';
-import { AlertCircle, ArrowLeft, Eye, EyeOff, FileText, Lock, Mail, User, Users, WalletCards } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import type { AuthUser } from '@/services/auth.service';
+import { ArrowLeft, Eye, EyeOff, Lock, Mail, UserRound } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
-type Mode = 'login' | 'register';
+/* Scoped to .bd-login so nothing leaks into the rest of the app. */
+const loginStyles = `
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@700;800&display=swap');
 
-const highlights = [
-  { icon: FileText, title: 'Quotations', text: 'Prepare estimates and customer-ready document packages.' },
-  { icon: Users, title: 'Customers', text: 'Keep customer details, communication, and project context in one place.' },
-  { icon: WalletCards, title: 'Finance', text: 'Track expenses and payment records alongside each project.' },
+.bd-login .bd-head { font-family: 'Manrope', var(--font-sans, ui-sans-serif), system-ui, sans-serif; }
+
+.bd-login .bd-btn-gold {
+  background-image: linear-gradient(180deg, #946F3A 0%, #7A5C2E 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 10px 24px rgba(0,0,0,.25);
+  color: #fff;
+}
+.bd-login .bd-btn-gold:hover:not(:disabled) { filter: brightness(1.08); }
+
+/* Keep browser autofill dark instead of yellow/blue */
+.bd-login input:-webkit-autofill,
+.bd-login input:-webkit-autofill:hover,
+.bd-login input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #1B2830 inset;
+  -webkit-text-fill-color: #fff;
+  caret-color: #fff;
+}
+`;
+
+const pageBackground =
+    'radial-gradient(60% 70% at 100% 0%, rgba(176,138,78,0.30), transparent 60%), radial-gradient(55% 60% at 0% 100%, rgba(140,107,56,0.24), transparent 60%), linear-gradient(135deg, #172127 0%, #1E2A32 55%, #141C21 100%)';
+
+const panelPoints = [
+    'Convert approved quotations into projects',
+    'Track expenses, supplier dues, and collections',
+    'Share the right project view with customers',
 ];
 
-// Shares the look of the other forms (.input-shell in index.css); the login page keeps a taller 44px field.
-const inputClass = 'input-shell min-h-[44px]';
+const inputBase =
+    'w-full rounded-xl border border-white/30 bg-[#172127]/60 text-sm text-white outline-none transition placeholder:text-[#A9B4BB] focus:border-[#D9B877] focus:ring-2 focus:ring-[#D9B877]/40';
 
-const MIN_PASSWORD_LENGTH = 8;
-const EMAIL_PATTERN = /^\S+@\S+\.\S+$/;
+function destinationFor(user: AuthUser): string {
+    if (user.mustChangePassword) return '/change-password';
+    if (user.role === 'client') return '/client-dashboard';
+    if (user.role === 'investor') return '/investor-dashboard';
+    return '/dashboard';
+}
 
 export default function LoginPage() {
-  const { user, loading, login, register, resetPassword } = useAuth();
-  const { push } = useToast();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [mode, setMode] = useState<Mode>(searchParams.get('mode') === 'register' ? 'register' : 'login');
+    const { user, login, register } = useAuth();
+    const { push } = useToast();
+    const location = useLocation();
+    const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const isRegister = searchParams.get('mode') === 'register';
+    const plan = searchParams.get('plan');
+    // Register has more fields, so it uses slightly shorter fields and tighter spacing to avoid page scroll.
+    const inputClass = `${inputBase} ${isRegister ? 'min-h-[42px] py-2.5' : 'min-h-[46px] py-3'}`;
 
-  const trimmedEmail = useMemo(() => email.trim(), [email]);
-  const isRegister = mode === 'register';
+    const [fullName, setFullName] = useState('');
+    const [email, setEmail] = useState('');
+    const [password, setPassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
+    const [showPassword, setShowPassword] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Someone who is already signed in has no reason to be on this page.
-  // The app's route guard then sends a user without a company to Company Setup.
-  useEffect(() => {
-    if (!loading && user) {
-      navigate(getSafeRedirectPath(location, '/dashboard'), { replace: true });
-    }
-  }, [loading, user, location, navigate]);
-
-  const updateMode = (nextMode: Mode) => {
-    setMode(nextMode);
-    setFormError('');
-    setSearchParams(nextMode === 'register' ? { mode: 'register' } : {});
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-
-    if (!trimmedEmail || !password) {
-      setFormError('Enter your email and password.');
-      return;
-    }
-    if (!EMAIL_PATTERN.test(trimmedEmail)) {
-      setFormError('Enter a valid email address.');
-      return;
+    if (user) {
+        return <Navigate to={getSafeRedirectPath(location, destinationFor(user))} replace />;
     }
 
-    const cleanName = tidyName(fullName);
-    if (isRegister) {
-      if (cleanName.length < 2) {
-        setFormError('Enter your full name.');
-        return;
-      }
-      if (password.length < MIN_PASSWORD_LENGTH) {
-        setFormError(`Use a password with at least ${MIN_PASSWORD_LENGTH} characters.`);
-        return;
-      }
-    }
+    const setMode = (registerMode: boolean) => {
+        const next = new URLSearchParams(searchParams);
+        if (registerMode) next.set('mode', 'register');
+        else next.delete('mode');
+        setSearchParams(next);
+    };
 
-    setIsSubmitting(true);
-    const result = isRegister ? await register(trimmedEmail, password, cleanName) : await login(trimmedEmail, password);
-    setIsSubmitting(false);
+    const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (isRegister && password !== confirmPassword) {
+            push('error', 'Passwords do not match.');
+            return;
+        }
+        if (password.length < 8) {
+            push('error', 'Password must be at least 8 characters.');
+            return;
+        }
 
-    if (result.ok) {
-      if (isRegister) {
-        // register() already signs the user in. A new account has no company yet,
-        // so go through the app guard, which sends them to Company Setup.
-        push('success', 'Account created. Next, set up your company.');
-        navigate('/dashboard', { replace: true });
-      } else {
-        push('success', 'Signed in successfully.');
-        navigate(getSafeRedirectPath(location, '/dashboard'), { replace: true });
-      }
-    } else {
-      setFormError(
-        result.error ||
-        (isRegister
-          ? 'We could not create your account right now. Please try again.'
-          : 'We could not sign you in. Check your email and password, then try again.'),
-      );
-    }
-  };
+        setIsSubmitting(true);
+        const result = isRegister
+            ? await register(email.trim(), password, fullName.trim())
+            : await login(email.trim(), password);
+        setIsSubmitting(false);
 
-  const handleForgotPassword = async () => {
-    setFormError('');
-    if (!trimmedEmail) {
-      setFormError('Enter your email address first, then choose “Forgot password?”.');
-      return;
-    }
-    if (!EMAIL_PATTERN.test(trimmedEmail)) {
-      setFormError('Enter a valid email address.');
-      return;
-    }
-    setIsSubmitting(true);
-    const result = await resetPassword(trimmedEmail);
-    setIsSubmitting(false);
-    if (result.ok) {
-      push('success', result.message || 'If an account exists for that email, you’ll receive reset instructions.');
-    } else {
-      setFormError(result.error || 'We could not start password reset right now. Please try again.');
-    }
-  };
+        if (!result.ok || !result.user) {
+            push('error', result.error || (isRegister ? 'Could not create your account.' : 'Could not sign in.'));
+            return;
+        }
 
-  const tabClass = (active: boolean) =>
-    `flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${active ? 'bg-white text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-    }`;
+        if (isRegister) {
+            push('success', 'Your account is ready. Set up your company to continue.');
+            navigate('/company-setup', { replace: true });
+            return;
+        }
 
-  return (
-    <div className="min-h-screen bg-[var(--bg)]">
-      <div className="grid min-h-screen lg:grid-cols-[1.05fr_0.95fr]">
-        {/* Brand panel (desktop) */}
-        <aside className="relative hidden overflow-hidden bg-[var(--navy)] p-10 text-white lg:flex lg:flex-col lg:justify-between xl:p-12">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(96,132,255,0.32),transparent_40%),radial-gradient(circle_at_bottom_right,rgba(59,130,246,0.16),transparent_30%)]" />
-          <div
-            className="pointer-events-none absolute inset-0 opacity-[0.07]"
-            style={{
-              backgroundImage:
-                'linear-gradient(rgba(255,255,255,0.2) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.2) 1px, transparent 1px)',
-              backgroundSize: '40px 40px',
-            }}
-          />
+        navigate(getSafeRedirectPath(location, destinationFor(result.user)), { replace: true });
+    };
 
-          <button onClick={() => navigate('/')} aria-label="Back to home" className="relative z-10 inline-flex w-fit items-center rounded-lg">
-            <BrandLogo size="lg" onDark />
-          </button>
+    return (
+        <main className="bd-login min-h-screen text-white" style={{ background: pageBackground }}>
+            <style>{loginStyles}</style>
 
-          <div className="relative z-10 max-w-lg">
-            <h1 className="text-4xl font-bold leading-[1.1] tracking-[-0.03em] xl:text-5xl">
-              Build better.
-              <br />
-              Manage smarter.
-            </h1>
-            <p className="mt-5 text-base leading-7 text-slate-300">
-              Manage quotations, customers, projects, expenses, and payment records in one place with a streamlined workflow built for construction businesses.
-            </p>
+            <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-5 py-6 sm:px-8 lg:px-10">
+                <header className="flex items-center justify-between">
+                    <Link to="/" aria-label="BuilderDocs home" className="inline-flex rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D9B877]">
+                        <BrandLogo size="md" onDark />
+                    </Link>
+                    <Link to="/" className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-[#C9D1D6] transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#D9B877]">
+                        <ArrowLeft className="h-4 w-4" aria-hidden /> Back to home
+                    </Link>
+                </header>
 
-            <ul className="mt-9 space-y-5">
-              {highlights.map(({ icon: Icon, title, text }) => (
-                <li key={title} className="flex items-start gap-4">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-[#93B4F5] ring-1 ring-white/10">
-                    <Icon className="h-5 w-5" />
-                  </span>
-                  <div>
-                    <p className="text-sm font-semibold text-white">{title}</p>
-                    <p className="mt-0.5 text-sm leading-6 text-slate-300">{text}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
+                <div className="flex flex-1 flex-col justify-center gap-6 py-6 sm:gap-10 lg:flex-row lg:items-center lg:justify-between lg:gap-16 lg:py-4">
+                    {/* Branding */}
+                    <section className="lg:max-w-[540px]">
+                        <h1 className="bd-head text-3xl font-extrabold leading-[1.08] tracking-[-0.03em] sm:text-5xl lg:text-6xl">
+                            Build Better.
+                            <span className="block text-[#D9B877]">Manage Smarter.</span>
+                        </h1>
+                        <p className={`mt-5 max-w-md text-base leading-7 text-[#D8DEE2] lg:text-lg lg:leading-8 ${isRegister ? 'hidden sm:block' : ''}`}>
+                            Manage projects, track construction progress, handle quotations and billing — all in one place.
+                        </p>
+                        <ul className="mt-9 hidden flex-col gap-3.5 text-[15px] text-[#E8ECEE] lg:flex">
+                            {panelPoints.map((point) => (
+                                <li key={point} className="flex items-center gap-3">
+                                    <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-[#D9B877]" aria-hidden />
+                                    {point}
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
 
-          <p className="relative z-10 text-xs text-slate-400">© {new Date().getFullYear()} BuilderDocs</p>
-        </aside>
+                    {/* Authentication */}
+                    <section className="mx-auto w-full max-w-[480px] lg:mx-0">
+                        <div className={`rounded-3xl border border-white/15 bg-white/[0.07] shadow-[0_24px_60px_rgba(0,0,0,0.3)] backdrop-blur-xl ${isRegister ? 'p-5 sm:p-8' : 'p-6 sm:p-10'}`}>
+                            <div className={isRegister ? 'mb-5' : 'mb-7'}>
+                                <h2 className="bd-head text-[28px] font-extrabold leading-tight tracking-[-0.02em] text-white">
+                                    {isRegister ? 'Create your account' : 'Welcome back'}
+                                </h2>
+                                <p className="mt-2 text-[15px] leading-6 text-[#C9D1D6]">
+                                    {isRegister ? 'Start with a free account and set up your company workspace.' : 'Sign in to continue to your construction workspace.'}
+                                </p>
+                            </div>
 
-        {/* Form panel */}
-        <main className="flex flex-col px-5 py-6 sm:px-8 lg:px-12">
-          <div className="flex items-center justify-between">
-            <button onClick={() => navigate('/')} aria-label="Back to home" className="rounded-lg lg:hidden">
-              <BrandLogo size="md" />
-            </button>
-            <button
-              onClick={() => navigate('/')}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Back to home
-            </button>
-          </div>
+                            {plan && isRegister && (
+                                <div className="mb-4 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-[13px] leading-5 text-[#D8DEE2]">
+                                    Selected plan: <strong className="text-white">{plan}</strong>. Account signup starts on the free plan; paid checkout is not available yet.
+                                </div>
+                            )}
 
-          <div className="flex flex-1 items-center justify-center py-8">
-            <div className="w-full max-w-[420px]">
-              <div role="group" aria-label="Sign in or create account" className="mb-7 flex rounded-xl bg-[var(--surface-muted)] p-1">
-                <button type="button" aria-pressed={!isRegister} onClick={() => updateMode('login')} className={tabClass(!isRegister)}>
-                  Sign In
-                </button>
-                <button type="button" aria-pressed={isRegister} onClick={() => updateMode('register')} className={tabClass(isRegister)}>
-                  Create Account
-                </button>
-              </div>
+                            <form onSubmit={handleSubmit} className={isRegister ? 'space-y-3' : 'space-y-4'}>
+                                {isRegister && (
+                                    <div>
+                                        <label htmlFor="full-name" className="mb-1.5 block text-sm font-medium text-[#E8ECEE]">Full name</label>
+                                        <div className="relative">
+                                            <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#D9B877]" aria-hidden />
+                                            <input
+                                                id="full-name"
+                                                type="text"
+                                                autoComplete="name"
+                                                value={fullName}
+                                                onChange={(event) => setFullName(event.target.value)}
+                                                required
+                                                className={`${inputClass} pl-10 pr-3`}
+                                                placeholder="Your name"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
 
-              <h2 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text)]">
-                {isRegister ? 'Create your account' : 'Welcome back'}
-              </h2>
-              <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-                {isRegister ? 'Set up your workspace to start creating quotes.' : 'Sign in to continue managing your projects.'}
-              </p>
+                                <div>
+                                    <label htmlFor="email" className="mb-1.5 block text-sm font-medium text-[#E8ECEE]">Email address</label>
+                                    <div className="relative">
+                                        <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#D9B877]" aria-hidden />
+                                        <input
+                                            id="email"
+                                            type="email"
+                                            autoComplete="email"
+                                            value={email}
+                                            onChange={(event) => setEmail(event.target.value)}
+                                            required
+                                            className={`${inputClass} pl-10 pr-3`}
+                                            placeholder="you@company.com"
+                                        />
+                                    </div>
+                                </div>
 
-              {formError && (
-                <div role="alert" className="mt-5 flex items-start gap-2.5 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-3 text-sm text-[var(--danger-fg)]">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <p>{formError}</p>
+                                <div className={isRegister ? 'grid gap-3 sm:grid-cols-2' : ''}>
+                                    <div>
+                                        <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-[#E8ECEE]">Password</label>
+                                        <div className="relative">
+                                            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#D9B877]" aria-hidden />
+                                            <input
+                                                id="password"
+                                                type={showPassword ? 'text' : 'password'}
+                                                autoComplete={isRegister ? 'new-password' : 'current-password'}
+                                                value={password}
+                                                onChange={(event) => setPassword(event.target.value)}
+                                                minLength={8}
+                                                required
+                                                className={`${inputClass} pl-10 pr-12`}
+                                                placeholder={isRegister ? '8+ characters' : 'Enter your password'}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowPassword((visible) => !visible)}
+                                                className="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#D9B877] transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#D9B877]"
+                                                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                                            >
+                                                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {isRegister && (
+                                        <div>
+                                            <label htmlFor="confirm-password" className="mb-1.5 block text-sm font-medium text-[#E8ECEE]">Confirm password</label>
+                                            <div className="relative">
+                                                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#D9B877]" aria-hidden />
+                                                <input
+                                                    id="confirm-password"
+                                                    type={showPassword ? 'text' : 'password'}
+                                                    autoComplete="new-password"
+                                                    value={confirmPassword}
+                                                    onChange={(event) => setConfirmPassword(event.target.value)}
+                                                    minLength={8}
+                                                    required
+                                                    className={`${inputClass} pl-10 pr-3`}
+                                                    placeholder="Re-enter password"
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <AppButton
+                                    type="submit"
+                                    loading={isSubmitting}
+                                    loadingText={isRegister ? 'Creating account…' : 'Signing in…'}
+                                    className="bd-btn-gold mt-3 min-h-[50px] w-full justify-center rounded-xl py-3"
+                                >
+                                    {isRegister ? 'Create account' : 'Sign in'}
+                                </AppButton>
+                            </form>
+
+                            <p className="mt-5 text-center text-sm text-[#C9D1D6]">
+                                {isRegister ? 'Already have an account?' : 'New to BuilderDocs?'}{' '}
+                                <button
+                                    type="button"
+                                    onClick={() => setMode(!isRegister)}
+                                    className="rounded font-semibold text-[#D9B877] transition-colors hover:text-[#EBD29F] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#D9B877]"
+                                >
+                                    {isRegister ? 'Sign in' : 'Create an account'}
+                                </button>
+                            </p>
+                        </div>
+
+                        <p className="mt-4 text-center text-xs leading-5 text-[#A9B4BB] [@media(max-height:760px)]:hidden">By continuing, you agree to use BuilderDocs responsibly and keep your account credentials secure.</p>
+                    </section>
                 </div>
-              )}
-
-              <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
-                {isRegister && (
-                  <div>
-                    <label htmlFor="auth-full-name" className="mb-1.5 block text-sm font-medium text-[var(--text)]">Full name</label>
-                    <div className="relative">
-                      <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-subtle)]" />
-                      <input
-                        id="auth-full-name"
-                        type="text"
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        autoComplete="name"
-                        autoFocus
-                        aria-invalid={Boolean(formError) && tidyName(fullName).length < 2}
-                        className={`${inputClass} pl-10 pr-3`}
-                        placeholder="Your name"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div>
-                  <label htmlFor="auth-email" className="mb-1.5 block text-sm font-medium text-[var(--text)]">Email</label>
-                  <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-subtle)]" />
-                    <input
-                      id="auth-email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      autoComplete="email"
-                      autoFocus={!isRegister}
-                      spellCheck={false}
-                      aria-invalid={Boolean(formError) && !trimmedEmail}
-                      className={`${inputClass} pl-10 pr-3`}
-                      placeholder="you@company.com"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <label htmlFor="auth-password" className="block text-sm font-medium text-[var(--text)]">Password</label>
-                    {!isRegister && (
-                      <button
-                        type="button"
-                        onClick={handleForgotPassword}
-                        disabled={isSubmitting}
-                        className="rounded text-sm font-medium text-[var(--primary)] transition-colors hover:text-[var(--primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:text-[var(--text-subtle)]"
-                      >
-                        Forgot password?
-                      </button>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-subtle)]" />
-                    <input
-                      id="auth-password"
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      autoComplete={isRegister ? 'new-password' : 'current-password'}
-                      aria-invalid={Boolean(formError) && !password}
-                      aria-describedby={isRegister ? 'auth-password-help' : undefined}
-                      className={`${inputClass} pl-10 pr-11`}
-                      placeholder={isRegister ? 'Create a password' : 'Enter your password'}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-subtle)] transition-colors hover:bg-[var(--surface-soft)] hover:text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                  {isRegister && (
-                    <p id="auth-password-help" className="mt-1.5 text-xs text-[var(--text-muted)]">
-                      At least {MIN_PASSWORD_LENGTH} characters.
-                    </p>
-                  )}
-                </div>
-
-                <AppButton
-                  type="submit"
-                  loading={isSubmitting}
-                  loadingText={isRegister ? 'Creating account…' : 'Signing in…'}
-                  className="mt-2 min-h-[46px] w-full"
-                >
-                  {isRegister ? 'Create account' : 'Sign in'}
-                </AppButton>
-
-                {isRegister && (
-                  <p className="text-center text-xs text-[var(--text-muted)]">Next, you’ll add your company details.</p>
-                )}
-              </form>
             </div>
-          </div>
         </main>
-      </div>
-    </div>
-  );
+    );
 }

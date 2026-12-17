@@ -1,4 +1,4 @@
-﻿// Default values and factory functions — simplified for MVP.
+// Default values and factory functions — simplified for MVP.
 
 import { v4 as uuid } from 'uuid';
 import {
@@ -47,8 +47,8 @@ export const DEFAULT_SETTINGS: CompanySettings = {
   designation: 'Authorized Signatory',
   footerText: 'Thank you for considering our services.',
   bookingPrefix: 'DOC/RCP',
-  primaryColor: '#0B2857',
-  secondaryColor: '#F4B72B',
+  primaryColor: '#1E2A32',
+  secondaryColor: '#8C6B38',
   logoUrl: '',
   signatureImage: '',
   pan: '',
@@ -76,7 +76,7 @@ export function defaultCustomer(): Customer {
     email: '',
     address: '',
     city: '',
-    state: 'Andhra Pradesh',
+    state: '',
     pincode: '',
   };
 }
@@ -84,13 +84,13 @@ export function defaultCustomer(): Customer {
 export function defaultProject(): Project {
   return {
     name: '',
-    projectType: 'Independent House Construction',
+    projectType: '',
     builtupArea: '',
-    builtupAreaUnit: 'Sq.ft',
-    floors: 'G+1',
+    builtupAreaUnit: '',
+    floors: '',
     address: '',
     city: '',
-    state: 'Andhra Pradesh',
+    state: '',
   };
 }
 
@@ -99,7 +99,7 @@ export function newBOQItem(order: number): BOQItem {
     id: uuid(),
     description: '',
     quantity: 0,
-    unit: 'Nos',
+    unit: '',
     rate: 0,
     amount: 0,
     displayOrder: order,
@@ -161,7 +161,7 @@ export function createEmptyQuotation(): Quotation {
     taxRateId: null,
     quotationDate: todayISODate(),
     validUntil: '',
-    validity: '30 Days',
+    validity: '',
     customer: defaultCustomer(),
     project: defaultProject(),
     questionnaire: defaultQuestionnaire(),
@@ -170,7 +170,7 @@ export function createEmptyQuotation(): Quotation {
     inclusions: [],
     exclusions: [],
     additionalCharges: [],
-    discount: { type: 'None', value: 0 },
+    discount: { type: '', value: 0 },
     tax: { applicable: false, name: 'GST', rate: 0 },
     paymentSchedule: [],
     terms: [],

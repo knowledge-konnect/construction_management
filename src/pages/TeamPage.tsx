@@ -12,8 +12,8 @@ const TEAM_TABLE_PAGE_SIZE = 10;
 
 function RoleBadge({ role }: { role: TeamMember['role'] }) {
   const styles: Record<TeamMember['role'], string> = {
-    owner: 'bg-[#1D4ED8]/10 text-[var(--primary)]',
-    admin: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+    owner: 'bg-[#8C6B38]/10 text-[var(--primary-fg)]',
+    admin: 'bg-[var(--primary-soft)] text-[var(--primary-fg)]',
     staff: 'bg-[var(--surface-muted)] text-[var(--text-secondary)]',
   };
   return <span className={`inline-block px-2 py-0.5 text-xs font-medium rounded-full capitalize ${styles[role]}`}>{role}</span>;

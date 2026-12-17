@@ -107,7 +107,7 @@ export default function FlatBillingPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Receipts</p>
             <div className="mt-3 flex items-center justify-between gap-2">
               <p className="text-2xl font-bold tracking-[-0.04em] text-[var(--text)]">{visibleRecords.length}</p>
-              <span className="inline-flex items-center rounded-full border border-[var(--info-border)] bg-[var(--primary-soft)] px-2.5 py-1 text-xs font-medium text-[var(--primary)]">Live</span>
+              <span className="inline-flex items-center rounded-full border border-[var(--info-border)] bg-[var(--info-soft)] px-2.5 py-1 text-xs font-medium text-[var(--info-fg)]">Live</span>
             </div>
           </div>
           <div className="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-[0_8px_18px_rgba(15,23,42,0.04)]">

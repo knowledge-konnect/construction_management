@@ -1,4 +1,4 @@
-﻿import { apiGet, apiPost } from '@/services/apiClient';
+import { apiGet, apiPost } from '@/services/apiClient';
 
 export type BillingCycle = 'monthly' | 'yearly';
 
@@ -93,7 +93,7 @@ export async function startCheckout(billingCycle: BillingCycle, companyName: str
       modal: {
         ondismiss: () => resolve({ ok: false, error: 'Payment cancelled.' }),
       },
-      theme: { color: '#0B2857' },
+      theme: { color: '#1E2A32' },
     });
     razorpay.open();
   });

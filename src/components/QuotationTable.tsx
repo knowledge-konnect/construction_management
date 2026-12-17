@@ -2,7 +2,7 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import { DocumentGenerationLoader } from '@/components/loading/Loaders';
 import StatusBadge from '@/components/StatusBadge';
 import DataTable, { CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
-import { AppButton } from '@/components/ui/DesignSystem';
+import { AppButton, EmptyState, StatCard } from '@/components/ui/DesignSystem';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
@@ -10,9 +10,8 @@ import { QUOTATION_STATUSES } from '@/lib/constants';
 import type { Quotation, QuotationStatus } from '@/lib/models';
 import { formatDate, formatINR } from '@/lib/utils';
 import { deleteDocument, fetchLatestFromServer, nextSequence, saveDocument } from '@/services/document.service';
-import { createProjectFromQuotation } from '@/services/project.service';
-import { Copy, Eye, FileDown, FileText, FolderKanban, MessageCircle, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Eye, FileDown, FileText, MessageCircle, Pencil, PenLine, Plus, Search, Send, Settings, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { v4 as uuid } from 'uuid';
 
@@ -22,9 +21,24 @@ interface Props {
   quotations: Quotation[];
   onRefresh: () => void;
   showCreate?: boolean;
+  canCreate?: boolean;
 }
 
-export default function QuotationTable({ quotations, onRefresh, showCreate = true }: Props) {
+// Dot colour for each status in the count row under the KPI cards.
+const STATUS_DOT: Record<string, string> = {
+  DRAFT: 'bg-[var(--text-subtle)]',
+  GENERATED: 'bg-[var(--info)]',
+  SENT: 'bg-[var(--warning)]',
+  ACCEPTED: 'bg-[var(--success)]',
+  REJECTED: 'bg-[var(--danger)]',
+  EXPIRED: 'bg-[var(--chart-5)]',
+};
+
+// Shared look for the search box and the three dropdowns.
+const controlClass =
+  'rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-3 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]';
+
+export default function QuotationTable({ quotations, onRefresh, showCreate = true, canCreate = true }: Props) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { push } = useToast();
@@ -37,7 +51,6 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
   const [typeFilter, setTypeFilter] = useState('All');
   const [sortBy, setSortBy] = useState('updated');
   const [generatingPdfId, setGeneratingPdfId] = useState<string | null>(null);
-  const [creatingProjectId, setCreatingProjectId] = useState<string | null>(null);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
   const statusChangesInFlight = useRef(new Set<string>());
   const [deleting, setDeleting] = useState(false);
@@ -107,16 +120,12 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
 
   const handleDownload = async (q: Quotation) => {
     if (!settings) return;
-    if (generatingPdfId) return;
-    setGeneratingPdfId(q.id);
     try {
       const { downloadQuotationPDF } = await import('@/lib/pdf');
       await downloadQuotationPDF(q, settings);
       push('success', 'Quotation PDF downloaded successfully.');
     } catch (e) {
       push('error', 'We could not generate the PDF right now. Please try again.');
-    } finally {
-      setGeneratingPdfId(null);
     }
   };
 
@@ -176,7 +185,7 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
           onRefresh();
           return;
         }
-        push('error', 'We could not update quotation status right now. Please try again.');
+        push('error', result.error || 'We could not update quotation status right now. Please try again.');
         return;
       }
       push('success', `Marked as ${QUOTATION_STATUSES.find((s) => s.value === status)?.label ?? status}.`);
@@ -184,29 +193,6 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
     } finally {
       statusChangesInFlight.current.delete(q.id);
       setStatusUpdatingId(null);
-    }
-  };
-
-  const handleCreateProject = async (q: Quotation) => {
-    if (!company || !user) return;
-    if (creatingProjectId) return;
-    if (q.status !== 'ACCEPTED') {
-      push('error', 'Only accepted quotations can be converted into projects.');
-      return;
-    }
-
-    setCreatingProjectId(q.id);
-    try {
-      const project = await createProjectFromQuotation(q.id);
-      if (!project) {
-        push('error', 'Project could not be created from this quotation.');
-        return;
-      }
-
-      push('success', `Project ${project.projectNumber} created.`);
-      navigate(`/projects/${project.id}`);
-    } finally {
-      setCreatingProjectId(null);
     }
   };
 
@@ -267,12 +253,9 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
         <RowActions>
           <RowActionButton label="Edit quotation" icon={<Pencil className="h-4 w-4" />} onClick={() => navigate(`/quotations/${q.id}/edit`)} />
           <RowActionButton label="Preview PDF" icon={<Eye className="h-4 w-4" />} onClick={() => setPreviewQuotation(q)} />
-          <RowActionButton label="Download PDF" icon={<FileDown className="h-4 w-4" />} disabled={Boolean(generatingPdfId)} onClick={() => void handleDownload(q)} />
+          <RowActionButton label="Download PDF" icon={<FileDown className="h-4 w-4" />} onClick={() => void handleDownload(q)} />
           <RowActionButton label="Share on WhatsApp" icon={<MessageCircle className="h-4 w-4" />} onClick={() => handleWhatsAppShare(q)} />
           <RowActionButton label="Duplicate quotation" icon={<Copy className="h-4 w-4" />} onClick={() => handleDuplicate(q)} />
-          {q.status === 'ACCEPTED' && (
-            <RowActionButton label="Create project" icon={<FolderKanban className="h-4 w-4" />} disabled={Boolean(creatingProjectId)} onClick={() => void handleCreateProject(q)} />
-          )}
           <RowActionButton label="Delete quotation" tone="danger" icon={<Trash2 className="h-4 w-4" />} disabled={deleting} onClick={() => setDeleteId(q.id)} />
         </RowActions>
       ),
@@ -281,28 +264,39 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
 
   return (
     <div>
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {[
-          { label: 'Total', value: quotations.length, dot: '' },
-          { label: 'Generated', value: statusCounts.GENERATED ?? 0, dot: 'bg-[var(--info)]' },
-          { label: 'Sent', value: statusCounts.SENT ?? 0, dot: 'bg-[var(--warning)]' },
-          { label: 'Draft', value: statusCounts.DRAFT ?? 0, dot: 'bg-[var(--text-subtle)]' },
-        ].map((card) => (
-          <div key={card.label} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[var(--shadow-card)]">
-            <p className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
-              {card.dot && <span className={`h-2 w-2 rounded-full ${card.dot}`} aria-hidden="true" />}
-              {card.label}
-            </p>
-            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--text)]">{card.value}</p>
-          </div>
-        ))}
+      <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard
+          label="Total"
+          value={quotations.length}
+          icon={<FileText className="h-5 w-5" />}
+          iconTone="bg-[var(--success-soft)] text-[var(--success)]"
+        />
+        <StatCard
+          label="Generated"
+          value={statusCounts.GENERATED ?? 0}
+          icon={<Settings className="h-5 w-5" />}
+          iconTone="bg-[var(--info-soft)] text-[var(--info)]"
+        />
+        <StatCard
+          label="Sent"
+          value={statusCounts.SENT ?? 0}
+          icon={<Send className="h-5 w-5" />}
+          iconTone="bg-[var(--warning-soft)] text-[var(--warning)]"
+        />
+        <StatCard
+          label="Draft"
+          value={statusCounts.DRAFT ?? 0}
+          icon={<PenLine className="h-5 w-5" />}
+          iconTone="bg-[var(--success-soft)] text-[var(--success)]"
+        />
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+      <div className="mb-5 flex flex-wrap items-center gap-x-7 gap-y-2 border-b border-[var(--border)] pb-5">
         {QUOTATION_STATUSES.map((status) => (
-          <div key={status.value} className="inline-flex items-center gap-2">
-            <StatusBadge status={status.value as QuotationStatus} />
-            <span className="text-xs tabular-nums text-[var(--text-muted)]">{statusCounts[status.value] ?? 0}</span>
+          <div key={status.value} className="inline-flex items-center gap-2 text-sm">
+            <span className={`h-2.5 w-2.5 rounded-full ${STATUS_DOT[status.value] ?? 'bg-[var(--text-subtle)]'}`} aria-hidden="true" />
+            <span className="font-medium text-[var(--text-secondary)]">{status.label}</span>
+            <span className="tabular-nums text-[var(--text-muted)]">{statusCounts[status.value] ?? 0}</span>
           </div>
         ))}
       </div>
@@ -313,61 +307,65 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
         </div>
       )}
 
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[var(--shadow-card)]">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-          <label className="relative block flex-1 min-w-[220px]">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search quotation, customer, project, or mobile…"
-              className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-soft)] py-2.5 pl-9 pr-3 text-sm text-[var(--text)] placeholder:text-[var(--text-subtle)] focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]"
-            />
-          </label>
-          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]">
-              <option value="All">All Status</option>
-              {QUOTATION_STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-            </select>
-            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]">
-              <option value="All">All Types</option>
-              {projectTypeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]">
-              <option value="updated">Recently Updated</option>
-              <option value="newest">Newest</option>
-              <option value="oldest">Oldest</option>
-              <option value="amount-high">Amount: High to Low</option>
-              <option value="amount-low">Amount: Low to High</option>
-            </select>
-          </div>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+        <label className="relative block min-w-[220px] flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            placeholder="Search quotation, customer, project, or mobile…"
+            className={`${controlClass} w-full pl-10 placeholder:text-[var(--text-subtle)]`}
+          />
+        </label>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={controlClass}>
+            <option value="All">All Status</option>
+            {QUOTATION_STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </select>
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={controlClass}>
+            <option value="All">All Types</option>
+            {projectTypeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={controlClass}>
+            <option value="updated">Recently Updated</option>
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="amount-high">Amount: High to Low</option>
+            <option value="amount-low">Amount: Low to High</option>
+          </select>
         </div>
       </div>
 
-      <div className="mt-4">
-        <DataTable
-          caption="Quotations"
-          columns={columns}
-          rows={filtered}
-          rowKey={(q) => q.id}
-          rowTone={(q) => (q.status === 'ACCEPTED' ? 'success' : undefined)}
-          pagination={{ page, pageSize: 10, onPageChange: setPage }}
-          empty={{
-            icon: <FileText className="h-5 w-5" />,
-            title: quotations.length === 0 ? 'No quotations yet' : 'No quotations match your filters',
-            description:
-              quotations.length === 0
-                ? 'Create your first quotation to start tracking customer work and project value.'
-                : 'Try a broader search or change the status/type view.',
-            action:
-              quotations.length === 0 && showCreate ? (
+      <div className="mt-6">
+        {quotations.length === 0 ? (
+          <EmptyState
+            icon={<FileText />}
+            title="No quotations yet"
+            description="Create your first quotation to start tracking customer work and project value."
+            action={
+              showCreate && canCreate ? (
                 <AppButton onClick={() => navigate('/quotations/new')}>
                   <Plus className="h-4 w-4" /> Create Quotation
                 </AppButton>
-              ) : undefined,
-          }}
-        />
+              ) : undefined
+            }
+          />
+        ) : (
+          <DataTable
+            caption="Quotations"
+            columns={columns}
+            rows={filtered}
+            rowKey={(q) => q.id}
+            rowTone={(q) => (q.status === 'ACCEPTED' ? 'success' : undefined)}
+            pagination={{ page, pageSize: 10, onPageChange: setPage }}
+            empty={{
+              icon: <FileText className="h-5 w-5" />,
+              title: 'No quotations match your filters',
+              description: 'Try a broader search or change the status/type view.',
+            }}
+          />
+        )}
       </div>
 
       <ConfirmDialog

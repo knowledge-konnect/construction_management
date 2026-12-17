@@ -1,4 +1,4 @@
-﻿import { Children, cloneElement, isValidElement, memo, useId, type ReactElement, type ReactNode } from 'react';
+import { Children, cloneElement, isValidElement, memo, useId, type ReactElement, type ReactNode } from 'react';
 
 interface FieldProps {
   label: string;
@@ -115,7 +115,7 @@ export function Checkbox({
         checked={checked}
         defaultChecked={defaultChecked}
         onChange={(event) => onChange?.(event.target.checked)}
-        className="h-4 w-4 rounded border-[var(--border)] text-[var(--primary)] shadow-sm focus:ring-[rgba(36,84,214,0.2)]"
+        className="h-4 w-4 rounded border-[var(--border)] text-[var(--primary)] shadow-sm focus:ring-[rgba(140,107,56,0.2)]"
       />
       <span>{label}</span>
     </label>
@@ -145,7 +145,7 @@ export function Radio({
         checked={checked}
         defaultChecked={defaultChecked}
         onChange={(event) => onChange?.(event.target.checked)}
-        className="h-4 w-4 border-[var(--border)] text-[var(--primary)] shadow-sm focus:ring-[rgba(36,84,214,0.2)]"
+        className="h-4 w-4 border-[var(--border)] text-[var(--primary)] shadow-sm focus:ring-[rgba(140,107,56,0.2)]"
       />
       <span>{label}</span>
     </label>

@@ -13,7 +13,6 @@ import { applyTotalCountHeader, parsePageRequest } from '../pagination.js';
 import {
     createProjectExpenseForProject,
     createProjectForCompany,
-    createProjectFromQuotation,
     createProjectReceiptForProject,
     createProjectUnitForProject,
     deleteProjectUnitRow,
@@ -160,37 +159,14 @@ export function registerProjectRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to create project');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            const constraint = String(err?.constraint ?? err?.message ?? '');
+            if (err?.code === '23505' && constraint.includes('ux_projects_company_source_document')) {
+                return reply.status(409).send({ error: 'This quotation is already linked to a project.' });
+            }
             if (statusCode === 400) return reply.status(400).send({ error: err.message });
             if (statusCode === 403) return reply.status(403).send({ error: 'Forbidden.' });
             if (statusCode === 409) return reply.status(409).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to create project.' });
-        }
-    });
-
-    // ─── Create project from quotation ─────────────────────────────────────────
-    app.post('/api/projects/from-quotation/:quotationId', async (request, reply) => {
-        const { quotationId } = request.params as { quotationId: string };
-        const userId = requireAuth(request, reply);
-        if (!userId) return;
-
-        try {
-            const membership = await getPrimaryMembership(userId);
-            if (!membership) {
-                return reply.status(400).send({ error: 'No company found for this user. Create a company before creating a project.' });
-            }
-
-            if (!QUOTATION_ROLES.includes(membership.role)) {
-                return reply.status(403).send({ error: 'Forbidden.' });
-            }
-
-            const project = await createProjectFromQuotation(membership.companyId, quotationId, membership.userId);
-            return reply.status(201).send({ project });
-        } catch (err: any) {
-            app.log.error(err, 'Failed to create project from quotation');
-            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
-            if (statusCode === 409) return reply.status(409).send({ error: err.message });
-            return reply.status(500).send({ error: 'Failed to create project from quotation.' });
         }
     });
 
@@ -237,6 +213,13 @@ export function registerProjectRoutes(app: FastifyInstance) {
             return reply.send({ project });
         } catch (err: any) {
             app.log.error(err, 'Failed to update project');
+            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            if (err?.code === '23505') {
+                return reply.status(409).send({ error: 'This quotation is already linked to another project.' });
+            }
+            if (statusCode === 400 || statusCode === 404 || statusCode === 409) {
+                return reply.status(statusCode).send({ error: err.message });
+            }
             return reply.status(500).send({ error: 'Failed to update project.' });
         }
     });

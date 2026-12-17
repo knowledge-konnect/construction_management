@@ -328,7 +328,7 @@ export function RowActionButton({
       }}
       className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${tone === 'danger'
           ? 'text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger-fg)]'
-          : 'text-[var(--text-muted)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary)]'
+          : 'text-[var(--text-muted)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary-fg)]'
         }`}
     >
       {icon}

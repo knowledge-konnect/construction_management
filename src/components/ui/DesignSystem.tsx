@@ -18,7 +18,7 @@ export function AppButton({
     const variants: Record<string, string> = {
         primary: 'bg-[var(--primary)] text-white shadow-sm hover:bg-[var(--primary-hover)]',
         secondary: 'border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-soft)]',
-        outline: 'border border-[var(--primary)]/30 bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--primary-soft)]',
+        outline: 'border border-[var(--primary)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary-fg)]',
         ghost: 'bg-transparent text-[var(--text)] hover:bg-[var(--surface-soft)]',
         danger: 'bg-[var(--danger)] text-white shadow-sm hover:bg-[var(--danger-fg)]',
     };
@@ -100,30 +100,28 @@ function StatCardBody({
 }) {
     return (
         <div className={`relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[var(--shadow-card)] ${className}`}>
-            <div className="flex items-start justify-between gap-3">
-                <p className="min-w-0 truncate pr-1 text-xs font-medium text-[var(--text-secondary)]">
-                    {label}
-                </p>
+            <div className="flex items-center gap-3">
                 {icon && (
-                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${iconTone ?? 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
+                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full [&>svg]:h-5 [&>svg]:w-5 ${iconTone ?? 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
                         {icon}
                     </span>
                 )}
-            </div>
-            <div className={compact ? 'mt-2 min-h-[1.75rem]' : 'mt-3 min-h-[2rem]'}>
-                {value === null ? (
-                    <SkeletonRow className={compact ? 'h-6 w-24' : 'h-7 w-32'} />
-                ) : (
-                    <p className={`break-words font-semibold leading-tight tabular-nums text-[var(--text)] ${compact ? 'text-lg' : 'text-2xl'}`}>
-                        {value}
+                <div className="min-w-0 flex-1">
+                    <p title={label} className="truncate text-[13px] font-medium leading-5 text-[var(--text-secondary)]">
+                        {label}
                     </p>
-                )}
+                    <div className="mt-0.5">
+                        {value === null ? (
+                            <SkeletonRow className={compact ? 'h-6 w-20' : 'h-7 w-24'} />
+                        ) : (
+                            <p className={`break-words font-semibold leading-tight tabular-nums text-[var(--text)] ${compact ? 'text-lg' : 'text-xl xl:text-2xl'}`}>
+                                {value}
+                            </p>
+                        )}
+                    </div>
+                </div>
             </div>
-            {sub && (
-                <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-                    {sub}
-                </p>
-            )}
+            {sub && <p className="mt-2 text-xs text-[var(--text-secondary)]">{sub}</p>}
         </div>
     );
 }
@@ -215,17 +213,17 @@ export function EmptyState({
     description?: string;
     action?: ReactNode;
 }) {
-    // Same empty state as DataTable, so lists and cards look the same when there is nothing to show.
+    // Flat empty state: a tinted icon circle, a clear title, one line of guidance and an optional action.
     return (
         <div className="data-empty rounded-2xl px-6 py-12 text-center">
             {icon && (
-                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--surface)] text-[var(--primary)] shadow-sm ring-1 ring-[var(--border)]">
+                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[var(--primary-soft)] text-[var(--primary)] [&>svg]:h-7 [&>svg]:w-7">
                     {icon}
                 </div>
             )}
-            <p className="text-base font-semibold text-[var(--text)]">{title}</p>
-            {description && <p className="mx-auto mt-1.5 max-w-md text-sm text-[var(--text-secondary)]">{description}</p>}
-            {action && <div className="mt-5 flex justify-center">{action}</div>}
+            <p className="text-xl font-semibold text-[var(--text)]">{title}</p>
+            {description && <p className="mx-auto mt-2 max-w-md text-base text-[var(--text-secondary)]">{description}</p>}
+            {action && <div className="mt-6 flex justify-center">{action}</div>}
         </div>
     );
 }

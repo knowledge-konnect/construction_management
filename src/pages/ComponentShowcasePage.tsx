@@ -209,13 +209,13 @@ export default function ComponentShowcasePage() {
 
             <PremiumCard className="p-5">
                 <div className="flex items-center gap-2 text-[var(--text)]">
-                    <CheckCircle2 className="h-4 w-4 text-[var(--success)]" />
+                    <CheckCircle2 className="h-4 w-4 text-[var(--success-fg)]" />
                     <h3 className="text-lg font-semibold">Feedback and validation</h3>
                 </div>
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
                     <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-secondary)]">
                         <div className="mb-2 flex items-center gap-2 font-medium text-[var(--text)]">
-                            <CheckCircle2 className="h-4 w-4 text-[var(--success)]" />
+                            <CheckCircle2 className="h-4 w-4 text-[var(--success-fg)]" />
                             Success feedback
                         </div>
                         A quotation was successfully saved and published.

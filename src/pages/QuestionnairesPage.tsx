@@ -1,4 +1,4 @@
-﻿import ConfirmDialog from '@/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { AppButton, PageHeader, PremiumCard } from '@/components/ui/DesignSystem';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
@@ -49,7 +49,7 @@ export default function QuestionnairesPage() {
 
       {records.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-slate-50/80 p-10 text-center">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#1D4ED8]/10">
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#8C6B38]/10">
             <ClipboardList className="h-8 w-8 text-[var(--primary)]" />
           </div>
           <h3 className="mb-1 text-lg font-semibold text-[var(--text)]">No requirements sheets yet</h3>
@@ -63,14 +63,14 @@ export default function QuestionnairesPage() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {records.map((rec) => (
             <PremiumCard key={rec.id} className="flex flex-col p-5">
-              <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[#1D4ED8]/10 text-[var(--primary)]">
+              <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[#8C6B38]/10 text-[var(--primary)]">
                 <ClipboardList className="h-5 w-5" />
               </div>
               <h3 className="font-semibold text-[var(--text)]">{rec.title || 'Untitled Requirements'}</h3>
               <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                 {rec.customerName || '—'}{rec.projectName ? ` · ${rec.projectName}` : ''}
               </p>
-              <p className="mt-2 text-xs text-[#98A2B3]">Updated {formatDate(rec.updatedAt.slice(0, 10))}</p>
+              <p className="mt-2 text-xs text-[var(--text-muted)]">Updated {formatDate(rec.updatedAt.slice(0, 10))}</p>
               <div className="mt-4 flex items-center gap-2 pt-3">
                 <AppButton variant="secondary" onClick={() => navigate(`/questionnaire/${rec.id}/edit`)} className="flex-1 justify-center">
                   <FileEdit className="h-4 w-4" />

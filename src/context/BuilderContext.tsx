@@ -5,7 +5,7 @@ import { AutosaveController, type SaveOutcome } from '@/lib/autosaveController';
 import { createEmptyQuotation, DEFAULT_SETTINGS } from '@/lib/defaults';
 import type { Quotation } from '@/lib/models';
 import { quotationRepo } from '@/lib/storage';
-import { calcCommercial, calcValidUntil } from '@/lib/utils';
+import { calcCommercial } from '@/lib/utils';
 import { fetchLatestFromServer, getDocument, nextSequence, saveDocument } from '@/services/document.service';
 import {
   createContext,
@@ -31,10 +31,12 @@ interface BuilderContextValue {
    * patch (for example the GENERATED status) is applied only if the save succeeds.
    */
   saveNow: (patch?: Partial<Quotation>) => Promise<Quotation | null>;
+  retrySave: () => Promise<Quotation | null>;
   isExisting: boolean;
   /** True when the server has a newer version than this tab. Autosave is paused until resolved. */
   hasConflict: boolean;
   resolveConflict: (choice: 'reload' | 'overwrite') => Promise<void>;
+  hasUnsavedChanges: boolean;
 }
 
 const BuilderContext = createContext<BuilderContextValue | null>(null);
@@ -56,6 +58,7 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [lastSaved, setLastSaved] = useState<string | null>(null);
   const [hasConflict, setHasConflict] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const statusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedRef = useRef(false);
 
@@ -73,7 +76,7 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
   const controllerRef = useRef<AutosaveController<Quotation> | null>(null);
   if (controllerRef.current === null) {
     controllerRef.current = new AutosaveController<Quotation>({
-      debounceMs: 1000,
+      debounceMs: 2000,
       save: async (snapshot): Promise<SaveOutcome> => {
         const savingCompanyId = companyRef.current?.companyId ?? 'local-company';
         // Allow saving when a user isn't available (development/local fallback).
@@ -100,6 +103,7 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
       onStatus: (status) => {
         if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
         setSaveStatus(status);
+        setHasUnsavedChanges(status !== 'saved');
         if (status === 'saved') {
           statusTimeoutRef.current = setTimeout(() => setSaveStatus('idle'), 2000);
         }
@@ -143,6 +147,24 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
+  // BrowserRouter cannot use useBlocker, so warn before internal links are followed.
+  useEffect(() => {
+    const handleLinkClick = (event: MouseEvent) => {
+      if (!controllerRef.current?.hasUnsavedChanges()) return;
+      const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!target) return;
+      const href = target.getAttribute('href');
+      if (!href || /^https?:\/\//.test(href) || href.startsWith('mailto:') || href.startsWith('tel:')) return;
+      if (!window.confirm('You have unsaved quotation changes. Leave this page?')) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    document.addEventListener('click', handleLinkClick, true);
+    return () => document.removeEventListener('click', handleLinkClick, true);
+  }, []);
+
   useEffect(() => {
     if (loadedRef.current || !company) return;
     loadedRef.current = true;
@@ -167,15 +189,13 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
       const seq = company ? await nextSequence(company.companyId) : await nextSequence('local-company');
       const year = new Date().getFullYear();
       q.quotationNumber = `${settings.prefix}/${year}/${String(seq).padStart(3, '0')}`;
-      q.validity = settings.defaultValidity;
-      q.validUntil = calcValidUntil(q.quotationDate, q.validity);
-      q.customer.state = settings.defaultState;
-      q.project.state = settings.defaultState;
       q.tax.name = settings.defaultTaxName;
       q.tax.rate = settings.defaultTaxRate;
       q.terms = settings.defaultTerms.map((t) => ({ ...t, id: uuid() }));
       controllerRef.current?.reset(q);
       setQuotationState(q);
+      setHasUnsavedChanges(true);
+      void controllerRef.current?.flush();
     };
 
     void init();
@@ -187,6 +207,7 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
     if (!controller || !previous) return;
     const next = updater(previous);
     setQuotationState(next);
+    setHasUnsavedChanges(true);
     controller.update(next);
   }, []);
 
@@ -195,6 +216,11 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
     if (!controller) return null;
     const outcome = await controller.flush(patch);
     return outcome.ok ? controller.getLatest() : null;
+  }, []);
+
+  const retrySave = useCallback(async (): Promise<Quotation | null> => {
+    const outcome = await controllerRef.current?.flush();
+    return outcome?.ok ? controllerRef.current?.getLatest() ?? null : null;
   }, []);
 
   const resolveConflict = useCallback(async (choice: 'reload' | 'overwrite') => {
@@ -235,7 +261,7 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
 
   return (
     <BuilderContext.Provider
-      value={{ quotation, setQuotation, saveStatus, lastSaved, saveNow, isExisting: !!id, hasConflict, resolveConflict }}
+      value={{ quotation, setQuotation, saveStatus, lastSaved, saveNow, retrySave, hasUnsavedChanges, isExisting: !!id, hasConflict, resolveConflict }}
     >
       {children}
     </BuilderContext.Provider>

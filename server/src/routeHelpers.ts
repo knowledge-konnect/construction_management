@@ -576,6 +576,7 @@ export async function getQuotationRowsForCompany(companyId: string) {
         .from('documents')
         .select(`*, customers(name,mobile,email,address,city,state,pincode), document_sections(id,section_name,display_order,document_items(*)), document_specifications(*), document_inclusions(*), document_exclusions(*), payment_schedules(*), document_terms(*)`)
         .eq('company_id', companyId)
+        .eq('document_type', 'Quotation')
         .eq('is_deleted', false)
         .order('updated_at', { ascending: false });
     if (error) throw error;
@@ -587,6 +588,7 @@ export async function getQuotationRowById(id: string) {
         .from('documents')
         .select(`*, customers(name,mobile,email,address,city,state,pincode), document_sections(id,section_name,display_order,document_items(*)), document_specifications(*), document_inclusions(*), document_exclusions(*), payment_schedules(*), document_terms(*)`)
         .eq('id', id)
+        .eq('document_type', 'Quotation')
         .eq('is_deleted', false)
         .maybeSingle();
     if (error) throw error;

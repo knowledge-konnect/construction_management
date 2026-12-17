@@ -289,7 +289,7 @@ export default function AccessManagementPage() {
                                 <p className="text-base font-semibold text-[var(--text)]">{selectedProjectName}</p>
                                 <p className="mt-1 text-sm text-[var(--text-muted)]">Current access for this project</p>
                             </div>
-                            <div className="rounded-full bg-[var(--surface-alt)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)]">
+                            <div className="rounded-full bg-[var(--surface-alt)] px-2.5 py-1 text-xs font-semibold text-[var(--primary-fg)]">
                                 {customerAccessRows.length + investorAccessRows.length} active
                             </div>
                         </div>

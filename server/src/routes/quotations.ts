@@ -1,4 +1,3 @@
-import { createKeyedLock } from '../keyedLock.js';
 import type { FastifyInstance } from 'fastify';
 import { supabaseAdmin } from '../auth.js';
 import {
@@ -12,18 +11,15 @@ import {
     getCustomerRow,
     updateCustomerRow,
 } from '../customers.js';
+import { createKeyedLock } from '../keyedLock.js';
 import { buildSavePayload, toSaveError, type SaveQuotationRpcResult } from '../quotationPayload.js';
-import {
-    releaseQuotationSlot,
-    reserveQuotationSlot,
-} from '../subscription.js';
-import { peekNextDocumentNumber } from '../sequence.js';
-import { validateQuotationPayload } from '../validation.js';
 import {
     getQuotationRowById,
     getQuotationRowsForCompany,
     mapStatusToDb,
 } from '../routeHelpers.js';
+import { peekNextDocumentNumber } from '../sequence.js';
+import { validateQuotationPayload } from '../validation.js';
 
 // saveQuotationToDatabase is complex enough to live in this file rather than routeHelpers
 async function saveQuotationToDatabase(quotation: any, companyId: string, expectedVersion?: number) {
@@ -48,92 +44,94 @@ async function saveQuotationToDatabase(quotation: any, companyId: string, expect
     }
 
     const isNewQuotation = !existingDoc;
-    const selectedPartyId = (quotation.customerPartyId ?? quotation.customer_party_id ?? existingDoc?.party_id ?? null) as string | null;
+    const hasCustomerPartyId = Object.prototype.hasOwnProperty.call(quotation, 'customerPartyId');
+    const hasSnakeCustomerPartyId = Object.prototype.hasOwnProperty.call(quotation, 'customer_party_id');
+    const explicitlyUnlinkedParty = (hasCustomerPartyId || hasSnakeCustomerPartyId)
+        && (hasCustomerPartyId ? quotation.customerPartyId : quotation.customer_party_id) == null
+        && Boolean(existingDoc?.party_id);
+    const selectedPartyId = (hasCustomerPartyId
+        ? quotation.customerPartyId
+        : hasSnakeCustomerPartyId
+            ? quotation.customer_party_id
+            : existingDoc?.party_id ?? null) as string | null;
     const normalizedPartyId = selectedPartyId ? String(selectedPartyId).trim() || null : null;
 
-    if (isNewQuotation) {
-        await reserveQuotationSlot(companyId);
-    }
+    let customerId: string | null = explicitlyUnlinkedParty ? null : existingDoc?.customer_id ?? null;
+    const customerName = String(quotation.customer?.name ?? '').trim();
+    if (customerName) {
+        const customerFields = {
+            name: customerName,
+            email: quotation.customer?.email ?? null,
+            mobile: quotation.customer?.mobile ?? null,
+            address: quotation.customer?.address ?? null,
+            city: quotation.customer?.city ?? null,
+            state: quotation.customer?.state ?? null,
+            pincode: quotation.customer?.pincode ?? null,
+        };
 
-    try {
-        let customerId: string | null = existingDoc?.customer_id ?? null;
-        const customerName = String(quotation.customer?.name ?? '').trim();
-        if (customerName) {
-            const customerFields = {
-                name: customerName,
-                email: quotation.customer?.email ?? null,
-                mobile: quotation.customer?.mobile ?? null,
-                address: quotation.customer?.address ?? null,
-                city: quotation.customer?.city ?? null,
-                state: quotation.customer?.state ?? null,
-                pincode: quotation.customer?.pincode ?? null,
-            };
+        if (normalizedPartyId) {
+            const { data: party, error: partyError } = await supabaseAdmin
+                .from('parties')
+                .select('id, company_id, is_customer, is_active, is_deleted')
+                .eq('id', normalizedPartyId)
+                .maybeSingle();
 
-            if (normalizedPartyId) {
-                const { data: party, error: partyError } = await supabaseAdmin
-                    .from('parties')
-                    .select('id, company_id, is_customer, is_active, is_deleted')
-                    .eq('id', normalizedPartyId)
-                    .maybeSingle();
+            if (partyError) throw partyError;
+            if (!party) {
+                const err: any = new Error('Selected customer contact could not be found.');
+                err.statusCode = 404;
+                throw err;
+            }
+            if (party.company_id !== companyId || !party.is_customer || !party.is_active || party.is_deleted) {
+                const err: any = new Error('Selected customer contact is not a valid active customer for this company.');
+                err.statusCode = 403;
+                throw err;
+            }
 
-                if (partyError) throw partyError;
-                if (!party) {
-                    const err: any = new Error('Selected customer contact could not be found.');
-                    err.statusCode = 404;
-                    throw err;
-                }
-                if (party.company_id !== companyId || !party.is_customer || !party.is_active || party.is_deleted) {
-                    const err: any = new Error('Selected customer contact is not a valid active customer for this company.');
-                    err.statusCode = 403;
-                    throw err;
-                }
+            const { data: existingCustomer, error: existingCustomerError } = await supabaseAdmin
+                .from('customers')
+                .select('*')
+                .eq('company_id', companyId)
+                .eq('party_id', normalizedPartyId)
+                .eq('is_deleted', false)
+                .maybeSingle();
 
-                const { data: existingCustomer, error: existingCustomerError } = await supabaseAdmin
-                    .from('customers')
-                    .select('id, company_id, party_id')
-                    .eq('company_id', companyId)
-                    .eq('party_id', normalizedPartyId)
-                    .eq('is_deleted', false)
-                    .maybeSingle();
-
-                if (existingCustomerError) throw existingCustomerError;
-                if (existingCustomer) {
-                    customerId = existingCustomer.id;
+            if (existingCustomerError) throw existingCustomerError;
+            if (existingCustomer) {
+                customerId = existingCustomer.id;
+                if (customerFieldsChanged(existingCustomer, customerFields, normalizedPartyId)) {
                     await updateCustomerRow(existingCustomer.id, { ...customerFields, party_id: normalizedPartyId });
-                } else {
-                    const created = await createCustomerForCompany(companyId, { ...customerFields, party_id: normalizedPartyId });
-                    customerId = created.id;
                 }
-            } else if (customerId) {
-                const linkedCustomer = await getCustomerRow(customerId);
-                if (linkedCustomer && linkedCustomer.company_id === companyId) {
+            } else {
+                const created = await createCustomerForCompany(companyId, { ...customerFields, party_id: normalizedPartyId });
+                customerId = created.id;
+            }
+        } else if (customerId) {
+            const linkedCustomer = await getCustomerRow(customerId);
+            if (linkedCustomer && linkedCustomer.company_id === companyId) {
+                if (customerFieldsChanged(linkedCustomer, customerFields, normalizedPartyId ?? linkedCustomer.party_id)) {
                     await updateCustomerRow(customerId, customerFields);
-                } else {
-                    const created = await createCustomerForCompany(companyId, customerFields);
-                    customerId = created.id;
                 }
             } else {
                 const created = await createCustomerForCompany(companyId, customerFields);
                 customerId = created.id;
             }
+        } else {
+            const created = await createCustomerForCompany(companyId, customerFields);
+            customerId = created.id;
         }
-
-        const savePayload = buildSavePayload(quotation, mapStatusToDb(quotation.status), customerId, normalizedPartyId);
-        const { data: saved, error: saveError } = await supabaseAdmin.rpc('save_quotation', {
-            p_company_id: companyId,
-            p_payload: savePayload,
-            p_expected_version: isNewQuotation ? null : (expectedVersion ?? null),
-        });
-        if (saveError) throw toSaveError(saveError);
-
-        const result = saved as SaveQuotationRpcResult;
-        return { ok: true, id: result.id, documentNumber: result.document_number, version: result.version, grandTotal: result.grand_total };
-    } catch (err) {
-        if (isNewQuotation) {
-            await releaseQuotationSlot(companyId);
-        }
-        throw err;
     }
+
+    const savePayload = buildSavePayload(quotation, mapStatusToDb(quotation.status), customerId, normalizedPartyId);
+    const { data: saved, error: saveError } = await supabaseAdmin.rpc('save_quotation', {
+        p_company_id: companyId,
+        p_payload: savePayload,
+        p_expected_version: isNewQuotation ? null : (expectedVersion ?? null),
+    });
+    if (saveError) throw toSaveError(saveError);
+
+    const result = saved as SaveQuotationRpcResult;
+    return { ok: true, id: result.id, documentNumber: result.document_number, version: result.version, grandTotal: result.grand_total };
 }
 
 // Saves of the same quotation run one at a time (see keyedLock.ts).
@@ -174,8 +172,8 @@ export function registerQuotationRoutes(app: FastifyInstance) {
             const quotationId = typeof body.quotation?.id === 'string' ? body.quotation.id : null;
             const result = quotationId
                 ? await quotationSaveLock(`${membership.companyId}:${quotationId}`, () =>
-                      saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion),
-                  )
+                    saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion),
+                )
                 : await saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion);
             return reply.send(result);
         } catch (err: any) {
@@ -272,8 +270,9 @@ export function registerQuotationRoutes(app: FastifyInstance) {
             async () => {
                 const { data, error } = await supabaseAdmin
                     .from('documents')
-                    .select('id, company_id')
+                    .select('id, company_id, document_type')
                     .eq('id', id)
+                    .eq('document_type', 'Quotation')
                     .eq('is_deleted', false)
                     .maybeSingle();
                 if (error) throw error;
@@ -291,7 +290,9 @@ export function registerQuotationRoutes(app: FastifyInstance) {
                     deleted_at: new Date().toISOString(),
                     deleted_by: membership.userId,
                 })
-                .eq('id', id);
+                .eq('id', id)
+                .eq('document_type', 'Quotation')
+                .eq('is_deleted', false);
             if (error) throw error;
 
             return reply.send({ ok: true });
@@ -300,4 +301,19 @@ export function registerQuotationRoutes(app: FastifyInstance) {
             return reply.status(500).send({ error: 'Failed to delete quotation.' });
         }
     });
+}
+
+function customerFieldsChanged(existing: any, fields: Record<string, unknown>, partyId: string | null): boolean {
+    const normalize = (value: unknown) => value == null ? null : String(value).trim().toLowerCase();
+    const normalizeMobile = (value: unknown) => value == null ? null : String(value).replace(/\D/g, '').slice(0, 10) || null;
+    const normalizedPartyId = partyId ?? null;
+    if (String(existing.party_id ?? '') !== String(normalizedPartyId ?? '')) return true;
+    if (normalize(existing.name) !== normalize(fields.name)) return true;
+    if (normalize(existing.email) !== normalize(fields.email)) return true;
+    if (normalizeMobile(existing.mobile) !== normalizeMobile(fields.mobile)) return true;
+    if (normalize(existing.address) !== normalize(fields.address)) return true;
+    if (normalize(existing.city) !== normalize(fields.city)) return true;
+    if (normalize(existing.state) !== normalize(fields.state)) return true;
+    if (normalize(existing.pincode) !== normalize(fields.pincode)) return true;
+    return false;
 }

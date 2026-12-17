@@ -41,7 +41,7 @@ export function buildSavePayload(
         tax_name: orNull(q.tax?.name),
         tax_applicable: !!q.tax?.applicable,
         tax_percentage: num(q.tax?.rate),
-        discount_type: q.discount?.type ?? 'None',
+        discount_type: q.discount?.type || 'None',
         discount_value: num(q.discount?.value),
         additional_charge_items: (q.additionalCharges ?? []).map((c: any) => ({
             id: c.id,
@@ -111,6 +111,7 @@ export function toSaveError(error: { code?: string; message?: string; details?: 
     const err: Error & { statusCode?: number; code?: string } = new Error(error.message || 'Failed to save quotation.');
     switch (error.code) {
         case '42501': err.statusCode = 403; break;                       // another company's document
+        case 'P0403': err.statusCode = 403; err.code = 'QUOTATION_LIMIT_REACHED'; break;
         case '40001': err.statusCode = 409; err.code = 'VERSION_CONFLICT'; break;
         case 'P0409': err.statusCode = 409; break;                       // deleted quotation
         case '22023': err.statusCode = 400; break;                       // invalid input (discount, >100% payments, ...)

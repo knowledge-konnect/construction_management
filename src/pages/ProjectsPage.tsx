@@ -7,16 +7,20 @@ import {
     ProjectInventoryPanel,
     ProjectOverviewPanel,
 } from '@/components/projects/ProjectDetailTabs';
-import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
+import DataTable, { CellStack, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, PageHeader, PremiumCard, StatusPill, TabList } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { BUSINESS_MODEL_OPTIONS, calculateProjectedMargin, getBusinessModelFormConfig, type BusinessModel } from '@/lib/businessModels';
+import type { Quotation } from '@/lib/models';
+import { getAvailableSourceQuotations } from '@/lib/projectQuotationLinking';
 import { formatDate, formatINR } from '@/lib/utils';
+import { listCustomers, type CustomerRecord } from '@/services/customer.service';
+import { listDocumentsWithSource } from '@/services/document.service';
 import { listMasterData, type MasterItem } from '@/services/masterData.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
-import { createProject, deleteProject, getProject, listProjects, updateProject, type ProjectRecord } from '@/services/project.service';
-import { CalendarClock, Eye, FolderKanban, Info, MapPin, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { createProjectResult, deleteProject, getProject, listProjects, updateProject, type ProjectRecord } from '@/services/project.service';
+import { Activity, CalendarClock, CheckCircle2, ChevronDown, Eye, FolderKanban, Info, MapPin, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -61,6 +65,8 @@ type ProjectFormState = {
     projectTypeId: string;
     projectTypeSnapshot: string;
     businessModel: BusinessModel;
+    customerId: string;
+    sourceQuotationId: string;
 };
 
 const getDefaultProjectFormState = (): ProjectFormState => ({
@@ -84,6 +90,8 @@ const getDefaultProjectFormState = (): ProjectFormState => ({
     projectTypeId: '',
     projectTypeSnapshot: '',
     businessModel: BUSINESS_MODEL_OPTIONS[0]?.value ?? 'contract_construction',
+    customerId: '',
+    sourceQuotationId: '',
 });
 
 const mapProjectToForm = (project: ProjectRecord): ProjectFormState => ({
@@ -107,6 +115,8 @@ const mapProjectToForm = (project: ProjectRecord): ProjectFormState => ({
     projectTypeId: project.projectTypeId ?? '',
     projectTypeSnapshot: project.projectTypeSnapshot ?? '',
     businessModel: project.businessModel ?? (BUSINESS_MODEL_OPTIONS[0]?.value ?? 'contract_construction'),
+    customerId: project.customerId ?? '',
+    sourceQuotationId: project.sourceDocumentId ?? '',
 });
 
 const getProjectFormErrorMessage = (form: ProjectFormState): string | null => {
@@ -236,7 +246,7 @@ function getProjectFinancialSummary(project: ProjectRecord) {
     };
 }
 
-const formFieldClass = 'w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] shadow-sm outline-none transition-colors placeholder:text-slate-400 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]';
+const formFieldClass = 'w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] shadow-sm outline-none transition-colors placeholder:text-[var(--text-subtle)] focus:border-[var(--primary)] focus:ring-1 focus:ring-[rgba(140,107,56,0.22)]';
 
 function LandownerPartySelector({
     parties,
@@ -539,8 +549,12 @@ function ProjectFormLayout({
 }) {
     const navigate = useNavigate();
     const { push } = useToast();
+    const { company } = useCompany();
     const [projectTypeOptions, setProjectTypeOptions] = useState<MasterItem[]>([]);
     const [partyOptions, setPartyOptions] = useState<PartyRecord[]>([]);
+    const [customerOptions, setCustomerOptions] = useState<CustomerRecord[]>([]);
+    const [acceptedQuotations, setAcceptedQuotations] = useState<Quotation[]>([]);
+    const [linkedQuotationIds, setLinkedQuotationIds] = useState<Set<string>>(new Set());
     const [form, setForm] = useState<ProjectFormState>(mode === 'edit' && project ? mapProjectToForm(project) : getDefaultProjectFormState());
     const [initialSnapshot, setInitialSnapshot] = useState<string>(JSON.stringify(mode === 'edit' && project ? mapProjectToForm(project) : getDefaultProjectFormState()));
     const [saving, setSaving] = useState(false);
@@ -565,11 +579,27 @@ function ProjectFormLayout({
             if (!active) return;
             setProjectTypeOptions(projectTypes);
             setPartyOptions(parties);
+
+            if (!company?.companyId) return;
+            const [customers, documents, projects] = await Promise.all([
+                listCustomers(company.companyId),
+                listDocumentsWithSource(company.companyId),
+                listProjects(),
+            ]);
+            if (!active) return;
+            setCustomerOptions(customers);
+            setAcceptedQuotations(documents.source === 'server' ? documents.quotations : []);
+            const currentSourceQuotationId = mode === 'edit' ? project?.sourceDocumentId ?? null : null;
+            setLinkedQuotationIds(new Set(
+                projects
+                    .map((row) => row.sourceDocumentId)
+                    .filter((id): id is string => Boolean(id) && id !== currentSourceQuotationId),
+            ));
         })();
         return () => {
             active = false;
         };
-    }, []);
+    }, [company?.companyId, mode, project?.sourceDocumentId]);
 
     const hasUnsavedChanges = useMemo(() => JSON.stringify(form) !== initialSnapshot, [form, initialSnapshot]);
 
@@ -602,6 +632,29 @@ function ProjectFormLayout({
         () => projectTypeOptions.find((item) => item.id === form.projectTypeId) ?? null,
         [form.projectTypeId, projectTypeOptions],
     );
+    const availableSourceQuotations = useMemo(
+        () => getAvailableSourceQuotations(acceptedQuotations, linkedQuotationIds, form.customerId),
+        [acceptedQuotations, form.customerId, linkedQuotationIds],
+    );
+
+    const applySourceQuotation = (quotationId: string) => {
+        const quotation = acceptedQuotations.find((item) => item.id === quotationId);
+        if (!quotation) {
+            setForm((prev) => ({ ...prev, sourceQuotationId: '' }));
+            return;
+        }
+        setForm((prev) => ({
+            ...prev,
+            sourceQuotationId: quotation.id,
+            customerId: quotation.customerId ?? '',
+            name: quotation.project.name,
+            description: quotation.customerNotes,
+            siteAddress: quotation.project.address,
+            contractAmount: String(quotation.grandTotal),
+            projectTypeId: quotation.projectTypeId ?? '',
+            projectTypeSnapshot: quotation.project.projectType,
+        }));
+    };
 
     const showLandCostField = form.businessModel === 'property_development' ? form.developmentArrangement === 'self' : businessModelConfig.showLandCost;
     const showProjectedSalesField = form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development'
@@ -660,7 +713,7 @@ function ProjectFormLayout({
         setSaving(true);
 
         if (mode === 'create') {
-            const created = await createProject({
+            const createResult = await createProjectResult({
                 name: form.name.trim(),
                 description: form.description.trim() || null,
                 siteAddress: form.siteAddress.trim() || null,
@@ -682,14 +735,19 @@ function ProjectFormLayout({
                 status: 'planned',
                 projectTypeId: selectedProjectType?.id ?? null,
                 projectTypeSnapshot: form.projectTypeSnapshot || selectedProjectType?.name || null,
+                customerId: form.customerId || null,
+                sourceDocumentId: form.sourceQuotationId || null,
             });
             setSaving(false);
 
-            if (!created) {
-                push('error', 'Could not create the project right now. Please review the details and try again.');
+            if (!createResult.ok) {
+                push('error', createResult.status === 409
+                    ? createResult.error || 'This quotation has already been linked to a project.'
+                    : createResult.error || 'Could not create the project right now. Please review the details and try again.');
                 return;
             }
 
+            const created = createResult.data;
             push('success', 'Project created successfully.');
             navigate(`/projects/${created.id}`);
             return;
@@ -709,6 +767,8 @@ function ProjectFormLayout({
             budgetAmount: projectBudget,
             projectedSalesValue,
             landCost: landCostValue,
+            customerId: form.customerId || null,
+            sourceDocumentId: form.sourceQuotationId || null,
             businessModel: form.businessModel,
             developmentArrangement: form.businessModel === 'property_development' ? form.developmentArrangement : null,
             totalProjectFlats,
@@ -852,6 +912,64 @@ function ProjectFormLayout({
                     </div>
                 </SectionCard>
 
+                {mode === 'create' || mode === 'edit' ? (
+                    <SectionCard
+                        title="Customer & Source Quotation"
+                        description={mode === 'create'
+                            ? 'Both fields are optional. Selecting an accepted quotation fills the project form, which you can review and edit before creating the project.'
+                            : 'Optionally map this existing project to an accepted quotation. Changing the mapping does not modify the quotation.'}
+                    >
+                        <div className="grid gap-4 md:grid-cols-2">
+                            <InputField label="Customer">
+                                <select
+                                    value={form.customerId}
+                                    onChange={(event) => setForm((prev) => ({ ...prev, customerId: event.target.value, sourceQuotationId: '' }))}
+                                    className={formFieldClass}
+                                >
+                                    <option value="">No customer selected</option>
+                                    {customerOptions.map((customer) => (
+                                        <option key={customer.id} value={customer.id}>{customer.name}{customer.mobile ? ` · ${customer.mobile}` : ''}</option>
+                                    ))}
+                                </select>
+                            </InputField>
+
+                            <InputField label="Source Quotation">
+                                <select
+                                    value={form.sourceQuotationId}
+                                    onChange={(event) => {
+                                        if (mode === 'create') {
+                                            applySourceQuotation(event.target.value);
+                                            return;
+                                        }
+                                        setForm((prev) => ({ ...prev, sourceQuotationId: event.target.value }));
+                                    }}
+                                    disabled={!form.customerId}
+                                    className={formFieldClass}
+                                >
+                                    <option value="">{form.customerId ? 'No source quotation' : 'Select a customer first'}</option>
+                                    {mode === 'edit' && form.sourceQuotationId
+                                        ? acceptedQuotations
+                                            .filter((quotation) => quotation.id === form.sourceQuotationId)
+                                            .map((quotation) => (
+                                                <option key={quotation.id} value={quotation.id}>
+                                                    {quotation.quotationNumber} · {quotation.project.name || 'Unnamed project'} · {formatINR(quotation.grandTotal)}
+                                                </option>
+                                            ))
+                                        : null}
+                                    {availableSourceQuotations.map((quotation) => (
+                                        <option key={quotation.id} value={quotation.id}>
+                                            {quotation.quotationNumber} · {quotation.project.name || 'Unnamed project'} · {formatINR(quotation.grandTotal)}
+                                        </option>
+                                    ))}
+                                </select>
+                                {form.customerId && availableSourceQuotations.length === 0 && !form.sourceQuotationId ? (
+                                    <span className="mt-1 block text-xs text-[var(--text-muted)]">No unlinked accepted quotations are available for this customer.</span>
+                                ) : null}
+                            </InputField>
+                        </div>
+                    </SectionCard>
+                ) : null}
+
                 <SectionCard title="Commercial & Financial Details" description={financialSectionDescription}>
                     <div className="grid gap-4 md:grid-cols-2">
                         {showContractAmountField ? (
@@ -979,7 +1097,7 @@ function ProjectFormLayout({
 
                         <div className="md:col-span-2">
                             <InputField label="Project notes">
-                                <textarea className="min-h-[96px] w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-sm text-[var(--text)] shadow-sm outline-none transition-colors placeholder:text-slate-400 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]" placeholder="e.g. Basement raft completion expected before monsoon window" value={form.description} onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} />
+                                <textarea className="min-h-[96px] w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-sm text-[var(--text)] shadow-sm outline-none transition-colors placeholder:text-[var(--text-subtle)] focus:border-[var(--primary)] focus:ring-1 focus:ring-[rgba(140,107,56,0.22)]" placeholder="e.g. Basement raft completion expected before monsoon window" value={form.description} onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} />
                             </InputField>
                         </div>
                     </div>
@@ -1011,6 +1129,136 @@ function ProjectFormLayout({
             />
         </div>
     );
+}
+
+/** "⋯" menu for less common row actions (keeps Delete one deliberate click away). */
+function RowMenu({
+    label,
+    items,
+}: {
+    label: string;
+    items: Array<{ label: string; icon: ReactNode; onSelect: () => void; danger?: boolean }>;
+}) {
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
+    const menuRef = useRef<HTMLDivElement | null>(null);
+    const [open, setOpen] = useState(false);
+    const [position, setPosition] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
+
+    const toggle = () => {
+        if (!open && triggerRef.current) {
+            const rect = triggerRef.current.getBoundingClientRect();
+            const menuHeight = items.length * 40 + 8;
+            const placeAbove = rect.bottom + menuHeight + 8 > window.innerHeight;
+            setPosition({
+                top: placeAbove ? rect.top - menuHeight - 4 : rect.bottom + 4,
+                right: Math.max(8, window.innerWidth - rect.right),
+            });
+        }
+        setOpen((prev) => !prev);
+    };
+
+    useEffect(() => {
+        if (!open) return undefined;
+        const close = () => setOpen(false);
+        const onPointerDown = (event: MouseEvent) => {
+            const target = event.target as Node;
+            if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+            setOpen(false);
+        };
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setOpen(false);
+                triggerRef.current?.focus();
+            }
+        };
+        menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+        document.addEventListener('mousedown', onPointerDown);
+        document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('scroll', close, true);
+        window.addEventListener('resize', close);
+        return () => {
+            document.removeEventListener('mousedown', onPointerDown);
+            document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('scroll', close, true);
+            window.removeEventListener('resize', close);
+        };
+    }, [open]);
+
+    return (
+        <>
+            <button
+                ref={triggerRef}
+                type="button"
+                aria-label={label}
+                aria-haspopup="menu"
+                aria-expanded={open}
+                onClick={toggle}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+            >
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+            </button>
+            {open ? (
+                <div
+                    ref={menuRef}
+                    role="menu"
+                    style={{ position: 'fixed', top: position.top, right: position.right }}
+                    className="z-[70] min-w-[170px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-pop)]"
+                >
+                    {items.map((item) => (
+                        <button
+                            key={item.label}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                                setOpen(false);
+                                item.onSelect();
+                            }}
+                            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none ${item.danger
+                                ? 'text-[var(--danger-fg)] hover:bg-[var(--danger-soft)] focus-visible:bg-[var(--danger-soft)]'
+                                : 'text-[var(--text)] hover:bg-[var(--surface-soft)] focus-visible:bg-[var(--surface-soft)]'}`}
+                        >
+                            <span aria-hidden="true">{item.icon}</span>
+                            {item.label}
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+        </>
+    );
+}
+
+/** Select that matches the search field (input-shell) with a custom chevron instead of the browser's. */
+function FilterSelect({
+    label,
+    value,
+    onChange,
+    className = '',
+    children,
+}: {
+    label: string;
+    value: string;
+    onChange: (value: string) => void;
+    className?: string;
+    children: ReactNode;
+}) {
+    return (
+        <label className={`block ${className}`}>
+            <span className="mb-1 block text-xs font-medium text-[var(--text-muted)]">{label}</span>
+            <span className="relative block">
+                <select value={value} onChange={(event) => onChange(event.target.value)} className="input-shell appearance-none pr-9">
+                    {children}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
+            </span>
+        </label>
+    );
+}
+
+/** Splits "Projected sales: ₹6,50,00,000" into its label and value so the amount can be emphasised. */
+function splitLabeledValue(text: string): { label: string; value: string } {
+    const index = text.indexOf(': ');
+    if (index === -1) return { label: '', value: text };
+    return { label: text.slice(0, index), value: text.slice(index + 2) };
 }
 
 export default function ProjectsPage() {
@@ -1165,28 +1413,32 @@ export default function ProjectsPage() {
     const summaryCards = [
         {
             id: 'total' as const,
-            label: 'Total Projects',
+            label: 'Total projects',
+            icon: FolderKanban,
             value: totalProjectsCount,
             note: 'All non-deleted projects',
             active: isActiveKpiFilter,
         },
         {
             id: 'active' as const,
-            label: 'Active Projects',
+            label: 'Active projects',
+            icon: Activity,
             value: activeProjectsCount,
             note: 'Planned, in-progress, and on-hold',
             active: statusScopeFilter === 'active' && statusFilter === 'all' && deadlineFilter === 'all',
         },
         {
             id: 'completed' as const,
-            label: 'Completed Projects',
+            label: 'Completed projects',
+            icon: CheckCircle2,
             value: completedProjectsCount,
-            note: 'Status: completed',
+            note: 'Projects with status completed',
             active: statusFilter === 'completed' && deadlineFilter === 'all',
         },
         {
             id: 'upcoming' as const,
-            label: 'Upcoming Deadlines',
+            label: 'Upcoming deadlines',
+            icon: CalendarClock,
             value: upcomingDeadlinesCount,
             note: 'Due from today through next 30 days',
             active: deadlineFilter === 'upcoming_30_days',
@@ -1194,41 +1446,96 @@ export default function ProjectsPage() {
     ];
 
     const hasFiltersApplied = statusScopeFilter !== 'all' || statusFilter !== 'all' || businessFilter !== 'all' || categoryFilter !== 'all' || deadlineFilter !== 'all' || search.trim().length > 0;
+    // Names the quick filter that is currently on, so it is clear why the list is shorter.
+    const activeQuickFilterLabel = summaryCards.find((card) => card.active && card.id !== 'total')?.label ?? null;
 
+    /** "12 days left" / "Overdue by 3 days" under the end date. Hidden once a project is finished. */
+    const getTimelineNote = (project: ProjectRecord): { text: string; overdue: boolean } | null => {
+        if (project.status === 'completed' || project.status === 'cancelled') return null;
+        const end = parseDateOnly(project.expectedEndDate);
+        if (!end) return null;
+        const days = Math.round((end.getTime() - todayUtc.getTime()) / 86_400_000);
+        if (days < 0) return { text: `Overdue by ${-days} day${-days === 1 ? '' : 's'}`, overdue: true };
+        if (days === 0) return { text: 'Due today', overdue: false };
+        return { text: `${days} day${days === 1 ? '' : 's'} left`, overdue: false };
+    };
 
     const projectColumns: Column<ProjectRecord>[] = [
         {
             key: 'project',
             header: 'Project',
             sortValue: (p) => p.name,
-            cell: (p) => <CellStack title={p.name} subtitle={p.projectNumber || 'Project number pending'} />,
+            cell: (p) => {
+                const place = p.siteAddress || p.customer?.address || '';
+                return (
+                    <CellStack
+                        title={
+                            <Link
+                                to={`/projects/${p.id}`}
+                                onClick={(event) => event.stopPropagation()}
+                                className="hover:underline focus-visible:underline focus-visible:outline-none"
+                            >
+                                {p.name}
+                            </Link>
+                        }
+                        subtitle={[p.projectNumber, place].filter(Boolean).join(' • ') || 'Project number pending'}
+                    />
+                );
+            },
         },
         {
+            // Category and business type now share one column (they described the same thing twice).
             key: 'category',
             header: 'Category',
             sortValue: (p) => p.projectTypeSnapshot || null,
-            cell: (p) => <CellText>{p.projectTypeSnapshot || 'Unspecified'}</CellText>,
-        },
-        {
-            key: 'businessType',
-            header: 'Business type',
-            cell: (p) => <CellStack title={getProjectFinancialSummary(p).title} subtitle={getProjectSummary(p).location} />,
+            cell: (p) => {
+                const category = p.projectTypeSnapshot || 'Unspecified';
+                return (
+                    <div className="min-w-0 max-w-[220px]">
+                        <p className="truncate text-sm font-medium text-[var(--text)]" title={category}>{category}</p>
+                        <p className="truncate text-xs text-[var(--text-muted)]">{getProjectFinancialSummary(p).title}</p>
+                    </div>
+                );
+            },
         },
         {
             key: 'timeline',
             header: 'Timeline',
             sortValue: (p) => (p.startDate ? Date.parse(p.startDate) || null : null),
-            cell: (p) => (
-                <CellStack
-                    title={`Start: ${p.startDate ? formatDate(p.startDate) : 'Pending'}`}
-                    subtitle={`End: ${p.expectedEndDate ? formatDate(p.expectedEndDate) : 'Pending'}`}
-                />
-            ),
+            cell: (p) => {
+                const note = getTimelineNote(p);
+                return (
+                    <div className="min-w-0 whitespace-nowrap">
+                        <p className="text-sm text-[var(--text)]">Start: {p.startDate ? formatDate(p.startDate) : 'Pending'}</p>
+                        <p className="text-xs text-[var(--text-muted)]">End: {p.expectedEndDate ? formatDate(p.expectedEndDate) : 'Pending'}</p>
+                        {note ? (
+                            <p className={`mt-0.5 text-xs font-medium ${note.overdue ? 'text-[var(--danger-fg)]' : 'text-[var(--text-secondary)]'}`}>{note.text}</p>
+                        ) : null}
+                    </div>
+                );
+            },
         },
         {
             key: 'financial',
             header: 'Financial summary',
-            cell: (p) => <CellStack title={getProjectFinancialSummary(p).primary} subtitle={getProjectFinancialSummary(p).secondary} />,
+            sortValue: (p) => Number((p.businessModel === 'property_development' ? p.projectedSalesValue : p.contractAmount) ?? 0),
+            cell: (p) => {
+                const summary = getProjectFinancialSummary(p);
+                const primary = splitLabeledValue(summary.primary);
+                const secondary = splitLabeledValue(summary.secondary);
+                return (
+                    <dl className="min-w-[230px] space-y-0.5">
+                        <div className="flex items-baseline justify-between gap-4">
+                            <dt className="text-xs text-[var(--text-muted)]">{primary.label}</dt>
+                            <dd className="text-sm font-semibold tabular-nums text-[var(--text)]">{primary.value}</dd>
+                        </div>
+                        <div className="flex items-baseline justify-between gap-4">
+                            <dt className="text-xs text-[var(--text-muted)]">{secondary.label.replace('Expected project profit', 'Expected profit')}</dt>
+                            <dd className="text-sm tabular-nums text-[var(--text-secondary)]">{secondary.value}</dd>
+                        </div>
+                    </dl>
+                );
+            },
         },
         {
             key: 'status',
@@ -1241,11 +1548,19 @@ export default function ProjectsPage() {
             header: 'Actions',
             kind: 'actions',
             cell: (p) => (
-                <RowActions>
-                    <RowActionButton label={`View ${p.name}`} icon={<Eye className="h-4 w-4" />} onClick={() => navigate(`/projects/${p.id}`)} />
-                    <RowActionButton label={`Edit ${p.name}`} icon={<Pencil className="h-4 w-4" />} onClick={() => navigate(`/projects/${p.id}/edit`)} />
-                    <RowActionButton label={`Delete ${p.name}`} tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setProjectToDelete(p)} />
-                </RowActions>
+                // Rows are clickable, so action clicks must not also open the project.
+                <div onClick={(event) => event.stopPropagation()}>
+                    <RowActions>
+                        <RowActionButton label={`Edit ${p.name}`} icon={<Pencil className="h-4 w-4" />} onClick={() => navigate(`/projects/${p.id}/edit`)} />
+                        <RowMenu
+                            label={`More actions for ${p.name}`}
+                            items={[
+                                { label: 'Open project', icon: <Eye className="h-4 w-4" />, onSelect: () => navigate(`/projects/${p.id}`) },
+                                { label: 'Delete project', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setProjectToDelete(p) },
+                            ]}
+                        />
+                    </RowActions>
+                </div>
             ),
         },
     ];
@@ -1254,94 +1569,104 @@ export default function ProjectsPage() {
         <div className="space-y-4">
             <PageHeader
                 title="Projects"
+                description="Track scope, timelines, budgets and delivery for every project."
                 actions={
-                    <AppButton className="shadow-[0_8px_18px_rgba(23,36,59,0.18)]" onClick={() => navigate('/projects/new')}>
+                    <AppButton onClick={() => navigate('/projects/new')}>
                         <Plus className="h-4 w-4" />
-                        New Project
+                        New project
                     </AppButton>
                 }
             />
 
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-sm">
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    {summaryCards.map((card) => (
-                        <button
-                            key={card.label}
-                            type="button"
-                            disabled={loading || Boolean(loadError)}
-                            onClick={() => applyKpiFilter(card.id)}
-                            className={`group w-full rounded-2xl border px-4 py-3.5 text-left shadow-[0_8px_18px_rgba(15,23,42,0.04)] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-70 ${card.active
-                                ? 'border-[var(--primary)] bg-[var(--primary-soft)]'
-                                : 'border-white/80 bg-white/90 hover:-translate-y-0.5 hover:border-[var(--primary)] hover:shadow-[0_10px_22px_rgba(23,36,59,0.1)]'}`}
-                            aria-pressed={card.active}
-                        >
-                            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">{card.label}</p>
-                            <div className="mt-2.5 flex items-center justify-between gap-2">
-                                <p className="text-2xl font-bold tracking-[-0.04em] text-[var(--text)]">
-                                    {loading ? '...' : loadError ? '--' : String(card.value)}
-                                </p>
-                                <span className={`h-2.5 w-2.5 rounded-full ${card.active ? 'bg-[var(--primary)]' : 'bg-[var(--border-strong)] group-hover:bg-[var(--primary)]'}`} />
-                            </div>
-                            <p className="mt-1.5 text-xs leading-4 text-[var(--text-muted)]">
-                                {loadError ? 'Unavailable while projects could not be loaded.' : card.note}
-                            </p>
-                        </button>
-                    ))}
-                </div>
+            {/* Quick filters: one compact row instead of four tall cards */}
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {summaryCards.map((card) => (
+                    <button
+                        key={card.id}
+                        type="button"
+                        disabled={loading || Boolean(loadError)}
+                        onClick={() => applyKpiFilter(card.id)}
+                        title={loadError ? 'Unavailable while projects could not be loaded.' : card.note}
+                        aria-pressed={card.active}
+                        className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-70 ${card.active
+                            ? 'border-[var(--primary)] bg-[var(--primary-soft)]'
+                            : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--primary)]'}`}
+                    >
+                        <span className="flex min-w-0 items-center gap-3">
+                            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${card.active ? 'bg-[var(--surface)] text-[var(--primary)]' : 'bg-[var(--surface-soft)] text-[var(--text-secondary)]'}`}>
+                                <card.icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                            </span>
+                            <span className="truncate text-sm font-medium text-[var(--text-secondary)]">{card.label}</span>
+                        </span>
+                        <span className="text-xl font-bold tabular-nums tracking-[-0.02em] text-[var(--text)]">
+                            {loading ? '…' : loadError ? '—' : String(card.value)}
+                        </span>
+                        <span className="sr-only">{loadError ? 'Unavailable while projects could not be loaded.' : card.note}</span>
+                    </button>
+                ))}
             </div>
 
             <PremiumCard className="p-4">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
-                    <label className="relative block lg:flex-1">
-                        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-                        <input
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                            placeholder="Search by project name or address"
-                            className="w-full rounded-xl border border-[var(--border)] bg-white py-2.5 pl-9 pr-3 text-sm text-[var(--text)] outline-none transition-colors focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]"
-                        />
+                    <label className="block lg:flex-1">
+                        <span className="sr-only">Search projects</span>
+                        <span className="relative block">
+                            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
+                            <input
+                                value={search}
+                                onChange={(event) => setSearch(event.target.value)}
+                                placeholder="Search by project name or address"
+                                className="input-shell pl-9"
+                            />
+                        </span>
                     </label>
 
-                    <label className="block lg:w-52">
-                        <span className="mb-1 block text-xs font-medium uppercase tracking-[0.14em] text-[var(--text-muted)]">Status</span>
-                        <select
-                            value={statusFilter}
-                            onChange={(event) => {
-                                setStatusScopeFilter('all');
-                                setStatusFilter(event.target.value as 'all' | ProjectRecord['status']);
-                            }}
-                            className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none transition-colors focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]"
-                        >
-                            <option value="all">All statuses</option>
-                            {Object.keys(statusLabelMap).map((status) => (
-                                <option key={status} value={status}>{statusLabelMap[status]}</option>
-                            ))}
-                        </select>
-                    </label>
+                    <FilterSelect
+                        label="Status"
+                        className="lg:w-52"
+                        value={statusFilter}
+                        onChange={(value) => {
+                            setStatusScopeFilter('all');
+                            setStatusFilter(value as 'all' | ProjectRecord['status']);
+                        }}
+                    >
+                        <option value="all">All statuses</option>
+                        {Object.keys(statusLabelMap).map((status) => (
+                            <option key={status} value={status}>{statusLabelMap[status]}</option>
+                        ))}
+                    </FilterSelect>
 
-                    <label className="block lg:w-52">
-                        <span className="mb-1 block text-xs font-medium uppercase tracking-[0.14em] text-[var(--text-muted)]">Business type</span>
-                        <select value={businessFilter} onChange={(event) => setBusinessFilter(event.target.value as 'all' | BusinessModel)} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none transition-colors focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]">
-                            <option value="all">All business types</option>
-                            {BUSINESS_MODEL_OPTIONS.map((option) => (
-                                <option key={option.value} value={option.value}>{option.label}</option>
-                            ))}
-                        </select>
-                    </label>
+                    <FilterSelect
+                        label="Business type"
+                        className="lg:w-52"
+                        value={businessFilter}
+                        onChange={(value) => setBusinessFilter(value as 'all' | BusinessModel)}
+                    >
+                        <option value="all">All business types</option>
+                        {BUSINESS_MODEL_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                        ))}
+                    </FilterSelect>
 
-                    <label className="block lg:w-52">
-                        <span className="mb-1 block text-xs font-medium uppercase tracking-[0.14em] text-[var(--text-muted)]">Project category</span>
-                        <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none transition-colors focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--ring)]">
-                            <option value="all">All categories</option>
-                            {categoryOptions.map((category) => (
-                                <option key={category} value={category}>{category}</option>
-                            ))}
-                        </select>
-                    </label>
+                    <FilterSelect
+                        label="Project category"
+                        className="lg:w-52"
+                        value={categoryFilter}
+                        onChange={setCategoryFilter}
+                    >
+                        <option value="all">All categories</option>
+                        {categoryOptions.map((category) => (
+                            <option key={category} value={category}>{category}</option>
+                        ))}
+                    </FilterSelect>
                 </div>
                 {hasFiltersApplied ? (
                     <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--text-muted)]">
-                        <span className="inline-flex items-center gap-1"><SlidersHorizontal className="h-3.5 w-3.5" /> Showing {filteredProjects.length} matching projects</span>
+                        <span className="inline-flex items-center gap-1">
+                            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                            Showing {filteredProjects.length} matching project{filteredProjects.length === 1 ? '' : 's'}
+                            {activeQuickFilterLabel ? <span className="font-medium text-[var(--text-secondary)]"> · {activeQuickFilterLabel}</span> : null}
+                        </span>
                         <button type="button" onClick={clearFilters} className="font-medium text-[var(--primary)] hover:underline">
                             Clear filters
                         </button>
@@ -1350,7 +1675,7 @@ export default function ProjectsPage() {
             </PremiumCard>
 
             {loadError ? (
-                <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">
+                <div role="alert" className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">
                     {loadError}
                 </div>
             ) : null}
@@ -1360,6 +1685,7 @@ export default function ProjectsPage() {
                 columns={projectColumns}
                 rows={filteredProjects}
                 rowKey={(project) => project.id}
+                onRowClick={(project) => navigate(`/projects/${project.id}`)}
                 loading={loading}
                 pagination={{ page, pageSize, onPageChange: setPage }}
                 empty={
@@ -1374,7 +1700,7 @@ export default function ProjectsPage() {
                             icon: <FolderKanban className="h-5 w-5" />,
                             title: 'No matching projects',
                             description: 'No projects match your current search and filter combination.',
-                            action: <AppButton variant="secondary" onClick={clearFilters}>Clear Filters</AppButton>,
+                            action: <AppButton variant="secondary" onClick={clearFilters}>Clear filters</AppButton>,
                         }
                 }
             />
@@ -1468,6 +1794,7 @@ export function ProjectDetailPage() {
     const [loadError, setLoadError] = useState<string | null>(null);
     const [projectToDelete, setProjectToDelete] = useState<ProjectRecord | null>(null);
     const [deletingProject, setDeletingProject] = useState(false);
+    const [savingProjectStatus, setSavingProjectStatus] = useState(false);
 
     useEffect(() => {
         if (!id) {
@@ -1538,6 +1865,13 @@ export function ProjectDetailPage() {
 
     const availableTabs = new Set(detailTabs.map((tab) => tab.id));
     const resolvedActiveTab = availableTabs.has(activeTab) ? activeTab : 'Overview';
+    const projectStatusTransitions: ProjectRecord['status'][] = project.status === 'planned'
+        ? ['planned', 'in_progress', 'on_hold', 'cancelled']
+        : project.status === 'in_progress'
+            ? ['in_progress', 'on_hold', 'cancelled']
+            : project.status === 'on_hold'
+                ? ['on_hold', 'in_progress', 'cancelled']
+                : [];
 
     const changeTab = (tab: string) => {
         const next = new URLSearchParams(searchParams);
@@ -1562,6 +1896,19 @@ export function ProjectDetailPage() {
         navigate('/projects');
     };
 
+    const handleProjectStatusChange = async (status: ProjectRecord['status']) => {
+        if (!project || status === project.status || savingProjectStatus || status === 'completed') return;
+        setSavingProjectStatus(true);
+        const updated = await updateProject(project.id, { status });
+        setSavingProjectStatus(false);
+        if (!updated) {
+            push('error', 'Could not update the project status. Please try again.');
+            return;
+        }
+        setProject(updated);
+        push('success', `Project status changed to ${statusLabelMap[status]}.`);
+    };
+
     const openExpensesForProject = () => navigate(`/expenses?projectId=${encodeURIComponent(project.id)}&workflow=supplier`);
     const openInvoicesForProject = () => navigate(`/invoices?projectId=${encodeURIComponent(project.id)}`);
     const openReceiptsForProject = () => navigate(`/receipts?projectId=${encodeURIComponent(project.id)}`);
@@ -1576,6 +1923,23 @@ export function ProjectDetailPage() {
                         <div className="mt-2 flex flex-wrap items-center gap-3">
                             <h1 className="text-[28px] font-bold tracking-[-0.04em] text-[var(--text)] sm:text-[2rem]">{project.name}</h1>
                             <StatusPill label={statusLabelMap[project.status] ?? project.status} tone={statusToneMap[project.status] ?? 'neutral'} />
+                            {canManage && projectStatusTransitions.length > 1 && (
+                                <label className="sr-only" htmlFor="project-status">Change project status</label>
+                            )}
+                            {canManage && projectStatusTransitions.length > 1 && (
+                                <select
+                                    id="project-status"
+                                    aria-label="Change project status"
+                                    className="min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)]"
+                                    value={project.status}
+                                    disabled={savingProjectStatus}
+                                    onChange={(event) => void handleProjectStatusChange(event.target.value as ProjectRecord['status'])}
+                                >
+                                    {projectStatusTransitions.map((status) => (
+                                        <option key={status} value={status}>{statusLabelMap[status]}</option>
+                                    ))}
+                                </select>
+                            )}
                         </div>
                         <div className="mt-4 grid gap-x-6 gap-y-3 border-t border-[var(--border)] pt-4 sm:grid-cols-2 lg:grid-cols-4">
                             <div className="min-w-0">
@@ -1624,7 +1988,15 @@ export function ProjectDetailPage() {
 
             {resolvedActiveTab === 'Overview' ? <ProjectOverviewPanel project={project} /> : null}
 
-            {resolvedActiveTab === 'Execution' ? <ProjectExecutionPanel projectId={project.id} /> : null}
+            {resolvedActiveTab === 'Execution' ? (
+                <ProjectExecutionPanel
+                    projectId={project.id}
+                    onProjectUpdated={async () => {
+                        const refreshed = await getProject(project.id);
+                        if (refreshed) setProject(refreshed);
+                    }}
+                />
+            ) : null}
 
             {resolvedActiveTab === 'Finance' ? (
                 <ProjectFinancePanel

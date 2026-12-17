@@ -299,7 +299,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                     <PremiumCard key={item.label} className="p-5">
                         <div className="flex items-start justify-between gap-3">
                             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">{item.label}</p>
-                            <span className="rounded-full border border-[var(--info-border)] bg-[var(--primary-soft)] px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-[var(--primary)]">
+                            <span className="rounded-full border border-[var(--info-border)] bg-[var(--info-soft)] px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-[var(--info-fg)]">
                                 {item.tone}
                             </span>
                         </div>
@@ -350,7 +350,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                     <div className="flex items-center justify-between gap-3">
                         <p className="text-base font-semibold text-[var(--text)]">Project progress</p>
                         {projectProgress.overallCompletion !== null ? (
-                            <div className="rounded-full border border-[var(--info-border)] bg-[var(--primary-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)]">
+                            <div className="rounded-full border border-[var(--info-border)] bg-[var(--info-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--info-fg)]">
                                 {projectProgress.overallCompletion}% complete
                             </div>
                         ) : null}
@@ -396,7 +396,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                                         <p className="mt-1 text-xs text-[var(--text-muted)]">{item.description}</p>
                                     </div>
                                     <div className="flex flex-col items-end gap-2">
-                                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] ${item.tone === 'success' ? 'border border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)]' : item.tone === 'warning' ? 'border border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-fg)]' : 'border border-[var(--info-border)] bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
+                                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] ${item.tone === 'success' ? 'border border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)]' : item.tone === 'warning' ? 'border border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-fg)]' : 'border border-[var(--info-border)] bg-[var(--info-soft)] text-[var(--info-fg)]'}`}>
                                             {item.tone}
                                         </span>
                                         <span className="text-xs text-[var(--text-muted)]">{item.date ? formatDate(item.date) : 'Recent'}</span>

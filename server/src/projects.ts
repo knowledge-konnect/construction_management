@@ -6,8 +6,8 @@ export * from './projects/expenses.js';
 export * from './projects/investors.js';
 export * from './projects/normalizers.js';
 export * from './projects/progress.js';
-export * from './projects/quotation.js';
 export * from './projects/receipts.js';
 export * from './projects/stages.js';
 export * from './projects/types.js';
 export * from './projects/units.js';
+

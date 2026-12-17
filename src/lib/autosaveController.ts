@@ -41,8 +41,26 @@ export interface AutosaveHost<T extends { version?: number }> {
 
 export const VERSION_CONFLICT = 'VERSION_CONFLICT';
 
+function stableSnapshot<T>(value: T): string {
+  const seen = new WeakSet<object>();
+  return JSON.stringify(value, (_key, nested) => {
+    if (nested && typeof nested === 'object') {
+      if (seen.has(nested)) return undefined;
+      seen.add(nested);
+      if (!Array.isArray(nested)) {
+        return Object.keys(nested).sort().reduce<Record<string, unknown>>((result, key) => {
+          result[key] = (nested as Record<string, unknown>)[key];
+          return result;
+        }, {});
+      }
+    }
+    return nested;
+  });
+}
+
 export class AutosaveController<T extends { version?: number }> {
   private latest: T | null = null;
+  private baseline: T | null = null;
   private knownVersion: number | undefined;
   private dirty = false;
   private paused = false;
@@ -53,13 +71,14 @@ export class AutosaveController<T extends { version?: number }> {
   private forcedPatch: Partial<T> | null = null;
   private generation = 0;
 
-  constructor(private readonly host: AutosaveHost<T>) {}
+  constructor(private readonly host: AutosaveHost<T>) { }
 
   /** Starts from a loaded (or freshly created) quotation. Also used to adopt the server's copy. */
   reset(quotation: T): void {
     this.generation++;
     this.cancelTimer();
     this.latest = quotation;
+    this.baseline = quotation;
     this.knownVersion = quotation.version;
     this.dirty = false;
     this.paused = false;
@@ -84,19 +103,26 @@ export class AutosaveController<T extends { version?: number }> {
   /** The user edited the quotation. */
   update(next: T): void {
     this.latest = next;
+    if (this.baseline && stableSnapshot(next) === stableSnapshot(this.baseline)) {
+      this.dirty = false;
+      this.cancelTimer();
+      if (this.running) this.rerun = false;
+      return;
+    }
     this.dirty = true;
-    if (this.paused) return; // edits are kept; nothing is sent until the conflict is resolved
+    if (this.paused) return;
     this.cancelTimer();
     const setTimer = this.host.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.timer = setTimer(() => {
       this.timer = null;
       void this.run();
-    }, this.host.debounceMs ?? 1000);
+    }, this.host.debounceMs ?? 2000);
   }
 
   /**
-   * Saves now and resolves when the save has finished. `patch` is applied to this one save only,
-   * and only becomes part of the quotation if the save succeeds.
+   * Saves now and resolves when the save has finished.
+   * `patch` is applied to this one save only, and only becomes part of the quotation if the save
+   * succeeds.
    */
   flush(patch?: Partial<T>): Promise<SaveOutcome> {
     if (!this.latest) return Promise.resolve({ ok: false, error: 'Nothing to save.' });
@@ -105,6 +131,11 @@ export class AutosaveController<T extends { version?: number }> {
       return Promise.resolve({ ok: false, code: VERSION_CONFLICT, error: 'This quotation was changed elsewhere.' });
     }
     if (patch) this.forcedPatch = { ...(this.forcedPatch ?? {}), ...patch };
+    if (!patch && !this.dirty && !this.running && this.knownVersion !== undefined
+      && this.latest && this.baseline
+      && stableSnapshot(this.latest) === stableSnapshot(this.baseline)) {
+      return Promise.resolve({ ok: true, version: this.knownVersion });
+    }
     // With nothing in flight an explicit save always sends (a brand-new quotation may have no edits yet).
     // With a save already in flight, just wait for it: a follow-up goes out only if there are newer
     // edits or a one-off patch, so a double click never produces a second identical request.
@@ -152,7 +183,7 @@ export class AutosaveController<T extends { version?: number }> {
 
   private async loop(): Promise<SaveOutcome> {
     let outcome: SaveOutcome = { ok: true };
-    for (;;) {
+    for (; ;) {
       this.rerun = false;
       if (!this.latest || this.paused || (!this.dirty && !this.forcedPatch)) break;
 
@@ -178,6 +209,7 @@ export class AutosaveController<T extends { version?: number }> {
         }
         const merged = this.host.applySaved(this.latest as T, outcome, patch);
         this.latest = { ...merged, version: this.knownVersion };
+        this.baseline = this.latest;
         this.host.onSaved?.(this.latest, outcome);
         this.host.onStatus?.('saved');
         if (this.rerun && (this.dirty || this.forcedPatch)) continue; // edits arrived during the save: send them now, once

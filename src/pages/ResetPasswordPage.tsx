@@ -1,4 +1,4 @@
-﻿import BrandLogo from '@/components/BrandLogo';
+import BrandLogo from '@/components/BrandLogo';
 import { AppButton } from '@/components/ui/DesignSystem';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -47,7 +47,7 @@ export default function ResetPasswordPage() {
   return (
     <div className="min-h-screen flex">
       <div className="hidden lg:flex lg:w-1/2 bg-[var(--navy)] relative overflow-hidden flex-col justify-between p-12">
-        <div className="absolute inset-0 opacity-[0.04]" style={{ backgroundImage: 'repeating-linear-gradient(45deg, rgba(96,132,255,0.9) 0, rgba(96,132,255,0.9) 1px, transparent 1px, transparent 28px)' }} />
+        <div className="absolute inset-0 opacity-[0.04]" style={{ backgroundImage: 'repeating-linear-gradient(45deg, rgba(140,107,56,0.6) 0, rgba(140,107,56,0.6) 1px, transparent 1px, transparent 28px)' }} />
         <div className="relative z-10 flex flex-col gap-8">
           <div className="flex flex-col items-start">
             <button onClick={() => navigate('/')} aria-label="Back to home" className="cursor-pointer">
@@ -56,7 +56,7 @@ export default function ResetPasswordPage() {
             <p className="mt-3 text-xs font-semibold uppercase tracking-[0.24em] text-[var(--info-border)]">Construction Quotations & Business Documents</p>
           </div>
         </div>
-        <div className="relative z-10 flex items-center justify-between text-sm text-slate-400 border-t border-white/10 pt-4 mt-8">
+        <div className="relative z-10 flex items-center justify-between text-sm text-[var(--border)] border-t border-white/10 pt-4 mt-8">
           <span>BuilderDocs v1.0</span>
           <span>© 2026 BuilderDocs</span>
         </div>
@@ -86,7 +86,7 @@ export default function ResetPasswordPage() {
               <div>
                 <label className="block text-sm font-medium text-[var(--text-secondary)] mb-1">New Password</label>
                 <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]" />
                   <input
                     type={showPassword ? 'text' : 'password'}
                     value={password}
@@ -99,7 +99,7 @@ export default function ResetPasswordPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[var(--text-secondary)]"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-white"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -109,7 +109,7 @@ export default function ResetPasswordPage() {
               <div>
                 <label className="block text-sm font-medium text-[var(--text-secondary)] mb-1">Confirm New Password</label>
                 <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]" />
                   <input
                     type={showPassword ? 'text' : 'password'}
                     value={confirmPassword}

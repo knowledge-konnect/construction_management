@@ -276,15 +276,6 @@ export async function updateProjectResult(id: string, updates: Partial<ProjectRe
     return { ok: true, data: mapProjectRow(base.data.project), status: base.status };
 }
 
-export async function createProjectFromQuotation(quotationId: string): Promise<ProjectRecord | null> {
-    const { data, error } = await apiPost<{ project: any }>(`/api/projects/from-quotation/${encodeURIComponent(quotationId)}`, {});
-    if (error || !data?.project) {
-        console.warn('Failed to create project from quotation', error);
-        return null;
-    }
-    return mapProjectRow(data.project);
-}
-
 export async function deleteProject(id: string): Promise<boolean> {
     const result = await deleteProjectResult(id);
     return result.ok;

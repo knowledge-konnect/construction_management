@@ -1,4 +1,4 @@
-﻿import ConfirmDialog from '@/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { MaskedPrice } from '@/components/ui/MaskedPrice';
 import { AppButton, PageHeader, PremiumCard } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
@@ -88,7 +88,7 @@ export default function BillingPage() {
             {isPaid ? 'BuilderDocs Plan' : 'Free Plan'}
           </h2>
           {isPaid && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--success-soft)] px-2.5 py-1 text-xs font-medium text-[var(--success)]">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--success-soft)] px-2.5 py-1 text-xs font-medium text-[var(--success-fg)]">
               <Zap className="h-3.5 w-3.5" /> Active
             </span>
           )}
@@ -115,7 +115,7 @@ export default function BillingPage() {
       </PremiumCard>
 
       {!isPaid && (
-        <div className="rounded-2xl border border-[var(--info-border)] bg-[#F5F8FF] p-6 shadow-[0_6px_18px_rgba(15,23,42,0.03)]">
+        <div className="rounded-2xl border border-[var(--info-border)] bg-[#EAF0F4] p-6 shadow-[0_6px_18px_rgba(15,23,42,0.03)]">
           <h2 className="text-base font-semibold text-[var(--text)] mb-1">BuilderDocs Pro is coming soon</h2>
           <p className="text-sm text-[var(--text-muted)] mb-5">The price will be revealed soon.</p>
           <ul className="space-y-2 mb-6">
@@ -134,7 +134,7 @@ export default function BillingPage() {
               <AppButton onClick={() => handleUpgrade('monthly')} disabled className="flex-1 justify-center">
                 <CreditCard className="h-4 w-4" /> {busy === 'monthly' ? 'Opening…' : <><MaskedPrice /> / month</>}
               </AppButton>
-              <AppButton variant="secondary" onClick={() => handleUpgrade('yearly')} disabled className="flex-1 justify-center border-[var(--info-border)] bg-[var(--primary-soft)] text-[var(--primary)] hover:bg-[var(--primary-soft)]">
+              <AppButton variant="secondary" onClick={() => handleUpgrade('yearly')} disabled className="flex-1 justify-center border-[var(--info-border)] bg-[var(--primary-soft)] text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
                 <CreditCard className="h-4 w-4" /> {busy === 'yearly' ? 'Opening…' : <><MaskedPrice pattern="✕,✕✕✕" /> / year</>}
               </AppButton>
             </div>

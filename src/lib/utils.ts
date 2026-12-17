@@ -397,3 +397,41 @@ export function calcValidUntil(dateISO: string, validity: string): string {
   return `${y}-${m}-${day}`;
 }
 
+export interface ReconciledPaymentStage {
+  stage: PaymentStage;
+  amount: number;
+}
+
+export interface ReconciledPaymentSchedule {
+  rows: ReconciledPaymentStage[];
+  percentTotal: number;
+  amountTotal: number;
+  unallocatedPercent: number;
+  unallocatedAmount: number;
+}
+
+/**
+ * Calculates display amounts while preserving the stored stages and percentages.
+ * If a 100% schedule contains rounding differences, the final milestone receives
+ * the remainder so that the displayed amounts reconcile exactly to the grand total.
+ */
+export function reconcilePaymentSchedule(schedule: PaymentStage[], grandTotal: number): ReconciledPaymentSchedule {
+  const percentTotal = calcPaymentPercentTotal(schedule);
+  const rows = schedule.map((stage, index) => {
+    const amount = index === schedule.length - 1 && percentTotal === 100
+      ? 0
+      : calcPaymentAmount(stage, grandTotal);
+    return { stage, amount };
+  });
+
+  if (rows.length > 0 && percentTotal === 100) {
+    const prior = rows.slice(0, -1).reduce((sum, row) => sum + row.amount, 0);
+    rows[rows.length - 1].amount = round2(grandTotal - prior);
+  }
+
+  const amountTotal = round2(rows.reduce((sum, row) => sum + row.amount, 0));
+  const unallocatedPercent = round2(Math.max(0, 100 - percentTotal));
+  const unallocatedAmount = round2(Math.max(0, grandTotal - amountTotal));
+  return { rows, percentTotal, amountTotal, unallocatedPercent, unallocatedAmount };
+}
+

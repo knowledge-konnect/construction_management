@@ -257,13 +257,35 @@ export async function deleteProjectStageRow(id: string, companyId: string) {
     if (error) throw error;
     await synchronizeProjectStatusAfterStageChange(existing.project_id, companyId);
 }
-export async function synchronizeProjectStatus(projectId: string) {
+
+export async function synchronizeProjectStatusAfterStageChange(projectId: string, companyId: string): Promise<'completed' | null> {
     const { data: project, error: projectError } = await supabaseAdmin
         .from('projects')
-        .select('id, company_id')
+        .select('id, status')
         .eq('id', projectId)
+        .eq('company_id', companyId)
         .maybeSingle();
     if (projectError) throw projectError;
-    if (!project?.company_id) return;
-    await synchronizeProjectStatusAfterStageChange(projectId, project.company_id);
+    if (!project) return null;
+
+    const { data: stages, error: stagesError } = await supabaseAdmin
+        .from('project_stages')
+        .select('status, actual_start_date, completion_percentage')
+        .eq('project_id', projectId);
+    if (stagesError) throw stagesError;
+
+    const stageRows = stages ?? [];
+    const workStarted = stageRows.some((stage) => stage.status === 'in_progress'
+        || stage.status === 'completed'
+        || stage.actual_start_date
+        || Number(stage.completion_percentage ?? 0) > 0);
+    if (project.status === 'planned' && workStarted) {
+        const { error } = await supabaseAdmin.from('projects').update({ status: 'in_progress' }).eq('id', projectId).eq('company_id', companyId);
+        if (error) throw error;
+    }
+
+    const allStagesFinished = stageRows.length > 0
+        && stageRows.every((stage) => stage.status === 'completed' || stage.status === 'skipped')
+        && stageRows.some((stage) => stage.status === 'completed');
+    return allStagesFinished ? 'completed' : null;
 }
