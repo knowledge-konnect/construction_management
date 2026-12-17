@@ -1,4 +1,4 @@
-﻿import { AppLoader, DocumentGenerationLoader } from '@/components/loading/Loaders';
+import { AppLoader, DocumentGenerationLoader } from '@/components/loading/Loaders';
 import { AppButton } from '@/components/ui/DesignSystem';
 import { Field, SectionCard } from '@/components/ui/Form';
 import { useAuth } from '@/context/AuthContext';
@@ -68,7 +68,7 @@ function TextInput({ value, onChange, placeholder, type = 'text', className = ''
       inputMode={type === 'tel' ? 'numeric' : undefined}
       onChange={(e) => handleChange(e.target.value)}
       placeholder={placeholder}
-      className={`w-full px-3 py-2 text-sm border rounded-lg bg-white text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8] ${className}`}
+      className={`w-full px-3 py-2 text-sm border rounded-lg bg-white text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#8C6B38]/30 focus:border-[#8C6B38] ${className}`}
     />
   );
 }
@@ -80,7 +80,7 @@ function Select({ value, onChange, options, placeholder, className = '' }: {
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className={`w-full px-3 py-2 text-sm border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8] ${className}`}
+      className={`w-full px-3 py-2 text-sm border rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#8C6B38]/30 focus:border-[#8C6B38] ${className}`}
     >
       <option value="">{placeholder || '-- Select --'}</option>
       {options.map((opt) => (
@@ -388,10 +388,10 @@ export default function FlatBillingEditor() {
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[28px] font-bold tracking-[-0.04em] text-[#17243A] sm:text-[2rem]">
+          <h1 className="text-[28px] font-bold tracking-[-0.04em] text-[#1E2A32] sm:text-[2rem]">
             {isExisting ? 'Edit Booking Receipt' : 'Create Booking Receipt'}
           </h1>
-          <p className="mt-1 text-sm text-[#64748B]">Capture the booking agreement and planned installment schedule.</p>
+          <p className="mt-1 text-sm text-[#66717A]">Capture the booking agreement and planned installment schedule.</p>
         </div>
         <div className="flex items-center gap-2">
           <AppButton variant="secondary" onClick={() => navigate(-1)} className="!px-3 !py-2">
@@ -408,20 +408,20 @@ export default function FlatBillingEditor() {
 
       {isGeneratingPdf && <DocumentGenerationLoader label="Generating booking receipt PDF…" />}
 
-      <div className="mb-6 rounded-[24px] border border-blue-200 bg-[linear-gradient(135deg,#EFF6FF_0%,#EAF1FF_100%)] px-4 py-3 text-sm text-blue-800 shadow-sm">
+      <div className="mb-6 rounded-[24px] border border-blue-200 bg-[linear-gradient(135deg,#EAF0F4_0%,#F3EFE7_100%)] px-4 py-3 text-sm text-blue-800 shadow-sm">
         This booking form records the booking agreement and planned installment schedule. Actual money received is tracked separately in the existing Payments Received workflow.
       </div>
 
       <div className="mb-6 grid gap-3 md:grid-cols-3">
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+        <div className="rounded-2xl border border-[#D8D2C4] bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Booking value</p>
-          <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#17243A]">{flatTotal > 0 ? formatINR(flatTotal) : '—'}</p>
+          <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#1E2A32]">{flatTotal > 0 ? formatINR(flatTotal) : '—'}</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+        <div className="rounded-2xl border border-[#D8D2C4] bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Planned</p>
-          <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#17243A]">{formatINR(scheduledAmount)}</p>
+          <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#1E2A32]">{formatINR(scheduledAmount)}</p>
         </div>
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+        <div className="rounded-2xl border border-[#D8D2C4] bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Outstanding</p>
           <p className={`mt-2 text-2xl font-bold tracking-[-0.04em] ${outstandingBalance > 0 ? 'text-amber-600' : outstandingBalance < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
             {formatINR(outstandingBalance)}
@@ -431,26 +431,26 @@ export default function FlatBillingEditor() {
 
       <div className="space-y-6">
         <div>
-          <h2 className="mb-2 text-lg font-semibold text-[#17243A]">Company Details</h2>
-          <div className="rounded-[24px] bg-gradient-to-br from-[#17243A] to-[#101C2F] p-5 text-white shadow-[0_12px_28px_rgba(15,23,42,0.12)]">
+          <h2 className="mb-2 text-lg font-semibold text-[#1E2A32]">Company Details</h2>
+          <div className="rounded-[24px] bg-gradient-to-br from-[#1E2A32] to-[#172127] p-5 text-white shadow-[0_12px_28px_rgba(15,23,42,0.12)]">
             <div className="mb-3 flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-[#F4B72B]" />
+              <Building2 className="w-5 h-5 text-[#D8D2C4]" />
               <h2 className="text-lg font-bold">{settings.companyName || 'Construction Documents'}</h2>
             </div>
             <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-3">
               <div>
-                <p className="mb-0.5 text-xs font-semibold uppercase tracking-[0.18em] text-[#F4B72B]">Office Address</p>
+                <p className="mb-0.5 text-xs font-semibold uppercase tracking-[0.18em] text-[#D8D2C4]">Office Address</p>
                 <p className="text-white/90">
                   {[settings.address, settings.city, [settings.state, settings.pincode].filter(Boolean).join(' - ')].filter(Boolean).join(', ') || '—'}
                 </p>
               </div>
               <div>
-                <p className="mb-0.5 text-xs font-semibold uppercase tracking-[0.18em] text-[#F4B72B]">Contact</p>
+                <p className="mb-0.5 text-xs font-semibold uppercase tracking-[0.18em] text-[#D8D2C4]">Contact</p>
                 <p className="text-white/90">{settings.mobile || '—'}</p>
                 <p className="text-xs text-white/70">{settings.email}</p>
               </div>
               <div>
-                <p className="mb-0.5 text-xs font-semibold uppercase tracking-[0.18em] text-[#F4B72B]">GST / Registration</p>
+                <p className="mb-0.5 text-xs font-semibold uppercase tracking-[0.18em] text-[#D8D2C4]">GST / Registration</p>
                 <p className="text-white/90">{settings.gstin || '—'}</p>
                 <p className="text-xs text-white/70">{settings.website}</p>
               </div>
@@ -481,7 +481,7 @@ export default function FlatBillingEditor() {
                 value={billing.projectId ?? ''}
                 disabled={!isPropertyDevelopmentEnabled || eligibleProjects.length === 0}
                 onChange={(event) => handleProjectChange(event.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 disabled:cursor-not-allowed disabled:bg-slate-100"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#8C6B38] focus:outline-none focus:ring-2 focus:ring-[#8C6B38]/15 disabled:cursor-not-allowed disabled:bg-slate-100"
               >
                 <option value="">
                   {isPropertyDevelopmentEnabled
@@ -506,7 +506,7 @@ export default function FlatBillingEditor() {
                 value={billing.flatNo}
                 disabled={!billing.projectId || isLoadingProjectUnits || projectUnits.length === 0}
                 onChange={(event) => handleUnitSelection(event.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 disabled:cursor-not-allowed disabled:bg-slate-100"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#8C6B38] focus:outline-none focus:ring-2 focus:ring-[#8C6B38]/15 disabled:cursor-not-allowed disabled:bg-slate-100"
               >
                 <option value="">
                   {!billing.projectId
@@ -601,7 +601,7 @@ export default function FlatBillingEditor() {
               <TextInput type="date" value={billing.dueDate} onChange={(v) => update({ dueDate: v })} />
             </Field>
             <Field label="Booking Cost">
-              <div className="rounded-xl border border-[#DBEAFE] bg-[#F8FAFF] px-3 py-2.5 text-sm font-bold text-[#1D4ED8]">
+              <div className="rounded-xl border border-[#EAF0F4] bg-[#F1EEE7] px-3 py-2.5 text-sm font-bold text-[#8C6B38]">
                 {flatTotal > 0 ? formatINR(flatTotal) : '—'}
               </div>
             </Field>
@@ -609,9 +609,9 @@ export default function FlatBillingEditor() {
         </SectionCard>
 
         <SectionCard title="Total Booking Cost">
-          <div className="rounded-2xl border border-[#E2E8F0] bg-[linear-gradient(135deg,#F8FAFC_0%,#EEF4FF_100%)] p-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#F4B72B]">Agreed booking value</p>
-            <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#0B234A]">{flatTotal > 0 ? formatINR(flatTotal) : '—'}</p>
+          <div className="rounded-2xl border border-[#D8D2C4] bg-[linear-gradient(135deg,#F1EEE7_0%,#F1EEE7_100%)] p-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8C6B38]">Agreed booking value</p>
+            <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#1E2A32]">{flatTotal > 0 ? formatINR(flatTotal) : '—'}</p>
           </div>
         </SectionCard>
 
@@ -622,7 +622,7 @@ export default function FlatBillingEditor() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="bg-[#17243B] text-white">
+                <tr className="bg-[#1E2A32] text-white">
                   <th className="px-3 py-2 text-left font-medium">Payment Stage</th>
                   <th className="px-3 py-2 text-right font-medium">Amount (Rs.)</th>
                   <th className="px-3 py-2 text-center font-medium">Due Date</th>
@@ -647,7 +647,7 @@ export default function FlatBillingEditor() {
                         value={row.amount || ''}
                         onChange={(e) => updatePayment(row.id, { amount: Math.max(0, parseFloat(e.target.value) || 0) })}
                         placeholder="0"
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-right text-sm text-slate-900 placeholder-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-right text-sm text-slate-900 placeholder-slate-400 focus:border-[#8C6B38] focus:outline-none focus:ring-2 focus:ring-[#8C6B38]/15"
                       />
                     </td>
                     <td className="px-2 py-1.5">
@@ -686,7 +686,7 @@ export default function FlatBillingEditor() {
               </div>
               <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
                 <span className="text-slate-500">Booking Amount:</span>
-                <span className="font-semibold text-[#1D4ED8]">{formatINR(flatTotal)}</span>
+                <span className="font-semibold text-[#8C6B38]">{formatINR(flatTotal)}</span>
               </div>
             </div>
           )}
@@ -695,7 +695,7 @@ export default function FlatBillingEditor() {
             <p className="mt-2 text-xs text-red-600">{errors.payments}</p>
           )}
 
-          <button onClick={addPaymentRow} className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-[#1D4ED8] hover:underline">
+          <button onClick={addPaymentRow} className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-[#8C6B38] hover:underline">
             <Plus className="w-4 h-4" /> Add Row
           </button>
         </SectionCard>
@@ -706,7 +706,7 @@ export default function FlatBillingEditor() {
             onChange={(e) => updateNote(e.target.value)}
             rows={4}
             placeholder="Add a note for the customer or internal booking remarks. Example: Booking amount received for the selected flat. Balance due as per payment schedule."
-            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15"
+            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-[#8C6B38] focus:outline-none focus:ring-2 focus:ring-[#8C6B38]/15"
           />
         </SectionCard>
       </div>

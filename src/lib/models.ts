@@ -45,6 +45,7 @@ export interface BOQItem {
   rate: number;
   amount: number;
   displayOrder: number;
+  rowType?: 'item' | 'note';
 }
 
 export interface BOQSection {
@@ -68,7 +69,7 @@ export interface AdditionalCharge {
 }
 
 export interface Discount {
-  type: 'None' | 'Percentage' | 'Fixed Amount';
+  type: '' | 'None' | 'Percentage' | 'Fixed Amount';
   value: number;
 }
 
@@ -138,6 +139,7 @@ export interface QuestionnaireRecord {
 export interface Quotation {
   id: string;
   quotationNumber: string;
+  customerId?: string | null;
   /** Row version from the last successful save (see migrations/0022). Undefined for a
    *  quotation that has never been saved. Sent back as expectedVersion on the next save
    *  so the server can detect and reject a stale edit instead of silently overwriting it. */

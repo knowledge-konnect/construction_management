@@ -22,11 +22,15 @@ import {
     type ProjectProgressSummary
 } from '@/services/report.service';
 import {
+    Activity,
     AlertTriangle,
+    ArrowDownLeft,
+    ArrowUpRight,
     BarChart3,
     Building2,
     CalendarClock,
     ChevronRight,
+    FileText,
     FolderKanban,
     HardHat,
     IndianRupee,
@@ -46,8 +50,21 @@ const formatStatus = (status: string) => {
     return label.charAt(0).toUpperCase() + label.slice(1);
 };
 
+/** Short Indian-style amounts for tight spaces (₹48.2L, ₹1.2Cr). Full values stay in tooltips. */
+const formatCompactINR = (value: number | null | undefined) => {
+    if (value === null || value === undefined || !Number.isFinite(value)) return 'N/A';
+    const abs = Math.abs(value);
+    const sign = value < 0 ? '-' : '';
+    const trim = (n: number) => String(Number(n.toFixed(2)));
+    if (abs >= 1e7) return `${sign}₹${trim(abs / 1e7)}Cr`;
+    if (abs >= 1e5) return `${sign}₹${trim(abs / 1e5)}L`;
+    return formatINR(value);
+};
+
 const kpiIcons: Record<string, ReactNode> = {
     'Active Projects': <FolderKanban className="h-5 w-5 text-[var(--primary)]" />,
+    'Project Status': <Activity className="h-5 w-5 text-[var(--primary)]" />,
+    'Contract Value': <FileText className="h-5 w-5 text-[var(--primary)]" />,
     'Total Project Value': <IndianRupee className="h-5 w-5 text-[var(--primary)]" />,
     'Total Invoiced': <IndianRupee className="h-5 w-5 text-[var(--primary)]" />,
     'Amount Collected': <Wallet className="h-5 w-5 text-[var(--primary)]" />,
@@ -58,11 +75,30 @@ const kpiIcons: Record<string, ReactNode> = {
 
 const kpiIconTones: Record<string, string> = {
     'Active Projects': 'bg-[var(--primary-soft)] text-[var(--primary)]',
+    'Project Status': 'bg-[var(--primary-soft)] text-[var(--primary)]',
+    'Contract Value': 'bg-[var(--primary-soft)] text-[var(--primary)]',
     'Total Invoiced': 'bg-[color-mix(in_oklab,var(--chart-1)_16%,white)] text-[var(--primary)]',
-    'Amount Collected': 'bg-[color-mix(in_oklab,var(--success)_14%,white)] text-[var(--success)]',
+    'Amount Collected': 'bg-[color-mix(in_oklab,var(--success)_14%,white)] text-[var(--success-fg)]',
     'Amount Due': 'bg-[color-mix(in_oklab,var(--warning)_16%,white)] text-[var(--warning-fg)]',
-    'Total Expenses': 'bg-[color-mix(in_oklab,var(--chart-3)_15%,white)] text-[var(--danger-fg)]',
+    'Total Expenses': 'bg-[color-mix(in_oklab,var(--danger)_15%,white)] text-[var(--danger-fg)]',
     'Net Cash Flow': 'bg-[color-mix(in_oklab,var(--primary)_12%,white)] text-[var(--primary)]',
+};
+
+/* Colours the big number inside a KPI card (the value <p> is the one the card already sizes). */
+const kpiValueTones = {
+    success: '[&>div>div:nth-child(2)>p]:text-[var(--success-fg)]',
+    danger: '[&>div>div:nth-child(2)>p]:text-[var(--danger-fg)]',
+    warning: '[&>div>div:nth-child(2)>p]:text-[var(--warning-fg)]',
+} as const;
+
+type KpiCard = {
+    label: string;
+    value: string | null;
+    /** Full-precision amount shown on hover when `value` is compact. */
+    exact?: string;
+    sub: string;
+    tooltip: string;
+    valueTone?: keyof typeof kpiValueTones;
 };
 
 type DashboardTransaction = {
@@ -451,26 +487,30 @@ export default function DashboardPage() {
         };
     }, [dashboard, selectedProjectId, filteredSummaries]);
 
-    const kpiCards = useMemo(() => {
+    const kpiCards = useMemo<KpiCard[]>(() => {
         const kv = kpiValues;
+        // Compact text for the card, exact text for the hover tooltip.
+        const compact = (n: number | undefined) => (loadingDashboard ? null : kv ? formatCompactINR(n) : 'N/A');
+        const exact = (n: number | undefined) => (loadingDashboard || !kv ? undefined : formatCurrencyValue(n));
+
         if (selectedProjectId !== 'all') {
             const contractValue = selectedProjectSummary?.contractValue ?? 0;
             return [
                 { label: 'Project Status', value: loadingDashboard ? null : (selectedProjectSummary ? formatStatus(selectedProjectSummary.status) : 'Unknown'), sub: 'Overall project status', tooltip: 'Overall project status; construction stages are shown separately.' },
-                { label: 'Contract Value', value: loadingDashboard ? null : formatCurrencyValue(contractValue), sub: 'Approved contract amount', tooltip: 'Approved or accepted project contract value.' },
-                { label: 'Total Invoiced', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.totalBilled) : 'N/A', sub: 'Issued invoices', tooltip: 'Sum of valid issued invoices.' },
-                { label: 'Amount Collected', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.totalCollected) : 'N/A', sub: 'Valid customer receipts', tooltip: 'Valid receipts excluding reversed or cancelled receipts.' },
-                { label: 'Amount Due', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.totalOutstanding) : 'N/A', sub: 'Invoice balance outstanding', tooltip: 'Issued invoice amount minus valid receipt allocations.' },
-                { label: 'Total Expenses', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.totalExpenses) : 'N/A', sub: 'Actual recorded expenses', tooltip: 'Valid project expenses; approved purchase orders are excluded.' },
+                { label: 'Contract Value', value: loadingDashboard ? null : formatCompactINR(contractValue), exact: loadingDashboard ? undefined : formatCurrencyValue(contractValue), sub: 'Approved contract amount', tooltip: 'Approved or accepted project contract value.' },
+                { label: 'Total Invoiced', value: compact(kv?.totalBilled), exact: exact(kv?.totalBilled), sub: 'Issued invoices', tooltip: 'Sum of valid issued invoices.' },
+                { label: 'Amount Collected', value: compact(kv?.totalCollected), exact: exact(kv?.totalCollected), sub: 'Valid customer receipts', tooltip: 'Valid receipts excluding reversed or cancelled receipts.' },
+                { label: 'Amount Due', value: compact(kv?.totalOutstanding), exact: exact(kv?.totalOutstanding), valueTone: kv && kv.totalOutstanding > 0 ? 'warning' : undefined, sub: 'Invoice balance outstanding', tooltip: 'Issued invoice amount minus valid receipt allocations.' },
+                { label: 'Total Expenses', value: compact(kv?.totalExpenses), exact: exact(kv?.totalExpenses), sub: 'Actual recorded expenses', tooltip: 'Valid project expenses; approved purchase orders are excluded.' },
             ];
         }
         return [
             { label: 'Active Projects', value: loadingDashboard ? null : kv ? String(kv.activeProjects) : 'N/A', sub: 'Projects currently in progress', tooltip: 'Projects with overall status in_progress.' },
-            { label: 'Total Invoiced', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.totalBilled) : 'N/A', sub: 'Issued invoices', tooltip: 'Sum of valid issued invoices.' },
-            { label: 'Amount Collected', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.totalCollected) : 'N/A', sub: 'Valid customer receipts', tooltip: 'Valid receipts excluding reversed or cancelled receipts.' },
-            { label: 'Amount Due', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.totalOutstanding) : 'N/A', sub: 'Customer balance outstanding', tooltip: 'Issued invoice amount minus valid receipt allocations.' },
-            { label: 'Total Expenses', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.totalExpenses) : 'N/A', sub: 'Actual recorded expenses', tooltip: 'Valid project and company expenses.' },
-            { label: 'Net Cash Flow', value: loadingDashboard ? null : kv ? formatCurrencyValue(kv.netCashFlow) : 'N/A', sub: 'Money received minus paid', tooltip: 'Valid receipts minus actual non-void expense payments.' },
+            { label: 'Total Invoiced', value: compact(kv?.totalBilled), exact: exact(kv?.totalBilled), sub: 'Issued invoices', tooltip: 'Sum of valid issued invoices.' },
+            { label: 'Amount Collected', value: compact(kv?.totalCollected), exact: exact(kv?.totalCollected), sub: 'Valid customer receipts', tooltip: 'Valid receipts excluding reversed or cancelled receipts.' },
+            { label: 'Amount Due', value: compact(kv?.totalOutstanding), exact: exact(kv?.totalOutstanding), valueTone: kv && kv.totalOutstanding > 0 ? 'warning' : undefined, sub: 'Customer balance outstanding', tooltip: 'Issued invoice amount minus valid receipt allocations.' },
+            { label: 'Total Expenses', value: compact(kv?.totalExpenses), exact: exact(kv?.totalExpenses), sub: 'Actual recorded expenses', tooltip: 'Valid project and company expenses.' },
+            { label: 'Net Cash Flow', value: compact(kv?.netCashFlow), exact: exact(kv?.netCashFlow), valueTone: kv ? (kv.netCashFlow >= 0 ? 'success' : 'danger') : undefined, sub: 'Money received minus paid', tooltip: 'Valid receipts minus actual non-void expense payments.' },
         ];
     }, [kpiValues, loadingDashboard, selectedProjectId, selectedProjectSummary]);
 
@@ -761,6 +801,8 @@ export default function DashboardPage() {
             .slice(0, 5);
     }, [projects, projectFilter, projectSummaryMap, today]);
 
+    const scopeLabel = isAllProjectsView ? 'all projects' : (selectedProjectSummary?.projectName ?? 'the selected project');
+
     return (
         <div className="space-y-3.5 print:space-y-2 lg:space-y-4">
             <PageHeader
@@ -771,12 +813,26 @@ export default function DashboardPage() {
                         <span>Live summary of projects, billing, expenses and collections.</span>
                         {(loadingDashboard || loadingTransactions) && <span className="ml-2"><InlineLoader label="Refreshing…" /></span>}
                         {syncedAt && !loadingDashboard && (
-                            <span className="whitespace-nowrap text-xs font-medium text-[var(--text-muted)]">Last synced {formatDate(syncedAt)}</span>
+                            <span className="whitespace-nowrap text-xs font-medium text-[var(--text-muted)]">Last synced {formatDate(syncedAt)} {formatTime(syncedAt)}</span>
                         )}
                     </div>
                 }
                 actions={
                     <>
+                        <div className="flex items-center gap-2">
+                            <label htmlFor="project-selector" className="text-xs font-medium text-[var(--text-muted)]">Project</label>
+                            <select
+                                id="project-selector"
+                                value={selectedProjectId}
+                                onChange={(e) => setSelectedProjectId(e.target.value)}
+                                className="input-shell !h-9 !min-h-0 !w-auto min-w-[170px] max-w-[240px] !py-0"
+                            >
+                                <option value="all">All Projects</option>
+                                {projects.map((p) => (
+                                    <option key={p.id} value={p.id}>{p.name}</option>
+                                ))}
+                            </select>
+                        </div>
                         <AppButton className="h-9 px-3" variant="secondary" onClick={() => void Promise.all([loadDashboard(selectedProjectId), loadTransactions({ from, to })])} loading={loadingDashboard || loadingTransactions} loadingText="Refreshing…">
                             <RefreshCcw className="h-4 w-4" />
                             Refresh
@@ -797,48 +853,101 @@ export default function DashboardPage() {
                 <div role="alert" className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">{error}</div>
             )}
 
-            {/* ── A. Global Filters ── */}
-            <PremiumCard className="px-3.5 py-3 print:break-inside-avoid sm:px-4">
-                <div className="flex flex-wrap items-end gap-2.5">
-                    <div className="flex min-w-[220px] flex-1 flex-col gap-1 lg:max-w-[340px]">
-                        <label htmlFor="project-selector" className="text-xs font-medium text-[var(--text-muted)]">Project</label>
-                        <select
-                            id="project-selector"
-                            value={selectedProjectId}
-                            onChange={(e) => setSelectedProjectId(e.target.value)}
-                            className="h-9 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]"
-                        >
-                            <option value="all">All Projects</option>
-                            {projects.map((p) => (
-                                <option key={p.id} value={p.id}>{p.name}</option>
-                            ))}
-                        </select>
-                    </div>
-                </div>
-            </PremiumCard>
-
             {/* ── B. KPI Cards ── */}
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
-                {kpiCards.map((card) => (
-                    <div key={card.label} title={card.tooltip}>
-                        <StatCardButton
-                            label={card.label}
-                            value={card.value ?? '…'}
-                            sub={undefined}
-                            icon={kpiIcons[card.label] ?? <IndianRupee className="h-5 w-5 text-[var(--primary)]" />}
-                            iconTone={kpiIconTones[card.label] ?? 'bg-[var(--primary-soft)] text-[var(--primary)]'}
-                            className="h-full [&>div]:min-h-[104px] [&>div]:rounded-xl [&>div]:border-[var(--border)] [&>div]:p-2.5 [&>div]:shadow-sm [&>div>p:first-child]:text-xs [&>div>p:first-child]:tracking-[0.01em] [&>div>div:nth-child(2)>p]:text-xl [&>div>div:nth-child(2)>p]:leading-tight [&>div>p:last-child]:min-h-[2rem]"
-                            onClick={() => navigate('/reports')}
-                        />
-                    </div>
-                ))}
-            </div>
+            <section aria-label="Key figures" className="space-y-2">
+                <p className="text-xs text-[var(--text-muted)]">Totals for {scopeLabel}</p>
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
+                    {kpiCards.map((card) => (
+                        card.value === null ? (
+                            <div
+                                key={card.label}
+                                aria-busy="true"
+                                aria-label={`Loading ${card.label}`}
+                                className="flex min-h-[104px] flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-sm"
+                            >
+                                <SkeletonRow className="h-3 w-24" />
+                                <SkeletonRow className="h-6 w-20" />
+                            </div>
+                        ) : (
+                            <div key={card.label} title={card.exact ? `${card.tooltip} Exact value: ${card.exact}` : card.tooltip}>
+                                <StatCardButton
+                                    label={card.label}
+                                    value={card.value}
+                                    sub={undefined}
+                                    icon={kpiIcons[card.label] ?? <IndianRupee className="h-5 w-5 text-[var(--primary)]" />}
+                                    iconTone={kpiIconTones[card.label] ?? 'bg-[var(--primary-soft)] text-[var(--primary)]'}
+                                    className={`h-full [&>div]:min-h-[104px] [&>div]:rounded-xl [&>div]:border-[var(--border)] [&>div]:p-2.5 [&>div]:shadow-sm [&>div>p:first-child]:text-xs [&>div>p:first-child]:tracking-[0.01em] [&>div>div:nth-child(2)>p]:text-xl [&>div>div:nth-child(2)>p]:leading-tight [&>div>p:last-child]:min-h-[2rem] ${card.valueTone ? kpiValueTones[card.valueTone] : ''}`}
+                                    onClick={() => navigate('/reports')}
+                                />
+                            </div>
+                        )
+                    ))}
+                </div>
+            </section>
 
             {!loadingDashboard && !error && managementAlerts.length === 0 && (
                 <div role="status" className="flex items-center gap-2 rounded-xl border border-[var(--success-border)] bg-[var(--success-soft)] px-4 py-2.5 text-sm text-[var(--success-fg)]">
-                    <span className="font-semibold">All on track.</span>
-                    <span>No overdue payments or budget overruns need follow-up.</span>
+                    <span className="font-semibold">No issues flagged.</span>
+                    <span>No projects are over budget, past their completion date, or missing progress updates.</span>
                 </div>
+            )}
+
+            {/* ── F. Management Attention (moved up: the most actionable card) ── */}
+            {(loadingDashboard || error || managementAlerts.length > 0) && (
+                <PremiumCard className="overflow-hidden print:break-inside-avoid">
+                    <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
+                        <div>
+                            <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text)]">
+                                <AlertTriangle className="h-4 w-4 text-[var(--warning-fg)]" aria-hidden="true" />
+                                Needs Attention
+                            </h2>
+                            <p className="mt-1 text-xs text-[var(--text-muted)]">Items that need follow-up action.</p>
+                        </div>
+                        {managementAlerts.length > 0 && (
+                            <StatusPill label={`${managementAlerts.length} item${managementAlerts.length !== 1 ? 's' : ''}`} tone="warning" />
+                        )}
+                    </div>
+
+                    {loadingDashboard ? (
+                        <div className="divide-y divide-[var(--border)] px-4 py-1.5">
+                            {[0, 1, 2].map((i) => (
+                                <div key={i} className="flex items-center justify-between gap-4 py-2.5">
+                                    <SkeletonRow className="h-4 w-64" />
+                                    <SkeletonRow className="h-4 w-20" />
+                                </div>
+                            ))}
+                        </div>
+                    ) : managementAlerts.length === 0 ? (
+                        <div className="p-5 text-sm text-[var(--text-muted)]">
+                            Attention items are unavailable right now. Refresh to try again.
+                        </div>
+                    ) : (
+                        <ol className="divide-y divide-[var(--border)]">
+                            {managementAlerts.map((alert) => (
+                                <li key={alert.key}>
+                                    <button
+                                        type="button"
+                                        onClick={alert.navigate}
+                                        className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-soft)] focus-visible:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
+                                    >
+                                        <div className="flex min-w-0 items-center gap-3">
+                                            <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${alert.tone === 'danger' ? 'bg-[var(--danger-soft)] text-[var(--danger-fg)]' : alert.tone === 'warning' ? 'bg-[var(--warning-soft)] text-[var(--warning-fg)]' : 'bg-[var(--info-soft)] text-[var(--info-fg)]'}`}>
+                                                {alert.icon}
+                                            </span>
+                                            <span className="text-sm leading-5 text-[var(--text)]">{alert.label}</span>
+                                        </div>
+                                        <div className="flex shrink-0 items-center gap-3">
+                                            {alert.value && (
+                                                <span className="text-sm font-semibold tabular-nums text-[var(--text)]">{alert.value}</span>
+                                            )}
+                                            <ChevronRight className="h-4 w-4 text-[var(--text-subtle)]" aria-hidden="true" />
+                                        </div>
+                                    </button>
+                                </li>
+                            ))}
+                        </ol>
+                    )}
+                </PremiumCard>
             )}
 
             {/* ── C. Project Financial Summary ── */}
@@ -853,7 +962,7 @@ export default function DashboardPage() {
                             <p className="mt-1 text-xs text-[var(--text-muted)]">
                                 {isAllProjectsView
                                     ? 'Project value, expenses and collections across all projects.'
-                                    : 'Financial and project summary for the selected project.'}
+                                    : 'Project value and budget for the selected project. Billing and collections are in the cards above.'}
                             </p>
                         </div>
                     </div>
@@ -871,48 +980,24 @@ export default function DashboardPage() {
                             empty={{ title: 'No projects added yet', description: 'Project value, expenses and collections will appear here once you add projects.' }}
                         />
                     ) : selectedProjectSummary ? (
-                        <div className="grid gap-2 p-4 sm:grid-cols-2">
-                            <SnapshotRow
-                                icon={<FolderKanban className="h-4 w-4 text-[var(--primary)]" />}
-                                label="Project"
-                                value={selectedProjectSummary.projectName}
-                            />
-                            <SnapshotRow
-                                icon={<IndianRupee className="h-4 w-4 text-[var(--primary)]" />}
-                                label={selectedProjectValueMeta?.label ?? 'Project value'}
-                                value={formatCurrencyValue(selectedProjectValueMeta?.value ?? selectedProjectSummary.contractValue)}
-                            />
-                            <SnapshotRow
-                                icon={<IndianRupee className="h-4 w-4 text-[var(--primary)]" />}
-                                label="Budget"
-                                value={selectedProjectSummary.projectBudget > 0 ? formatCurrencyValue(selectedProjectSummary.projectBudget) : '—'}
-                            />
-                            <SnapshotRow
-                                icon={<Wallet className="h-4 w-4 text-[var(--success)]" />}
-                                label="Amount Collected"
-                                value={formatCurrencyValue(selectedProjectSummary.collected)}
-                            />
-                            <SnapshotRow
-                                icon={<WalletCards className="h-4 w-4 text-[var(--warning-fg)]" />}
-                                label="Amount Due"
-                                value={formatCurrencyValue(selectedProjectSummary.outstanding)}
-                            />
-                            <SnapshotRow
-                                icon={<WalletCards className="h-4 w-4 text-[var(--danger-fg)]" />}
-                                label="Total Expenses"
-                                value={formatCurrencyValue(selectedProjectSummary.expenses)}
-                            />
-                            <SnapshotRow
-                                icon={<BarChart3 className="h-4 w-4 text-[var(--primary)]" />}
-                                label="Budget Used"
-                                value={selectedProjectSummary.budgetUtilization == null ? '—' : `${selectedProjectSummary.budgetUtilization.toFixed(1)}%`}
-                            />
-                            <SnapshotRow
-                                icon={<IndianRupee className="h-4 w-4 text-[var(--primary)]" />}
-                                label="Remaining Budget"
-                                value={selectedProjectSummary.projectBudget > 0
-                                    ? formatCurrencyValue(Math.max(0, selectedProjectSummary.projectBudget - selectedProjectSummary.expenses))
-                                    : '—'}
+                        <div className="space-y-4 p-4">
+                            <div className="grid gap-2 sm:grid-cols-2">
+                                <SnapshotRow
+                                    icon={<FolderKanban className="h-4 w-4 text-[var(--primary)]" />}
+                                    label="Project"
+                                    value={selectedProjectSummary.projectName}
+                                />
+                                <SnapshotRow
+                                    icon={<IndianRupee className="h-4 w-4 text-[var(--primary)]" />}
+                                    label={selectedProjectValueMeta?.label ?? 'Project value'}
+                                    value={formatCurrencyValue(selectedProjectValueMeta?.value ?? selectedProjectSummary.contractValue)}
+                                />
+                            </div>
+                            <BudgetMeter
+                                budget={selectedProjectSummary.projectBudget}
+                                spent={selectedProjectSummary.expenses}
+                                utilization={selectedProjectSummary.budgetUtilization ?? null}
+                                format={formatCurrencyValue}
                             />
                         </div>
                     ) : (
@@ -979,7 +1064,7 @@ export default function DashboardPage() {
                                 const progressTone = progressPercent == null
                                     ? 'text-[var(--text-muted)]'
                                     : progressPercent >= 80
-                                        ? 'text-[var(--success)]'
+                                        ? 'text-[var(--success-fg)]'
                                         : progressPercent >= 40
                                             ? 'text-[var(--primary)]'
                                             : 'text-[var(--warning-fg)]';
@@ -1080,7 +1165,7 @@ export default function DashboardPage() {
                             <div className="flex gap-3">
                                 <div className="hidden h-48 w-16 shrink-0 flex-col justify-between pb-6 pt-1 text-right text-xs tabular-nums text-[var(--text-muted)] sm:flex">
                                     {monthlyAxisTicks.map((tick, index) => (
-                                        <span key={`tick-${index}`}>{formatINR(tick)}</span>
+                                        <span key={`tick-${index}`} title={formatINR(tick)}>{formatCompactINR(tick)}</span>
                                     ))}
                                 </div>
                                 <div className="relative flex h-48 flex-1 items-end gap-3">
@@ -1095,9 +1180,9 @@ export default function DashboardPage() {
                                         return (
                                             <div key={`${entry.month}-chart`} className="z-[1] flex min-w-0 flex-1 flex-col items-center gap-2">
                                                 <div className="hidden h-4 text-xs font-medium tabular-nums text-[var(--text-muted)] sm:block" title={`Total activity ${formatINR(monthTotal)}`}>
-                                                    {monthTotal > 0 ? formatINR(monthTotal) : ''}
+                                                    {monthTotal > 0 ? formatCompactINR(monthTotal) : ''}
                                                 </div>
-                                                <div className="flex h-[calc(100%-1.5rem)] w-full items-end justify-center gap-1" aria-label={`${chartMonthLabel(entry.month)} invoiced ${formatINR(entry.billed)}, collected ${formatINR(entry.collected)}, expenses ${formatINR(entry.expenses)}`}>
+                                                <div role="img" className="flex h-[calc(100%-1.5rem)] w-full items-end justify-center gap-1" aria-label={`${chartMonthLabel(entry.month)} invoiced ${formatINR(entry.billed)}, collected ${formatINR(entry.collected)}, expenses ${formatINR(entry.expenses)}`}>
                                                     <span className="block w-1/3 rounded-t-md bg-[var(--chart-1)] opacity-85" style={{ height: `${billedHeight}%` }} title={`Invoiced ${formatINR(entry.billed)}`} />
                                                     <span className="block w-1/3 rounded-t-md bg-[var(--chart-2)] opacity-85" style={{ height: `${collectedHeight}%` }} title={`Collected ${formatINR(entry.collected)}`} />
                                                     <span className="block w-1/3 rounded-t-md bg-[var(--chart-3)] opacity-85" style={{ height: `${expenseHeight}%` }} title={`Expenses ${formatINR(entry.expenses)}`} />
@@ -1112,206 +1197,139 @@ export default function DashboardPage() {
                     )}
                 </PremiumCard>
 
-                <div className={`grid gap-4 print:break-inside-avoid xl:col-span-2 ${!isAllProjectsView && (loadingDashboard || error || managementAlerts.length > 0) ? 'xl:grid-cols-2' : 'xl:grid-cols-1'}`}>
-                    {!isAllProjectsView && (
-                        <>
-                            {/* Projects sidebar — retains the original project list card */}
-                            <PremiumCard className="min-w-0 overflow-hidden print:break-inside-avoid">
-                                <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
-                                    <div>
-                                        <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text)]">
-                                            <Building2 className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
-                                            {isAllProjectsView ? 'Projects' : 'Project Details'}
-                                        </h2>
-                                        <p className="mt-1 text-xs text-[var(--text-muted)]">
-                                            {isAllProjectsView ? 'Sorted by overdue payments and budget overruns.' : 'Operational details for the selected project.'}
-                                        </p>
-                                    </div>
-                                    {isAllProjectsView ? (
-                                        <button type="button" onClick={() => navigate('/projects')} className="shrink-0 rounded-md text-sm font-medium text-[var(--primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
-                                            View all
-                                        </button>
-                                    ) : (
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                if (selectedProjectRecord) navigate(`/projects/${selectedProjectRecord.id}`);
-                                            }}
-                                            className="shrink-0 rounded-md text-sm font-medium text-[var(--primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-                                        >
-                                            Open project
-                                        </button>
-                                    )}
-                                </div>
-
-                                {isAllProjectsView ? (
-                                    <>
-                                        <div className="border-b border-[var(--border)] px-4 py-2.5">
-                                            <div className="flex flex-wrap gap-2">
-                                                {projectFilterOptions.map((option) => (
-                                                    <button
-                                                        key={option.value}
-                                                        type="button"
-                                                        onClick={() => setProjectFilter(option.value)}
-                                                        className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${projectFilter === option.value ? 'bg-[var(--primary)] text-white' : 'bg-[var(--surface-muted)] text-[var(--text-secondary)] hover:bg-[var(--border)]'}`}
-                                                    >
-                                                        {option.label}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
-
-                                        {loadingDashboard ? (
-                                            <div className="divide-y divide-[var(--border)]" aria-busy="true" aria-label="Loading projects">
-                                                {[0, 1, 2].map((i) => (
-                                                    <div key={i} className="flex items-center justify-between gap-4 px-4 py-3">
-                                                        <div className="space-y-2">
-                                                            <SkeletonRow className="h-4 w-40" />
-                                                            <SkeletonRow className="h-3 w-28" />
-                                                        </div>
-                                                        <SkeletonRow className="h-4 w-20" />
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        ) : visibleProjectsSidebar.length === 0 ? (
-                                            <div className="p-5">
-                                                <EmptyState
-                                                    icon={<FolderKanban className="h-6 w-6" />}
-                                                    title="No projects found"
-                                                    description="No projects match this filter."
-                                                    action={
-                                                        <AppButton variant="secondary" onClick={openCreateProject}>
-                                                            <Plus className="h-4 w-4" />
-                                                            New project
-                                                        </AppButton>
-                                                    }
-                                                />
-                                            </div>
-                                        ) : (
-                                            <ol className="divide-y divide-[var(--border)]">
-                                                {visibleProjectsSidebar.map((project, index) => (
-                                                    <li key={project.id}>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => navigate(`/projects/${project.id}`)}
-                                                            className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-soft)] focus-visible:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
-                                                        >
-                                                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-muted)] text-xs font-semibold text-[var(--text-secondary)]" aria-hidden="true">
-                                                                {index + 1}
-                                                            </span>
-                                                            <div className="min-w-0 flex-1">
-                                                                <div className="flex items-center gap-2">
-                                                                    <p className="truncate text-sm font-semibold text-[var(--text)]">{project.name}</p>
-                                                                    {project.customerOutstanding > 0 && project.priority === 0 && <StatusPill label="Payment due" tone="warning" />}
-                                                                    {project.isOverBudget && <StatusPill label="Over budget" tone="warning" />}
-                                                                    {project.hasOverdueExpected && !project.isOverBudget && <StatusPill label="Delayed" tone="warning" />}
-                                                                </div>
-                                                                <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
-                                                                    {project.projectTypeSnapshot || 'General'} • {formatStatus(project.status)}
-                                                                </p>
-                                                            </div>
-                                                            <div className="hidden shrink-0 text-right sm:block">
-                                                                <p className="text-xs text-[var(--text-muted)]">
-                                                                    {project.customerOutstanding > 0
-                                                                        ? `${formatCurrencyValue(project.customerOutstanding)} due`
-                                                                        : project.actualCost > 0
-                                                                            ? `${formatCurrencyValue(project.actualCost)} spent`
-                                                                            : 'No activity yet'}
-                                                                </p>
-                                                            </div>
-                                                            <ChevronRight className="hidden h-4 w-4 shrink-0 text-[var(--text-subtle)] sm:block" aria-hidden="true" />
-                                                        </button>
-                                                    </li>
-                                                ))}
-                                            </ol>
-                                        )}
-                                    </>
-                                ) : (
-                                    <div className="space-y-2 p-4">
-                                        <SnapshotRow
-                                            icon={<FolderKanban className="h-4 w-4 text-[var(--primary)]" />}
-                                            label="Project Type"
-                                            value={selectedProjectRecord?.projectTypeSnapshot || 'General'}
-                                        />
-                                        <SnapshotRow
-                                            icon={<CalendarClock className="h-4 w-4 text-[var(--primary)]" />}
-                                            label="Expected Completion"
-                                            value={selectedProjectSummary?.expectedEndDate ? formatDate(selectedProjectSummary.expectedEndDate) : 'Not set'}
-                                        />
-                                        <SnapshotRow
-                                            icon={<WalletCards className="h-4 w-4 text-[var(--danger-fg)]" />}
-                                            label="Budget Utilization"
-                                            value={selectedProjectSummary?.budgetUtilization != null ? `${selectedProjectSummary.budgetUtilization.toFixed(1)}%` : '—'}
-                                        />
-                                        <SnapshotRow
-                                            icon={<Wallet className="h-4 w-4 text-[var(--warning-fg)]" />}
-                                            label="Supplier Payments Due"
-                                            value={formatCurrencyValue(visiblePendingSupplierPayments.reduce((sum, row) => sum + Number(row.outstanding ?? 0), 0))}
-                                        />
-                                    </div>
-                                )}
-                            </PremiumCard>
-                        </>
-                    )}
-
-                    {/* ── F. Management Attention ── */}
-                    {(loadingDashboard || error || managementAlerts.length > 0) && (
-                        <PremiumCard className="overflow-hidden print:break-inside-avoid">
-                            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
-                                <div>
-                                    <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text)]">
-                                        <AlertTriangle className="h-4 w-4 text-[var(--warning-fg)]" aria-hidden="true" />
-                                        Needs Attention
-                                    </h2>
-                                    <p className="mt-1 text-xs text-[var(--text-muted)]">Items that need follow-up action.</p>
-                                </div>
-                                {managementAlerts.length > 0 && (
-                                    <StatusPill label={`${managementAlerts.length} item${managementAlerts.length !== 1 ? 's' : ''}`} tone="warning" />
-                                )}
+                {!isAllProjectsView && (
+                    /* Project details: only shown for a single selected project */
+                    <PremiumCard className="min-w-0 overflow-hidden print:break-inside-avoid xl:col-span-2">
+                        <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
+                            <div>
+                                <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--text)]">
+                                    <Building2 className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
+                                    {isAllProjectsView ? 'Projects' : 'Project Details'}
+                                </h2>
+                                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                                    {isAllProjectsView ? 'Sorted by overdue payments and budget overruns.' : 'Operational details for the selected project.'}
+                                </p>
                             </div>
-
-                            {loadingDashboard ? (
-                                <div className="divide-y divide-[var(--border)] px-4 py-1.5">
-                                    {[0, 1, 2].map((i) => (
-                                        <div key={i} className="flex items-center justify-between gap-4 py-2.5">
-                                            <SkeletonRow className="h-4 w-64" />
-                                            <SkeletonRow className="h-4 w-20" />
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : managementAlerts.length === 0 ? (
-                                <div className="p-5 text-sm text-[var(--text-muted)]">
-                                    All projects are on track. Nothing needs attention right now.
-                                </div>
+                            {isAllProjectsView ? (
+                                <button type="button" onClick={() => navigate('/projects')} className="shrink-0 rounded-md text-sm font-medium text-[var(--primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
+                                    View all
+                                </button>
                             ) : (
-                                <ol className="divide-y divide-[var(--border)]">
-                                    {managementAlerts.map((alert) => (
-                                        <li key={alert.key}>
-                                            <button
-                                                type="button"
-                                                onClick={alert.navigate}
-                                                className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-soft)] focus-visible:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
-                                            >
-                                                <div className="flex min-w-0 items-center gap-3">
-                                                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${alert.tone === 'danger' ? 'bg-[var(--danger-soft)] text-[var(--danger-fg)]' : alert.tone === 'warning' ? 'bg-[color-mix(in_oklab,var(--warning)_18%,white)] text-[var(--warning-fg)]' : 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
-                                                        {alert.icon}
-                                                    </span>
-                                                    <span className="text-sm leading-5 text-[var(--text)]">{alert.label}</span>
-                                                </div>
-                                                <div className="flex shrink-0 items-center gap-3">
-                                                    {alert.value && (
-                                                        <span className="text-sm font-semibold tabular-nums text-[var(--text)]">{alert.value}</span>
-                                                    )}
-                                                    <ChevronRight className="h-4 w-4 text-[var(--text-subtle)]" aria-hidden="true" />
-                                                </div>
-                                            </button>
-                                        </li>
-                                    ))}
-                                </ol>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (selectedProjectRecord) navigate(`/projects/${selectedProjectRecord.id}`);
+                                    }}
+                                    className="shrink-0 rounded-md text-sm font-medium text-[var(--primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                                >
+                                    Open project
+                                </button>
                             )}
-                        </PremiumCard>
-                    )}
-                </div>
+                        </div>
+
+                        {isAllProjectsView ? (
+                            <>
+                                <div className="border-b border-[var(--border)] px-4 py-2.5">
+                                    <div className="flex flex-wrap gap-2">
+                                        {projectFilterOptions.map((option) => (
+                                            <button
+                                                key={option.value}
+                                                type="button"
+                                                onClick={() => setProjectFilter(option.value)}
+                                                className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${projectFilter === option.value ? 'bg-[var(--primary)] text-white' : 'bg-[var(--surface-muted)] text-[var(--text-secondary)] hover:bg-[var(--border)]'}`}
+                                            >
+                                                {option.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {loadingDashboard ? (
+                                    <div className="divide-y divide-[var(--border)]" aria-busy="true" aria-label="Loading projects">
+                                        {[0, 1, 2].map((i) => (
+                                            <div key={i} className="flex items-center justify-between gap-4 px-4 py-3">
+                                                <div className="space-y-2">
+                                                    <SkeletonRow className="h-4 w-40" />
+                                                    <SkeletonRow className="h-3 w-28" />
+                                                </div>
+                                                <SkeletonRow className="h-4 w-20" />
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : visibleProjectsSidebar.length === 0 ? (
+                                    <div className="p-5">
+                                        <EmptyState
+                                            icon={<FolderKanban className="h-6 w-6" />}
+                                            title="No projects found"
+                                            description="No projects match this filter."
+                                            action={
+                                                <AppButton variant="secondary" onClick={openCreateProject}>
+                                                    <Plus className="h-4 w-4" />
+                                                    New project
+                                                </AppButton>
+                                            }
+                                        />
+                                    </div>
+                                ) : (
+                                    <ol className="divide-y divide-[var(--border)]">
+                                        {visibleProjectsSidebar.map((project, index) => (
+                                            <li key={project.id}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => navigate(`/projects/${project.id}`)}
+                                                    className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-soft)] focus-visible:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
+                                                >
+                                                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-muted)] text-xs font-semibold text-[var(--text-secondary)]" aria-hidden="true">
+                                                        {index + 1}
+                                                    </span>
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="flex items-center gap-2">
+                                                            <p className="truncate text-sm font-semibold text-[var(--text)]">{project.name}</p>
+                                                            {project.customerOutstanding > 0 && project.priority === 0 && <StatusPill label="Payment due" tone="warning" />}
+                                                            {project.isOverBudget && <StatusPill label="Over budget" tone="warning" />}
+                                                            {project.hasOverdueExpected && !project.isOverBudget && <StatusPill label="Delayed" tone="warning" />}
+                                                        </div>
+                                                        <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
+                                                            {project.projectTypeSnapshot || 'General'} • {formatStatus(project.status)}
+                                                        </p>
+                                                    </div>
+                                                    <div className="hidden shrink-0 text-right sm:block">
+                                                        <p className="text-xs text-[var(--text-muted)]">
+                                                            {project.customerOutstanding > 0
+                                                                ? `${formatCurrencyValue(project.customerOutstanding)} due`
+                                                                : project.actualCost > 0
+                                                                    ? `${formatCurrencyValue(project.actualCost)} spent`
+                                                                    : 'No activity yet'}
+                                                        </p>
+                                                    </div>
+                                                    <ChevronRight className="hidden h-4 w-4 shrink-0 text-[var(--text-subtle)] sm:block" aria-hidden="true" />
+                                                </button>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                )}
+                            </>
+                        ) : (
+                            <div className="grid gap-2 p-4 sm:grid-cols-3">
+                                <SnapshotRow
+                                    icon={<FolderKanban className="h-4 w-4 text-[var(--primary)]" />}
+                                    label="Project Type"
+                                    value={selectedProjectRecord?.projectTypeSnapshot || 'General'}
+                                />
+                                <SnapshotRow
+                                    icon={<CalendarClock className="h-4 w-4 text-[var(--primary)]" />}
+                                    label="Expected Completion"
+                                    value={selectedProjectSummary?.expectedEndDate ? formatDate(selectedProjectSummary.expectedEndDate) : 'Not set'}
+                                />
+                                <SnapshotRow
+                                    icon={<Wallet className="h-4 w-4 text-[var(--warning-fg)]" />}
+                                    label="Supplier Payments Due"
+                                    value={formatCurrencyValue(visiblePendingSupplierPayments.reduce((sum, row) => sum + Number(row.outstanding ?? 0), 0))}
+                                />
+                            </div>
+                        )}
+                    </PremiumCard>
+                )}
             </div>
 
             {/* ── G. Recent Transactions ── */}
@@ -1332,7 +1350,7 @@ export default function DashboardPage() {
                                 type="date"
                                 value={from}
                                 onChange={(e) => setFrom(e.target.value)}
-                                className="h-9 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]"
+                                className="input-shell !h-9 !min-h-0 !py-0"
                             />
                         </div>
                         <div className="flex min-w-[144px] flex-col gap-1">
@@ -1342,7 +1360,7 @@ export default function DashboardPage() {
                                 type="date"
                                 value={to}
                                 onChange={(e) => setTo(e.target.value)}
-                                className="h-9 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]"
+                                className="input-shell !h-9 !min-h-0 !py-0"
                             />
                         </div>
                         <div className="flex gap-2">
@@ -1408,46 +1426,59 @@ export default function DashboardPage() {
                     </div>
                 ) : (
                     <ol className="divide-y divide-[var(--border)]">
-                        {recentTransactions.map((row) => (
-                            <li key={row.id}>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        if (row.projectId) {
-                                            navigate(`/projects/${row.projectId}`);
-                                            return;
-                                        }
-                                        navigate(row.kind === 'expense' ? '/expenses' : '/reports');
-                                    }}
-                                    className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-soft)] focus-visible:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
-                                >
-                                    <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <span className={`h-2 w-2 rounded-full ${row.kind === 'investment' ? 'bg-[var(--primary)]' : row.kind === 'collection' ? 'bg-[var(--success)]' : 'bg-[var(--danger-fg)]'}`} aria-hidden="true" />
-                                            <p className="truncate text-sm font-semibold text-[var(--text)]">{row.reference}</p>
-                                            <StatusPill
-                                                label={row.kind === 'collection' ? 'Collection' : row.kind === 'investment' ? 'Investment' : 'Expense'}
-                                                tone={row.kind === 'collection' ? 'success' : 'info'}
-                                            />
-                                            {row.isCompanyLevel && <StatusPill label="Company-level" tone="neutral" />}
-                                            {dateValue(row.occurredOn) > Date.now() && <StatusPill label="Future date" tone="warning" />}
+                        {recentTransactions.map((row) => {
+                            const kindLabel = row.kind === 'collection' ? 'Collection' : row.kind === 'investment' ? 'Investment' : 'Expense';
+                            const isOut = row.kind === 'expense';
+                            // Routine states ("Received", "Paid") are implied by the arrow; only unusual states get a pill.
+                            const showStatus = row.kind !== 'investment' && row.statusLabel !== 'Received' && row.statusLabel !== 'Paid';
+                            const hasTime = Boolean(row.occurredOn && row.occurredOn.includes('T'));
+                            const iconTone = isOut
+                                ? 'bg-[var(--danger-soft)] text-[var(--danger-fg)]'
+                                : row.kind === 'investment'
+                                    ? 'bg-[var(--primary-soft)] text-[var(--primary)]'
+                                    : 'bg-[var(--success-soft)] text-[var(--success-fg)]';
+                            return (
+                                <li key={row.id}>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (row.projectId) {
+                                                navigate(`/projects/${row.projectId}`);
+                                                return;
+                                            }
+                                            navigate(row.kind === 'expense' ? '/expenses' : '/reports');
+                                        }}
+                                        className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-soft)] focus-visible:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
+                                    >
+                                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                                            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${iconTone}`}>
+                                                {isOut ? <ArrowUpRight className="h-4 w-4" aria-hidden="true" /> : <ArrowDownLeft className="h-4 w-4" aria-hidden="true" />}
+                                                <span className="sr-only">{kindLabel}</span>
+                                            </span>
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <p className="truncate text-sm font-semibold text-[var(--text)]">{row.counterparty}</p>
+                                                    {row.isCompanyLevel && <StatusPill label="Company-level" tone="neutral" />}
+                                                    {dateValue(row.occurredOn) > Date.now() && <StatusPill label="Future date" tone="warning" />}
+                                                </div>
+                                                <p className="mt-0.5 truncate text-xs leading-4 text-[var(--text-muted)]">
+                                                    {row.reference} • {row.projectName} • {row.occurredOn ? `${formatDate(row.occurredOn)}${hasTime ? ` ${formatTime(row.occurredOn)}` : ''}` : 'Date not set'}
+                                                </p>
+                                            </div>
                                         </div>
-                                        <p className="mt-0.5 truncate text-xs leading-4 text-[var(--text-muted)]">
-                                            {row.counterparty} • {row.projectName} • {row.occurredOn ? `${formatDate(row.occurredOn)} ${formatTime(row.occurredOn)}` : 'Date not set'}
-                                        </p>
-                                    </div>
-                                    <div className="flex shrink-0 items-center gap-3">
-                                        <div className="text-right">
-                                            <p className={`text-sm font-semibold tabular-nums ${row.kind === 'investment' ? 'text-[var(--primary)]' : row.kind === 'collection' ? 'text-[var(--success)]' : 'text-[var(--danger-fg)]'}`}>
-                                                {row.kind === 'expense' ? '-' : '+'} {formatINR(row.amount)}
-                                            </p>
-                                            <StatusPill label={row.kind === 'investment' ? 'Investor' : row.statusLabel} tone={row.statusTone} />
+                                        <div className="flex shrink-0 items-center gap-3">
+                                            <div className="flex flex-col items-end gap-1 text-right">
+                                                <p className={`text-sm font-semibold tabular-nums ${row.kind === 'investment' ? 'text-[var(--primary)]' : row.kind === 'collection' ? 'text-[var(--success-fg)]' : 'text-[var(--danger-fg)]'}`}>
+                                                    {row.kind === 'expense' ? '-' : '+'} {formatINR(row.amount)}
+                                                </p>
+                                                {showStatus && <StatusPill label={row.statusLabel} tone={row.statusTone} />}
+                                            </div>
+                                            <ChevronRight className="hidden h-4 w-4 text-[var(--text-subtle)] sm:block" aria-hidden="true" />
                                         </div>
-                                        <ChevronRight className="hidden h-4 w-4 text-[var(--text-subtle)] sm:block" aria-hidden="true" />
-                                    </div>
-                                </button>
-                            </li>
-                        ))}
+                                    </button>
+                                </li>
+                            );
+                        })}
                     </ol>
                 )}
             </PremiumCard>
@@ -1467,6 +1498,60 @@ function SnapshotRow({ icon, label, value }: { icon: ReactNode; label: string; v
             ) : (
                 <span className="shrink-0 text-sm font-semibold tabular-nums text-[var(--text)]">{value}</span>
             )}
+        </div>
+    );
+}
+
+/** One budget bar (replaces three repeated budget rows in the single-project view). */
+function BudgetMeter({ budget, spent, utilization, format }: {
+    budget: number;
+    spent: number;
+    utilization: number | null;
+    format: (value: number) => string;
+}) {
+    if (!(budget > 0)) {
+        return (
+            <p className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] px-3 py-3 text-sm text-[var(--text-muted)]">
+                No budget set for this project yet.
+            </p>
+        );
+    }
+    const pct = utilization ?? (spent / budget) * 100;
+    const clamped = Math.max(0, Math.min(100, pct));
+    const over = pct > 100;
+    const barTone = over ? 'bg-[var(--danger)]' : pct >= 80 ? 'bg-[var(--warning)]' : 'bg-[var(--primary)]';
+    const remaining = budget - spent;
+
+    return (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3.5">
+            <div className="flex items-center justify-between gap-3 text-sm">
+                <span className="font-medium text-[var(--text)]">Budget used</span>
+                <span className={`font-semibold tabular-nums ${over ? 'text-[var(--danger-fg)]' : 'text-[var(--text)]'}`}>{pct.toFixed(1)}%</span>
+            </div>
+            <div
+                className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--surface-muted)]"
+                role="progressbar"
+                aria-valuenow={Math.round(clamped)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Budget used"
+            >
+                <div className={`h-full rounded-full ${barTone}`} style={{ width: `${clamped}%` }} />
+            </div>
+            <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                <div>
+                    <dt className="text-[var(--text-muted)]">Budget</dt>
+                    <dd className="mt-0.5 font-semibold tabular-nums text-[var(--text)]">{format(budget)}</dd>
+                </div>
+                <div>
+                    <dt className="text-[var(--text-muted)]">Spent</dt>
+                    <dd className="mt-0.5 font-semibold tabular-nums text-[var(--text)]">{format(spent)}</dd>
+                </div>
+                <div>
+                    <dt className="text-[var(--text-muted)]">{over ? 'Over by' : 'Remaining'}</dt>
+                    <dd className={`mt-0.5 font-semibold tabular-nums ${over ? 'text-[var(--danger-fg)]' : 'text-[var(--text)]'}`}>{format(Math.abs(remaining))}</dd>
+                </div>
+            </dl>
         </div>
     );
 }

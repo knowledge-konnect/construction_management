@@ -4,19 +4,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { BOQSection, CompanySettings, Quotation } from './models';
-import {
-  amountToWords,
-  calcBOQSubtotal,
-  calcCommercial,
-  calcItemAmount,
-  calcPaymentAmount,
-  calcPaymentPercentTotal,
-  calcSectionSubtotal,
-  formatDate,
-  questionnaireToSpecs,
-  sanitizeFilename,
-} from './utils';
-import { createPdfTheme } from './pdfTheme';
 import { loadPdfFonts, registerPdfFonts, type PdfFontData } from './pdfFonts';
 import {
   CONTENT_W, MARGIN, MAX_Y, PAGE_W, TABLE_MARGIN,
@@ -24,6 +11,35 @@ import {
   money, newPage, num2, qtyFmt, sectionHeading, sectionLetter, setFont, unitLabel, wrapShrink,
   type PdfCtx,
 } from './pdfKit';
+import { createPdfTheme } from './pdfTheme';
+import {
+  amountToWords,
+  calcBOQSubtotal,
+  calcCommercial,
+  calcItemAmount,
+  calcSectionSubtotal,
+  formatDate,
+  questionnaireToSpecs,
+  reconcilePaymentSchedule,
+  sanitizeFilename,
+} from './utils';
+
+function normalizeScopeItem(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function uniqueScopeItems(values: string[], exclusions: string[] = []): string[] {
+  const excluded = new Set(exclusions.map(normalizeScopeItem).filter(Boolean));
+  const seen = new Set<string>();
+  return values
+    .map((value) => value.trim().replace(/\s+/g, ' '))
+    .filter((value) => {
+      const normalized = normalizeScopeItem(value);
+      if (!normalized || excluded.has(normalized) || seen.has(normalized)) return false;
+      seen.add(normalized);
+      return true;
+    });
+}
 
 // ── Public API ──────────────────────────────────────────────────────────────────
 
@@ -112,6 +128,9 @@ function generateQuotationPDF(q: Quotation, settings: CompanySettings, fonts: Pd
   let y = drawLetterhead(ctx, q, settings);
   y = drawParties(ctx, q, y + 6);
   y = drawCostSummary(ctx, q, commercial, y + 7);
+  if (q.additionalCharges.length > 0) {
+    y = drawAdditionalCharges(ctx, q.additionalCharges, y + 3);
+  }
 
   // BOQ detail — starts on a fresh page
   if (q.boqSections.length > 0) {
@@ -122,9 +141,11 @@ function generateQuotationPDF(q: Quotation, settings: CompanySettings, fonts: Pd
   const specs = mergedSpecs(q);
   if (specs.length > 0) y = drawSpecs(ctx, ensureSpace(ctx, y + 9, 30), specs);
 
-  const allInc = [...q.inclusions, ...splitLines(q.questionnaire.extraInclusions)];
-  const allExc = [...q.exclusions, ...splitLines(q.questionnaire.extraExclusions)];
-  if (allInc.length || allExc.length) y = drawScope(ctx, ensureSpace(ctx, y + 9, 40), allInc, allExc);
+  const allInc = uniqueScopeItems([...q.inclusions, ...splitLines(q.questionnaire.extraInclusions)]);
+  const allExc = uniqueScopeItems([...q.exclusions, ...splitLines(q.questionnaire.extraExclusions)]);
+  const inc = uniqueScopeItems(allInc, allExc);
+  const exc = allExc;
+  if (inc.length || exc.length) y = drawScope(ctx, ensureSpace(ctx, y + 9, 40), inc, exc);
 
   if (q.paymentSchedule.length > 0) y = drawPayment(ctx, q, commercial.grandTotal, ensureSpace(ctx, y + 9, 45));
 
@@ -185,8 +206,15 @@ function drawLetterhead(ctx: PdfCtx, q: Quotation, s: CompanySettings): number {
   if (addr) {
     (doc.splitTextToSize(addr, nameW) as string[]).slice(0, 2).forEach((line) => { doc.text(line, textX, ly); ly += 3.7; });
   }
-  const contact = [s.mobile && `Ph: ${s.mobile}`, s.email, s.website].filter(Boolean).join('   |   ');
-  if (contact) { doc.text(fitText(doc, theme, contact, nameW), textX, ly); ly += 3.7; }
+  const contactLines = [
+    s.mobile ? `Ph: ${s.mobile}` : '',
+    s.email ? `Email: ${s.email}` : '',
+    s.website ? `Web: ${s.website}` : '',
+  ].filter(Boolean);
+  contactLines.forEach((line) => {
+    doc.text(fitText(doc, theme, line, nameW), textX, ly);
+    ly += 3.7;
+  });
   const ids = [s.gstin && `GSTIN: ${s.gstin}`, s.pan && `PAN: ${s.pan}`].filter(Boolean).join('   |   ');
   if (ids) { doc.text(fitText(doc, theme, ids, nameW), textX, ly); ly += 3.7; }
 
@@ -198,7 +226,10 @@ function drawLetterhead(ctx: PdfCtx, q: Quotation, s: CompanySettings): number {
   setFont(doc, theme, 'normal', 8.5, theme.muted);
   doc.text(`Date: ${formatDate(q.quotationDate)}`, rightX, top + 19, { align: 'right' });
   doc.text(`Valid until: ${formatDate(q.validUntil)}`, rightX, top + 24, { align: 'right' });
-  const rightBottom = top + 25;
+  if (q.validity) {
+    doc.text(fitText(doc, theme, `Validity: ${q.validity}`, rightW), rightX, top + 29, { align: 'right' });
+  }
+  const rightBottom = top + (q.validity ? 30 : 25);
 
   const bottom = Math.max(logoBottom, ly, rightBottom) + 3;
   doc.setDrawColor(...theme.border);
@@ -286,6 +317,32 @@ function drawCostSummary(
   return drawTotals(ctx, q, commercial, y);
 }
 
+function drawAdditionalCharges(
+  ctx: PdfCtx, charges: Quotation['additionalCharges'], y: number,
+): number {
+  const { doc, theme } = ctx;
+  y = ensureSpace(ctx, y, 18);
+  y = sectionHeading(ctx, 'Additional charge details', y);
+
+  autoTable(doc, {
+    startY: y,
+    head: [['Description', `Amount (${theme.rupee})`]],
+    body: charges.map((charge) => [charge.description.trim() || 'Additional charge', num2(Number(charge.amount) || 0)]),
+    theme: 'grid',
+    styles: { font: theme.font, fontSize: 8.5, textColor: theme.text, lineColor: theme.border, lineWidth: 0.15, cellPadding: { top: 1.8, bottom: 1.8, left: 2.5, right: 2.5 } },
+    headStyles: { fillColor: theme.primary, textColor: theme.onPrimary, fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 'auto' },
+      1: { cellWidth: 38, halign: 'right' },
+    },
+    rowPageBreak: 'avoid',
+    margin: TABLE_MARGIN,
+    willDrawPage: () => ensureContHeader(ctx),
+  });
+
+  return (doc as any).lastAutoTable.finalY;
+}
+
 function drawTotals(
   ctx: PdfCtx, q: Quotation, commercial: ReturnType<typeof calcCommercial>, y: number,
 ): number {
@@ -293,12 +350,21 @@ function drawTotals(
   const boxW = 92;
   const x = PAGE_W - MARGIN - boxW;
 
-  const rows: [string, string][] = [['BOQ / base cost', money(theme, commercial.boqSubtotal)]];
-  if (commercial.additionalCharges > 0) rows.push(['Additional charges', money(theme, commercial.additionalCharges)]);
-  if (commercial.discountAmount > 0) rows.push(['Discount', `- ${money(theme, commercial.discountAmount)}`]);
+  const rows: [string, string][] = [[
+    'Subtotal (BOQ + additional charges)',
+    money(theme, commercial.boqSubtotal + commercial.additionalCharges),
+  ]];
+  if (commercial.discountAmount > 0) {
+    const discountLabel = q.discount.type === 'Percentage'
+      ? `Discount (${qtyFmt(q.discount.value)}% · base: BOQ + charges)`
+      : 'Discount (base: BOQ + charges)';
+    rows.push([discountLabel, `- ${money(theme, commercial.discountAmount)}`]);
+  }
   rows.push(['Taxable amount', money(theme, commercial.taxableAmount)]);
-  if (commercial.taxAmount > 0) {
-    rows.push([`${q.tax.name || 'Tax'} @ ${qtyFmt(q.tax.rate)}%`, money(theme, commercial.taxAmount)]);
+  if (q.tax.applicable && commercial.taxAmount > 0) {
+    rows.push([`${q.tax.name || 'GST'} @ ${qtyFmt(q.tax.rate)}% (included)`, money(theme, commercial.taxAmount)]);
+  } else {
+    rows.push([`${q.tax.name || 'GST'} — not applicable`, money(theme, 0)]);
   }
 
   const rowH = 6.4;
@@ -331,8 +397,11 @@ function drawTotals(
   const barY = y + bodyH;
   doc.setFillColor(...theme.primary);
   doc.rect(x, barY, boxW, barH, 'F');
-  setFont(doc, theme, 'bold', 10, theme.onPrimary);
-  doc.text('GRAND TOTAL', x + 4, barY + 7.8);
+  setFont(doc, theme, 'bold', 9.5, theme.onPrimary);
+  const grandLabel = q.tax.applicable && commercial.taxAmount > 0
+    ? 'GRAND TOTAL (GST INCLUDED)'
+    : 'GRAND TOTAL';
+  doc.text(grandLabel, x + 4, barY + 7.8);
   setFont(doc, theme, 'bold', 12, theme.accentOnPrimary);
   doc.text(money(theme, commercial.grandTotal), x + boxW - 4, barY + 8, { align: 'right' });
   return barY + barH;
@@ -469,7 +538,7 @@ function drawBOQ(ctx: PdfCtx, q: Quotation, startY: number): number {
       margin: TABLE_MARGIN,
       willDrawPage: () => ensureContHeader(ctx),
       // Only reached when a section is genuinely taller than a full page (the measured-
-      // height check above already keeps every other section on one page) — marks the
+      // height check above keeps every other section on one page) — marks the
       // repeated heading on each later page as a continuation, not a second section.
       // willDrawCell (not didParseCell) because the head row is one shared cell model
       // redrawn once per physical page it lands on; didParseCell runs once at parse
@@ -502,22 +571,24 @@ function drawBOQ(ctx: PdfCtx, q: Quotation, startY: number): number {
 function drawSpecs(ctx: PdfCtx, y: number, specs: Quotation['specifications']): number {
   const { doc, theme } = ctx;
   y = sectionHeading(ctx, 'Material & work specifications', y);
-  specs.forEach((s) => {
-    if (s.title) {
-      y = ensureSpace(ctx, y, 14);
-      setFont(doc, theme, 'bold', 9, theme.heading);
-      doc.text(s.title, MARGIN, y);
-      y += 4.6;
-    }
-    setFont(doc, theme, 'normal', 9, theme.text);
-    (doc.splitTextToSize(glueFragileTokens(s.description), CONTENT_W) as string[]).forEach((line) => {
-      y = ensureSpace(ctx, y, 6);
-      doc.text(line, MARGIN, y);
-      y += 4.5;
-    });
-    y += 2.5;
+  const body = specs.map((s) => [
+    glueFragileTokens(s.title || 'Specification'),
+    glueFragileTokens(s.description || '-'),
+  ]);
+  autoTable(doc, {
+    startY: y,
+    head: [['Specification', 'Details']],
+    body,
+    theme: 'grid',
+    showHead: 'everyPage',
+    styles: { font: theme.font, fontSize: 8.5, textColor: theme.text, lineColor: theme.border, lineWidth: 0.15, valign: 'top', cellPadding: { top: 1.7, bottom: 1.7, left: 2.5, right: 2.5 } },
+    headStyles: { fillColor: theme.primary, textColor: theme.onPrimary, fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 48, fontStyle: 'bold', textColor: theme.heading }, 1: { cellWidth: 'auto' } },
+    rowPageBreak: 'avoid',
+    margin: TABLE_MARGIN,
+    willDrawPage: () => ensureContHeader(ctx),
   });
-  return y;
+  return (doc as any).lastAutoTable.finalY;
 }
 
 // Inclusions and exclusions side by side — halves the vertical space and aligns the rows.
@@ -552,15 +623,39 @@ function drawScope(ctx: PdfCtx, y0: number, inc: string[], exc: string[]): numbe
 function drawPayment(ctx: PdfCtx, q: Quotation, grandTotal: number, y: number): number {
   const { doc, theme } = ctx;
   y = sectionHeading(ctx, 'Payment schedule', y);
-  const totalAmt = q.paymentSchedule.reduce((s, st) => s + calcPaymentAmount(st, grandTotal), 0);
+  const reconciliation = reconcilePaymentSchedule(q.paymentSchedule, grandTotal);
+
+  const body = reconciliation.rows.map((row, i) => {
+    const due = row.stage.dueDate ? `Due: ${formatDate(row.stage.dueDate)}` : '';
+    const detail = [row.stage.notes?.trim(), due].filter(Boolean).join('  |  ');
+    return [
+      String(i + 1),
+      glueFragileTokens(row.stage.name || 'Payment milestone'),
+      `${qtyFmt(row.stage.percentage)}%`,
+      num2(row.amount),
+      detail || '-',
+    ];
+  });
+  if (reconciliation.unallocatedPercent > 0) {
+    body.push([
+      '',
+      'Unallocated balance (not yet assigned to a milestone)',
+      `${qtyFmt(reconciliation.unallocatedPercent)}%`,
+      num2(reconciliation.unallocatedAmount),
+      'To be confirmed in writing',
+    ]);
+  }
+
+  const footPercent = reconciliation.unallocatedPercent > 0 ? 100 : reconciliation.percentTotal;
+  const footAmount = reconciliation.unallocatedPercent > 0
+    ? grandTotal
+    : reconciliation.amountTotal;
 
   autoTable(doc, {
     startY: y,
-    head: [['#', 'Stage', '%', `Payable amount (${theme.rupee})`, 'Notes']],
-    body: q.paymentSchedule.map((st, i) => [
-      String(i + 1), st.name, `${qtyFmt(st.percentage)}%`, num2(calcPaymentAmount(st, grandTotal)), st.notes || '',
-    ]),
-    foot: [['', 'Total', `${qtyFmt(calcPaymentPercentTotal(q.paymentSchedule))}%`, num2(totalAmt), '']],
+    head: [['#', 'Payment milestone', '%', `Payable amount (${theme.rupee})`, 'Description / due date']],
+    body,
+    foot: [['', 'Total', `${qtyFmt(footPercent)}%`, num2(footAmount), '']],
     showFoot: 'lastPage',
     theme: 'grid',
     styles: { font: theme.font, fontSize: 8.5, textColor: theme.text, lineColor: theme.border, lineWidth: 0.15, cellPadding: { top: 1.9, bottom: 1.9, left: 2, right: 2 }, valign: 'top' },
@@ -568,8 +663,9 @@ function drawPayment(ctx: PdfCtx, q: Quotation, grandTotal: number, y: number): 
     footStyles: { fillColor: theme.tint, textColor: theme.heading, fontStyle: 'bold' },
     columnStyles: {
       0: { cellWidth: 10, halign: 'center' },
+      1: { cellWidth: 50 },
       2: { cellWidth: 16, halign: 'right' },
-      3: { cellWidth: 40, halign: 'right' },
+      3: { cellWidth: 38, halign: 'right' },
     },
     rowPageBreak: 'avoid',
     margin: TABLE_MARGIN,
@@ -631,46 +727,49 @@ function drawAcceptance(ctx: PdfCtx, s: CompanySettings, y: number) {
   const { doc, theme } = ctx;
   y = sectionHeading(ctx, 'Acceptance & signature', y);
 
-  const leftW = 88;
-  const rightW = 76;
-  const rightX = PAGE_W - MARGIN - rightW;
+  const gap = 8;
+  const leftW = (CONTENT_W - gap) / 2;
+  const rightW = leftW;
+  const rightX = MARGIN + leftW + gap;
+  const boxH = 43;
 
-  // Client acceptance (left)
-  setFont(doc, theme, 'normal', 8.5, theme.muted);
+  doc.setFillColor(...theme.tint);
+  doc.setDrawColor(...theme.border);
+  doc.setLineWidth(0.25);
+  doc.roundedRect(MARGIN, y, leftW, boxH, 1.5, 1.5, 'FD');
+  doc.roundedRect(rightX, y, rightW, boxH, 1.5, 1.5, 'FD');
+
+  setFont(doc, theme, 'bold', 9, theme.heading);
+  doc.text('CUSTOMER ACCEPTANCE', MARGIN + 4, y + 6);
+  doc.text(`FOR ${ctx.companyName}`.toUpperCase(), rightX + 4, y + 6, { maxWidth: rightW - 8 });
+
+  setFont(doc, theme, 'normal', 8, theme.text);
   const accept = doc.splitTextToSize(
-    'I/We hereby accept the above quotation and agree to the terms and conditions. The work shall commence upon receipt of the first payment.',
-    leftW,
+    'I/We accept this quotation and agree to the stated terms and conditions.',
+    leftW - 8,
   ) as string[];
-  doc.text(accept, MARGIN, y);
-  let ly = y + accept.length * 4.3 + 10;
-  ['Name', 'Signature', 'Date'].forEach((label) => {
+  doc.text(accept, MARGIN + 4, y + 12);
+
+  const leftLineY = y + 25;
+  ['Name', 'Signature', 'Date'].forEach((label, i) => {
+    const ly = leftLineY + i * 6;
+    setFont(doc, theme, 'normal', 7.5, theme.muted);
+    doc.text(label, MARGIN + 4, ly);
     doc.setDrawColor(...theme.border);
-    doc.setLineWidth(0.3);
-    doc.line(MARGIN + 20, ly, MARGIN + leftW, ly);
-    setFont(doc, theme, 'normal', 8.5, theme.muted);
-    doc.text(label, MARGIN, ly - 1);
-    ly += 11;
+    doc.line(MARGIN + 20, ly - 1, MARGIN + leftW - 4, ly - 1);
   });
 
-  // Authorized signatory (right) — company name wraps/shrinks instead of running off the page
-  const forName = wrapShrink(doc, theme, `For ${ctx.companyName}`, rightW, 2, 9.5, 8);
-  setFont(doc, theme, 'bold', forName.size, theme.heading);
-  let ry = y + 1;
-  forName.lines.forEach((line) => { doc.text(line, rightX, ry); ry += forName.size * 0.45; });
-
-  const sigTop = ry + 1;
-  if (s.signatureImage) drawImageFit(doc, s.signatureImage, rightX, sigTop, 44, 17);
-  const lineY = sigTop + 19;
+  if (s.signatureImage) drawImageFit(doc, s.signatureImage, rightX + 4, y + 9, 44, 16);
+  const sigLineY = y + 29;
   doc.setDrawColor(...theme.border);
-  doc.setLineWidth(0.3);
-  doc.line(rightX, lineY, rightX + rightW, lineY);
+  doc.line(rightX + 4, sigLineY, rightX + rightW - 4, sigLineY);
+  setFont(doc, theme, 'bold', 8.5, theme.text);
+  doc.text(fitText(doc, theme, s.authorizedPersonName || 'Authorized Signatory', rightW - 8), rightX + 4, sigLineY + 5);
+  setFont(doc, theme, 'normal', 8, theme.muted);
+  doc.text(fitText(doc, theme, s.designation || 'Designation', rightW - 8), rightX + 4, sigLineY + 9);
 
-  let sy = lineY + 4.5;
-  if (s.authorizedPersonName) {
-    setFont(doc, theme, 'bold', 9, theme.text);
-    doc.text(fitText(doc, theme, s.authorizedPersonName, rightW), rightX, sy);
-    sy += 4.3;
-  }
-  setFont(doc, theme, 'normal', 8.5, theme.muted);
-  doc.text(fitText(doc, theme, s.designation || 'Authorized Signatory', rightW), rightX, sy);
+  doc.setDrawColor(...theme.border);
+  doc.roundedRect(rightX + rightW - 25, y + 30, 21, 9, 1, 1, 'S');
+  setFont(doc, theme, 'normal', 6.8, theme.muted);
+  doc.text('Company stamp', rightX + rightW - 14.5, y + 38, { align: 'center' });
 }

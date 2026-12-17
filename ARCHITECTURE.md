@@ -196,6 +196,7 @@ The frontend and backend need matching CORS/API URL configuration. In hosted dep
 - JWT + refresh-token auth implemented in application tables rather than Supabase Auth sessions.
 - Parallel project modules and route-level role checks instead of a monolithic controller.
 - Database RPCs for concurrency-sensitive operations (quotation save, booking unit confirmation/cancellation, receipt allocation).
+- Quotation quota is counted by a database trigger in the `save_quotation` transaction on the first non-draft save; draft autosaves remain free and concurrent issue attempts cannot exceed the monthly cap.
 - Optimistic quotation versioning plus a keyed transaction lock/advisory lock for first-save races.
 - Idempotency support for duplicate payment/money-moving requests.
 - Preserve existing `null`/`false` service wrappers for backward compatibility while introducing `*Result` methods.

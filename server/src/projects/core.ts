@@ -136,13 +136,47 @@ export async function createProjectForCompany(companyId: string, payload: any, u
 
     await assertBusinessModelEnabled(companyId, businessModelValue);
 
+    const sourceDocumentId = payload?.source_document_id ?? payload?.sourceDocumentId ?? null;
+    let sourceCustomerId: string | null = null;
+    if (sourceDocumentId) {
+        const { data: sourceQuotation, error: sourceQuotationError } = await supabaseAdmin
+            .from('documents')
+            .select('id, customer_id, document_type, status, is_deleted')
+            .eq('id', sourceDocumentId)
+            .eq('company_id', companyId)
+            .maybeSingle();
+        if (sourceQuotationError) throw sourceQuotationError;
+        if (!sourceQuotation || sourceQuotation.is_deleted) {
+            const error = new Error('Source quotation was not found for this company.') as Error & { statusCode?: number };
+            error.statusCode = 404;
+            throw error;
+        }
+        if (sourceQuotation.document_type !== 'Quotation') {
+            const error = new Error('Source document must be a quotation.') as Error & { statusCode?: number };
+            error.statusCode = 400;
+            throw error;
+        }
+        if (sourceQuotation.status !== 'Accepted') {
+            const error = new Error('Only accepted quotations can be linked to a project.') as Error & { statusCode?: number };
+            error.statusCode = 409;
+            throw error;
+        }
+        const requestedCustomerId = payload?.customer_id ?? payload?.customerId ?? null;
+        if (requestedCustomerId && sourceQuotation.customer_id && requestedCustomerId !== sourceQuotation.customer_id) {
+            const error = new Error('Project customer must match the source quotation customer.') as Error & { statusCode?: number };
+            error.statusCode = 400;
+            throw error;
+        }
+        sourceCustomerId = sourceQuotation.customer_id ?? null;
+    }
+
     const normalizedBusinessModel = businessModelValue;
     const cleanPayload = {
         ...payload,
         company_id: companyId,
         created_by: userId,
-        customer_id: payload?.customer_id ?? null,
-        source_document_id: payload?.source_document_id ?? null,
+        customer_id: payload?.customer_id ?? payload?.customerId ?? sourceCustomerId,
+        source_document_id: sourceDocumentId,
         project_type_id: payload?.project_type_id ?? null,
         project_type_snapshot: payload?.project_type_snapshot ?? null,
         business_model: isSupportedBusinessModel(normalizedBusinessModel) ? normalizedBusinessModel : null,

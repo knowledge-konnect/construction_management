@@ -149,10 +149,10 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                 </div>
 
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
-                    <a href="/quotations" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)]">
+                    <a href="/quotations" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
                         Open quotations
                     </a>
-                    <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)]">
+                    <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
                         Open booking receipts
                     </a>
                 </div>

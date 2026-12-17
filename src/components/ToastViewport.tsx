@@ -4,7 +4,7 @@ import { CheckCircle2, XCircle, Info, AlertTriangle, X } from 'lucide-react';
 const kindStyles: Record<string, string> = {
   success: 'bg-[var(--success-soft)] border-[var(--success-border)] text-[var(--success-fg)]',
   error: 'bg-[var(--danger-soft)] border-[var(--danger-border)] text-[var(--danger-fg)]',
-  info: 'bg-[var(--primary-soft)] border-[var(--info-border)] text-[var(--primary)]',
+  info: 'bg-[var(--info-soft)] border-[var(--info-border)] text-[var(--info-fg)]',
   warning: 'bg-[var(--warning-soft)] border-[var(--warning-border)] text-[var(--warning-fg)]',
 };
 

@@ -8,10 +8,10 @@ import { BUSINESS_MODEL_OPTIONS, calculateProjectedMargin } from '@/lib/business
 import { type FlatBilling } from '@/lib/flatBilling';
 import { type Quotation } from '@/lib/models';
 import { formatDate, formatINR } from '@/lib/utils';
-import { listDocuments } from '@/services/document.service';
+import { getDocument } from '@/services/document.service';
 import { listFlatBillings } from '@/services/flatBilling.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
-import { getProject, type ProjectRecord } from '@/services/project.service';
+import { getProject, updateProject, type ProjectRecord } from '@/services/project.service';
 import {
     cancelPurchaseOrder,
     createMaterialReceipt,
@@ -66,8 +66,10 @@ import {
     type ProjectUnitSummary,
 } from '@/services/projectUnit.service';
 import { getProjectFinancials } from '@/services/report.service';
-import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Link2, MessageCircle, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, CalendarClock, Eye, FileText, FolderKanban, Link2, MessageCircle, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+
+const PdfPreviewModal = lazy(() => import('@/components/quotation/PdfPreviewModal'));
 
 const stageStatuses: ProjectStageStatus[] = ['pending', 'in_progress', 'completed', 'on_hold', 'skipped'];
 const progressVisibilityStatuses: ProjectProgressVisibility[] = ['draft', 'published'];
@@ -393,14 +395,14 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
 
     return (
         <div className="space-y-6">
-            {error && <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var,--danger-fg)]">{error}</div>}
+            {error && <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">{error}</div>}
 
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {kpiCards.map((item) => (
                     <PremiumCard key={item.label} className="p-5">
                         <div className="flex items-start justify-between gap-3">
                             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">{item.label}</p>
-                            <span className="rounded-full border border-[var(--info-border)] bg-[var(--primary-soft)] px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-[var(--primary)]">
+                            <span className="rounded-full border border-[var(--info-border)] bg-[var(--info-soft)] px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-[var(--info-fg)]">
                                 {item.tone}
                             </span>
                         </div>
@@ -414,21 +416,21 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                     <div className="flex items-center justify-between gap-3">
                         <p className="text-base font-semibold text-[var(--text)]">Project progress</p>
                         {projectProgress.overallCompletion !== null ? (
-                            <span className="text-sm font-semibold text-[var(--primary)]">{projectProgress.overallCompletion}% complete</span>
+                            <span className="text-sm font-semibold text-[var(--info-fg)]">{projectProgress.overallCompletion}% complete</span>
                         ) : null}
                     </div>
                     <div className="mt-4 grid gap-3 sm:grid-cols-3">
                         <div>
                             <p className="text-xs text-[var(--text-muted)]">Completed</p>
-                            <p className="mt-1 text-xl font-semibold text-[var,--text)]">{projectProgress.completedStages}</p>
+                            <p className="mt-1 text-xl font-semibold text-[var(--text)]">{projectProgress.completedStages}</p>
                         </div>
                         <div>
                             <p className="text-xs text-[var(--text-muted)]">Current stage</p>
-                            <p className="mt-1 text-sm font-semibold text-[var,--text)]">{projectProgress.currentStage || 'Not started'}</p>
+                            <p className="mt-1 text-sm font-semibold text-[var(--text)]">{projectProgress.currentStage || 'Not started'}</p>
                         </div>
                         <div>
-                            <p className="text-xs text-[var,--text-muted)]">Expected completion</p>
-                            <p className="mt-1 text-sm font-semibold text-[var,--text)]">{projectProgress.expectedCompletionDate ? formatDate(projectProgress.expectedCompletionDate) : 'Pending'}</p>
+                            <p className="text-xs text-[var(--text-muted)]">Expected completion</p>
+                            <p className="mt-1 text-sm font-semibold text-[var(--text)]">{projectProgress.expectedCompletionDate ? formatDate(projectProgress.expectedCompletionDate) : 'Pending'}</p>
                         </div>
                     </div>
                 </PremiumCard>
@@ -449,14 +451,14 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
     );
 }
 
-export function ProjectExecutionPanel({ projectId }: { projectId: string }) {
+export function ProjectExecutionPanel({ projectId, onProjectUpdated }: { projectId: string; onProjectUpdated?: () => Promise<void> | void }) {
     return (
         <div className="space-y-4">
             <PremiumCard className="p-4">
                 <p className="text-base font-semibold text-[var(--text)]">Execution</p>
                 <p className="mt-1 text-sm text-[var(--text-muted)]">Track stages and site updates.</p>
             </PremiumCard>
-            <ProjectStagePanel projectId={projectId} />
+            <ProjectStagePanel projectId={projectId} onProjectUpdated={onProjectUpdated} />
             <ProjectProgressPanel projectId={projectId} />
         </div>
     );
@@ -577,7 +579,7 @@ export function ProjectFinancePanel({
                 </div>
 
                 {error && (
-                    <div role="alert" className="mt-4 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var,--danger-fg]">{error}</div>
+                    <div role="alert" className="mt-4 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">{error}</div>
                 )}
 
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -594,15 +596,15 @@ export function ProjectFinancePanel({
                     <div className="mt-4 grid gap-3 sm:grid-cols-3">
                         <div className="rounded-xl border border-[var(--border)] p-3">
                             <p className="text-xs font-semibold text-[var(--text-muted)]">Project receipts</p>
-                            <p className="mt-1 text-base font-semibold text-[var,--text)]">{loading ? '…' : formatINR(summary.projectReceiptCollections)}</p>
+                            <p className="mt-1 text-base font-semibold text-[var(--text)]">{loading ? '…' : formatINR(summary.projectReceiptCollections)}</p>
                         </div>
                         <div className="rounded-xl border border-[var(--border)] p-3">
                             <p className="text-xs font-semibold text-[var(--text-muted)]">Booking receipt paid</p>
-                            <p className="mt-1 text-base font-semibold text-[var,--text)]">{loading ? '…' : formatINR(summary.bookingReceiptCollections)}</p>
+                            <p className="mt-1 text-base font-semibold text-[var(--text)]">{loading ? '…' : formatINR(summary.bookingReceiptCollections)}</p>
                         </div>
                         <div className="rounded-xl border border-[var(--border)] p-3">
                             <p className="text-xs font-semibold text-[var(--text-muted)]">Booking due</p>
-                            <p className="mt-1 text-base font-semibold text-[var,--text)]">{loading ? '…' : formatINR(summary.bookingReceiptOutstanding)}</p>
+                            <p className="mt-1 text-base font-semibold text-[var(--text)]">{loading ? '…' : formatINR(summary.bookingReceiptOutstanding)}</p>
                         </div>
                     </div>
                 )}
@@ -656,7 +658,7 @@ export function ProjectFinancePanel({
                 <div className="mb-3 flex items-center justify-between gap-3">
                     <div>
                         <p className="text-sm font-semibold text-[var(--text)]">Customer receipts</p>
-                        <p className="mt-1 text-xs text-[var,--text-muted)]">Read-only view of customer payments received.</p>
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">Read-only view of customer payments received.</p>
                     </div>
                     <AppButton variant="secondary" onClick={onManageReceipts}><ArrowUpRight className="h-4 w-4" /> Open Receipts</AppButton>
                 </div>
@@ -665,7 +667,7 @@ export function ProjectFinancePanel({
 
             <PremiumCard className="p-4 sm:p-5">
                 <div className="mb-3 flex items-center justify-between gap-3">
-                    <div><p className="text-sm font-semibold text-[var,--text)]">Investors and contributions</p></div>
+                    <div><p className="text-sm font-semibold text-[var(--text)]">Investors and contributions</p></div>
                 </div>
                 <ProjectInvestorsPanel projectId={projectId} />
             </PremiumCard>
@@ -859,20 +861,20 @@ function ProjectUnitInventoryPanel({ projectId }: { projectId: string }) {
                             <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.registered} / {summary.total}</p>
                         </div>
                         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var,--text-muted)]">Builder share</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Builder share</p>
                             <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.builder}</p>
                         </div>
                         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var,--text-muted)]">Landowner share</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Landowner share</p>
                             <p className="mt-2 text-base font-semibold text-[var(--text]">{summary.landowner}</p>
                         </div>
-                        <div className="rounded-lg border border-[var,--border)] bg-[var(--surface-soft)] p-3">
+                        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
                             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Available</p>
-                            <p className="mt-2 text-base font-semibold text-[var,--text)]">{summary.available}</p>
+                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.available}</p>
                         </div>
-                        <div className="rounded-lg border border-[var,--border)] bg-[var(--surface-soft)] p-3">
+                        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
                             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Booked</p>
-                            <p className="mt-2 text-base font-semibold text-[var,--text)]">{summary.booked}</p>
+                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{summary.booked}</p>
                         </div>
                     </div>
                 ) : null}
@@ -1218,7 +1220,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
         await loadData();
     };
 
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var,--text-muted)]">Loading purchase orders and deliveries...</div>;
+    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading purchase orders and deliveries...</div>;
 
     return (
         <div className="space-y-4">
@@ -1258,15 +1260,15 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                     <div className="mt-3 grid gap-3 md:grid-cols-3">
                         <div className="rounded-lg border border-[var(--border)] bg-white p-3">
                             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Ordered</p>
-                            <p className="mt-2 text-base font-semibold text-[var,--text]">{formatINR(selectedPo.totalAmount)}</p>
+                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{formatINR(selectedPo.totalAmount)}</p>
                         </div>
                         <div className="rounded-lg border border-[var(--border)] bg-white p-3">
-                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var,--text-muted)]">Lines</p>
-                            <p className="mt-2 text-base font-semibold text-[var,--text]">{selectedPo.lineItems.length}</p>
+                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Lines</p>
+                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{selectedPo.lineItems.length}</p>
                         </div>
-                        <div className="rounded-lg border border-[var,--border)] bg-white p-3">
+                        <div className="rounded-lg border border-[var(--border)] bg-white p-3">
                             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Receipts</p>
-                            <p className="mt-2 text-base font-semibold text-[var,--text)]">{selectedPoReceipts.length}</p>
+                            <p className="mt-2 text-base font-semibold text-[var(--text)]">{selectedPoReceipts.length}</p>
                         </div>
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -1451,7 +1453,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
     );
 }
 
-export function ProjectStagePanel({ projectId }: { projectId: string }) {
+export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: string; onProjectUpdated?: () => Promise<void> | void }) {
     const [stages, setStages] = useState<ProjectStageRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
@@ -1537,6 +1539,12 @@ export function ProjectStagePanel({ projectId }: { projectId: string }) {
         push('success', editing ? 'Project stage updated successfully.' : 'Project stage created successfully.');
         setModalOpen(false);
         await loadStages();
+        if (editing && result.projectStatusSuggestion === 'completed' && window.confirm('All construction stages are completed or skipped and at least one is completed. Mark the project as Completed?')) {
+            const updatedProject = await updateProject(projectId, { status: 'completed' });
+            if (updatedProject) push('success', 'Project marked as completed.');
+            else push('error', 'Stages are complete, but the project status could not be updated.');
+        }
+        await onProjectUpdated?.();
     };
 
     const handleDelete = async () => {
@@ -1655,8 +1663,14 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
 
     const loadUpdates = async () => {
         setLoading(true);
-        setUpdates(await listProjectProgressUpdates(projectId));
-        setLoading(false);
+        try {
+            setUpdates(await listProjectProgressUpdates(projectId));
+        } catch (error) {
+            console.error('Failed to load site updates', error);
+            push('error', error instanceof Error ? error.message : 'Could not load site updates. Please try again.');
+        } finally {
+            setLoading(false);
+        }
     };
 
     useEffect(() => {
@@ -1716,31 +1730,31 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
             updateDate: form.updateDate || null,
         };
 
-        const result = editing
-            ? await updateProjectProgressUpdate(editing.id, payload)
-            : await createProjectProgressUpdate({ projectId, ...payload });
-        setSaving(false);
-
-        if (!result) {
-            push('error', editing ? 'Could not update this site update right now. Please try again.' : 'Could not create this site update right now. Please try again.');
-            return;
+        try {
+            const result = editing
+                ? await updateProjectProgressUpdate(editing.id, payload)
+                : await createProjectProgressUpdate({ projectId, ...payload });
+            if (!result) throw new Error(editing ? 'Could not update this site update. Please try again.' : 'Could not create this site update. Please try again.');
+            push('success', editing ? 'Site update saved successfully.' : 'Site update created successfully.');
+            setModalOpen(false);
+            await loadUpdates();
+        } catch (error) {
+            push('error', error instanceof Error ? error.message : 'Could not save this site update. Please try again.');
+        } finally {
+            setSaving(false);
         }
-
-        push('success', editing ? 'Site update saved successfully.' : 'Site update created successfully.');
-        setModalOpen(false);
-        await loadUpdates();
     };
 
     const handleDelete = async () => {
         if (!deleteId) return;
-        const ok = await deleteProjectProgressUpdate(deleteId);
-        setDeleteId(null);
-        if (!ok) {
-            push('error', 'Could not delete this site update right now. Please try again.');
-            return;
+        try {
+            await deleteProjectProgressUpdate(deleteId);
+            setDeleteId(null);
+            push('success', 'Site update deleted successfully.');
+            await loadUpdates();
+        } catch (error) {
+            push('error', error instanceof Error ? error.message : 'Could not delete this site update. Please try again.');
         }
-        push('success', 'Site update deleted successfully.');
-        await loadUpdates();
     };
 
     if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading site updates...</div>;
@@ -1793,7 +1807,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                             </Field>
                             <Field label="Visibility">
                                 <select className={inputClass} value={form.visibilityStatus} onChange={(event) => setForm((prev) => ({ ...prev, visibilityStatus: event.target.value as ProjectProgressVisibility }))}>
-                                    {progressVisibilityStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                                    {progressVisibilityStatuses.map((status) => <option key={status} value={status}>{status === 'draft' ? 'Draft — internal, still being prepared' : 'Published — visible to project viewers'}</option>)}
                                 </select>
                             </Field>
                             <Field label="Update date">
@@ -1803,6 +1817,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                                 <textarea className={`${inputClass} min-h-[96px]`} value={form.description} onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} />
                             </Field>
                         </div>
+                        <p className="-mt-2 text-xs text-[var(--text-muted)]">Draft updates stay internal. Published updates are visible to project viewers. Project status changes when stage work starts.</p>
 
                         <div className="flex justify-end gap-2 pt-1">
                             <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>
@@ -2095,7 +2110,7 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
         await loadReceipts();
     };
 
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var,--text-muted)]">Loading payments received...</div>;
+    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading payments received...</div>;
 
     const receiptActionsColumn: Column<ProjectReceiptRecord> = {
         key: 'actions',
@@ -2191,7 +2206,8 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
 
 export function ProjectAttachmentsPanel({ projectId, canManage, project }: { projectId: string; canManage: boolean; project: ProjectRecord }) {
     const [items, setItems] = useState<ProjectAttachmentRecord[]>([]);
-    const [quotations, setQuotations] = useState<Quotation[]>([]);
+    const [sourceQuotation, setSourceQuotation] = useState<Quotation | null>(null);
+    const [previewQuotation, setPreviewQuotation] = useState<Quotation | null>(null);
     const [bookingReceipts, setBookingReceipts] = useState<FlatBilling[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
@@ -2203,20 +2219,20 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
 
     const loadAttachments = async () => {
         setLoading(true);
-        const [attachments, quotationRows, bookingRows] = await Promise.all([
+        const [attachments, quotation, bookingRows] = await Promise.all([
             listProjectAttachments(projectId),
-            company?.companyId ? listDocuments(company.companyId) : Promise.resolve([]),
+            company?.companyId && project.sourceDocumentId ? getDocument(project.sourceDocumentId, company.companyId) : Promise.resolve(null),
             company?.companyId ? listFlatBillings(company.companyId) : Promise.resolve([]),
         ]);
         setItems(attachments);
-        setQuotations(quotationRows);
+        setSourceQuotation(quotation);
         setBookingReceipts(bookingRows);
         setLoading(false);
     };
 
     useEffect(() => {
         void loadAttachments();
-    }, [projectId]);
+    }, [projectId, project.sourceDocumentId, company?.companyId]);
 
     const handleCreate = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -2258,11 +2274,6 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
         await loadAttachments();
     };
 
-    const normalizedProjectName = project.name.trim().toLowerCase();
-    const linkedQuotations = quotations
-        .filter((row) => row.project?.name?.trim().toLowerCase() === normalizedProjectName)
-        .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime());
-
     const isAttachmentInCategory = (item: ProjectAttachmentRecord, category: 'quotation' | 'booking' | 'agreement' | 'other') => {
         const text = `${item.originalFilename || ''} ${item.storagePath || ''}`.toLowerCase();
         const isQuotation = text.includes('quotation') || text.includes('quote');
@@ -2281,7 +2292,7 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
     const recentBookingReceipts = [...bookingReceipts]
         .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime())
         .slice(0, 5);
-    const quotationCount = linkedQuotations.length + quotationAttachments.length;
+    const quotationCount = (sourceQuotation ? 1 : 0) + quotationAttachments.length;
     const bookingCount = recentBookingReceipts.length + bookingAttachments.length;
     const agreementCount = agreementAttachments.length;
     const otherCount = otherAttachments.length;
@@ -2311,7 +2322,7 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
         );
     };
 
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var,--text-muted)]">Loading documents...</div>;
+    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading documents...</div>;
 
     return (
         <>
@@ -2325,34 +2336,36 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                 </div>
 
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
-                    <a href="/quotations" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)]">
+                    <a href="/quotations" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
                         Open quotations
                     </a>
-                    <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var,--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary)] hover:bg-[var(--primary-soft)]">
+                    <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
                         Open booking receipts
                     </a>
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var,--text-secondary)]">
-                    <p className="font-medium">Linked quotations</p>
-                    {linkedQuotations.length === 0 ? (
-                        <p className="mt-2 text-sm text-[var(--text-muted)]">No linked quotations yet.</p>
-                    ) : (
-                        <div className="mt-2 space-y-1">
-                            {linkedQuotations.slice(0, 5).map((quote) => (
-                                <div key={quote.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm">
-                                    <div>
-                                        <p className="font-medium text-[var(--text)]">{quote.quotationNumber || 'Quotation'}</p>
-                                        <p className="text-xs text-[var(--text-muted)]">{quote.updatedAt ? formatDate(quote.updatedAt) : 'Recent'}</p>
-                                    </div>
-                                    <span className="text-xs font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">{quote.status}</span>
-                                </div>
-                            ))}
+                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
+                    <p className="font-medium">Source quotation</p>
+                    {sourceQuotation ? (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-white px-3 py-3">
+                            <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                                <p><span className="text-[var(--text-muted)]">Quotation:</span> <span className="font-medium text-[var(--text)]">{sourceQuotation.quotationNumber || 'Quotation'}</span></p>
+                                <p><span className="text-[var(--text-muted)]">Date:</span> <span className="text-[var(--text)]">{sourceQuotation.quotationDate ? formatDate(sourceQuotation.quotationDate) : '—'}</span></p>
+                                <p><span className="text-[var(--text-muted)]">Amount:</span> <span className="font-medium text-[var(--text)]">{formatINR(sourceQuotation.grandTotal)}</span></p>
+                                <p><span className="text-[var(--text-muted)]">Status:</span> <span className="font-medium uppercase text-[var(--text)]">{sourceQuotation.status}</span></p>
+                            </div>
+                            <AppButton variant="secondary" onClick={() => setPreviewQuotation(sourceQuotation)}>
+                                <Eye className="h-4 w-4" /> View PDF
+                            </AppButton>
                         </div>
+                    ) : project.sourceDocumentId ? (
+                        <p className="mt-2 text-sm text-[var(--text-muted)]">The linked quotation could not be loaded.</p>
+                    ) : (
+                        <p className="mt-2 text-sm text-[var(--text-muted)]">No source quotation linked to this project.</p>
                     )}
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var,--text-secondary)]">
+                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
                     <p className="font-medium">Recent booking receipts</p>
                     {recentBookingReceipts.length === 0 ? (
                         <p className="mt-2 text-sm text-[var(--text-muted)]">No recent booking receipts.</p>
@@ -2364,26 +2377,26 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                                         <p className="font-medium text-[var(--text)]">{receipt.receiptNumber || 'Receipt'}</p>
                                         <p className="text-xs text-[var(--text-muted)]">{receipt.updatedAt ? formatDate(receipt.updatedAt) : 'Recent'}</p>
                                     </div>
-                                    <span className="text-xs text-[var,--text-muted)]">{receipt.buyerName || 'Buyer pending'}</span>
+                                    <span className="text-xs text-[var(--text-muted)]">{receipt.buyerName || 'Buyer pending'}</span>
                                 </div>
                             ))}
                         </div>
                     )}
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var,--text-secondary)]">
+                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
                     <p className="font-medium">Agreements</p>
                     {project.businessModel === 'property_development' && project.developmentArrangement === 'joint_development' ? (
                         <div className="mt-2 grid gap-3 md:grid-cols-2">
                             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
                                 <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA reference</p>
-                                <p className="mt-1 text-sm text-[var,--text]">{project.jdaAgreementReference || 'N/A'}</p>
+                                <p className="mt-1 text-sm text-[var(--text)]">{project.jdaAgreementReference || 'N/A'}</p>
                             </div>
                             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var,--text-muted)]">JDA date</p>
-                                <p className="mt-1 text-sm text-[var,--text]">{project.jdaAgreementDate ? formatDate(project.jdaAgreementDate) : 'N/A'}</p>
+                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA date</p>
+                                <p className="mt-1 text-sm text-[var(--text)]">{project.jdaAgreementDate ? formatDate(project.jdaAgreementDate) : 'N/A'}</p>
                             </div>
-                            <div className="rounded-xl border border-[var,--surface-soft)] px-3 py-2.5 md:col-span-2">
+                            <div className="rounded-xl border border-[var(--surface-soft)] px-3 py-2.5 md:col-span-2">
                                 <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA document</p>
                                 {project.jdaAgreementDocumentUrl ? (
                                     <a href={project.jdaAgreementDocumentUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-[var(--primary)] hover:underline">
@@ -2391,7 +2404,7 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                                         <Link2 className="h-3.5 w-3.5" />
                                     </a>
                                 ) : (
-                                    <p className="mt-1 text-sm text-[var,--text]">N/A</p>
+                                    <p className="mt-1 text-sm text-[var(--text)]">N/A</p>
                                 )}
                             </div>
                         </div>
@@ -2400,7 +2413,7 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                     )}
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var,--text-secondary)]">
+                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
                     <p className="font-medium">Other attachments</p>
                     {renderAttachmentRows(otherAttachments, 'No other attachments yet.')}
                 </div>
@@ -2432,6 +2445,12 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                     </form>
                 </Modal>
             )}
+
+            {previewQuotation && company?.settings ? (
+                <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 text-sm text-white">Loading PDF preview…</div>}>
+                    <PdfPreviewModal quotation={previewQuotation} settings={company.settings} onClose={() => setPreviewQuotation(null)} />
+                </Suspense>
+            ) : null}
 
             <ConfirmDialog
                 open={!!deleteId}
@@ -2523,7 +2542,7 @@ export function ProjectClientAccessPanel({ projectId }: { projectId: string }) {
         await loadAccess();
     };
 
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var,--text-muted)]">Loading client access...</div>;
+    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading client access...</div>;
 
     return (
         <>
@@ -2576,11 +2595,11 @@ export function ProjectClientAccessPanel({ projectId }: { projectId: string }) {
                             </select>
                         </Field>
 
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var,--text-secondary)]">
+                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-secondary)]">
                             <span className="font-medium">Email:</span> {selectedContactEmail || 'No customer selected'}
                         </div>
 
-                        <div className="rounded-xl border border-[var,--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-fg)]">
+                        <div className="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-fg)]">
                             The customer must already have an application account. If not, invite or create the user account first.
                         </div>
 

@@ -1,9 +1,10 @@
-﻿import { useBuilder } from '@/context/BuilderContext';
-import { SectionCard, TextArea, TextInput } from '@/components/ui/Form';
-import { Plus, Trash2, ChevronUp, ChevronDown } from 'lucide-react';
-import { v4 as uuid } from 'uuid';
+import { AppButton } from '@/components/ui/DesignSystem';
+import { Field, SectionCard, TextArea, TextInput } from '@/components/ui/Form';
+import { useBuilder } from '@/context/BuilderContext';
+import { EXCLUSION_SUGGESTIONS, INCLUSION_SUGGESTIONS } from '@/lib/constants';
 import type { Specification } from '@/lib/models';
-import { INCLUSION_SUGGESTIONS, EXCLUSION_SUGGESTIONS } from '@/lib/constants';
+import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
+import { v4 as uuid } from 'uuid';
 
 export default function SpecificationsStep() {
   const { quotation, setQuotation } = useBuilder();
@@ -33,22 +34,32 @@ export default function SpecificationsStep() {
   return (
     <div className="space-y-6">
       <SectionCard title="Material & Work Specifications" description="Describe the quality and materials included."
-        actions={<button onClick={addSpec} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-[var(--primary)] hover:bg-[var(--primary-hover)] rounded-lg"><Plus className="w-4 h-4" /> Add</button>}>
+        actions={<AppButton onClick={addSpec} className="!min-h-9 !py-1.5"><Plus className="w-4 h-4" /> Add specification</AppButton>}>
         {quotation.specifications.length === 0 ? (
-          <div className="text-center py-8 text-[var(--text-muted)] text-sm border-2 border-dashed border-[var(--border)] rounded-lg">No specifications added yet.</div>
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-alt)] px-4 py-6 text-center">
+            <p className="text-sm text-[var(--text-secondary)]">No specifications added yet.</p>
+            <AppButton variant="outline" onClick={addSpec} className="!min-h-9 !py-1.5"><Plus className="h-4 w-4" /> Add specification</AppButton>
+          </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {quotation.specifications.map((spec, idx) => (
-              <div key={spec.id} className="border border-[var(--border)] rounded-lg p-3">
-                <div className="flex items-start gap-2 mb-2">
-                  <div className="flex flex-col gap-0.5">
-                    <button onClick={() => moveSpec(spec.id, -1)} disabled={idx === 0} aria-label="Move specification up" className="p-0.5 text-slate-400 disabled:opacity-30"><ChevronUp className="w-4 h-4" /></button>
-                    <button onClick={() => moveSpec(spec.id, 1)} disabled={idx === quotation.specifications.length - 1} aria-label="Move specification down" className="p-0.5 text-slate-400 disabled:opacity-30"><ChevronDown className="w-4 h-4" /></button>
+              <div key={spec.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] p-3 sm:p-4">
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <p className="text-xs font-semibold text-[var(--text-secondary)]">Specification {idx + 1}</p>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => moveSpec(spec.id, -1)} disabled={idx === 0} aria-label={`Move specification ${idx + 1} up`} className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)] disabled:cursor-not-allowed disabled:opacity-30"><ChevronUp className="h-4 w-4" /></button>
+                    <button type="button" onClick={() => moveSpec(spec.id, 1)} disabled={idx === quotation.specifications.length - 1} aria-label={`Move specification ${idx + 1} down`} className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--surface)] disabled:cursor-not-allowed disabled:opacity-30"><ChevronDown className="h-4 w-4" /></button>
+                    <button type="button" onClick={() => deleteSpec(spec.id)} aria-label={`Delete specification ${idx + 1}`} className="rounded-md p-1.5 text-[var(--danger)] hover:bg-[var(--danger-soft)]"><Trash2 className="h-4 w-4" /></button>
                   </div>
-                  <TextInput value={spec.title} onChange={(e) => updateSpec(spec.id, { title: e.target.value })} placeholder="Title (e.g. Structural System)" className="flex-1" />
-                  <button onClick={() => deleteSpec(spec.id)} aria-label="Delete specification" className="p-2 text-[var(--danger)] hover:bg-[var(--danger-soft)] rounded"><Trash2 className="w-4 h-4" /></button>
                 </div>
-                <TextArea rows={2} value={spec.description} onChange={(e) => updateSpec(spec.id, { description: e.target.value })} placeholder="Description (e.g. RCC framed structure as per approved drawings.)" />
+                <div className="space-y-3">
+                  <Field label="Title">
+                    <TextInput value={spec.title} onChange={(e) => updateSpec(spec.id, { title: e.target.value })} placeholder="e.g. Structural system" />
+                  </Field>
+                  <Field label="Description">
+                    <TextArea rows={2} value={spec.description} onChange={(e) => updateSpec(spec.id, { description: e.target.value })} placeholder="e.g. RCC framed structure as per approved drawings." className="min-h-[72px] resize-y" />
+                  </Field>
+                </div>
               </div>
             ))}
           </div>
@@ -58,7 +69,7 @@ export default function SpecificationsStep() {
       <SectionCard title="Inclusions" description="Select what is included in this quotation.">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
           {INCLUSION_SUGGESTIONS.map((s) => (
-            <label key={s} className="flex items-center gap-2 p-2 border border-[var(--border)] rounded-lg hover:bg-[var(--surface-soft)] cursor-pointer">
+            <label key={s} className="flex items-center gap-2 px-2.5 py-1.5 border border-[var(--border)] rounded-lg hover:bg-[var(--surface-soft)] cursor-pointer">
               <input type="checkbox" checked={quotation.inclusions.includes(s)} onChange={() => toggleInclusion(s)} className="w-4 h-4 rounded border-[var(--border-strong)] text-[var(--primary)] focus:ring-[var(--primary)]" />
               <span className="text-sm text-[var(--text-secondary)]">{s}</span>
             </label>
@@ -69,7 +80,7 @@ export default function SpecificationsStep() {
       <SectionCard title="Exclusions" description="Select what is excluded from this quotation.">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
           {EXCLUSION_SUGGESTIONS.map((s) => (
-            <label key={s} className="flex items-center gap-2 p-2 border border-[var(--border)] rounded-lg hover:bg-[var(--surface-soft)] cursor-pointer">
+            <label key={s} className="flex items-center gap-2 px-2.5 py-1.5 border border-[var(--border)] rounded-lg hover:bg-[var(--surface-soft)] cursor-pointer">
               <input type="checkbox" checked={quotation.exclusions.includes(s)} onChange={() => toggleExclusion(s)} className="w-4 h-4 rounded border-[var(--border-strong)] text-[var(--primary)] focus:ring-[var(--primary)]" />
               <span className="text-sm text-[var(--text-secondary)]">{s}</span>
             </label>

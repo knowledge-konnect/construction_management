@@ -155,9 +155,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       const label = isIdSegment(segment)
         ? 'Details'
         : segment === 'new'
-          ? 'Create Project'
+          ? current.startsWith('/quotations') ? 'New Quotation' : 'Create Project'
           : segment === 'edit'
-            ? 'Edit Project'
+            ? current.startsWith('/quotations') ? 'Edit Quotation' : 'Edit Project'
             : routeLabels[current] ?? segment.replace(/-/g, ' ');
 
       output.push({ label: label.charAt(0).toUpperCase() + label.slice(1), to: current });
@@ -182,7 +182,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const avatarColor = getAvatarColor(user?.id ?? user?.userName);
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[#F5F7FC] text-[var(--text)]">
+    <div className="min-h-screen overflow-x-hidden bg-[#FAF8F4] text-[var(--text)]">
       <aside
         className={`fixed inset-y-0 left-0 z-40 hidden h-screen transition-[width] duration-300 ease-out lg:flex ${desktopCollapsed ? 'w-[72px]' : 'w-[260px]'}`}
       >
@@ -200,7 +200,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
-          <div className="absolute inset-0 bg-[#0E1624]/50" onClick={() => setMobileOpen(false)} />
+          <div className="absolute inset-0 bg-[#172127]/50" onClick={() => setMobileOpen(false)} />
           <aside className="absolute inset-y-0 left-0 w-[85vw] max-w-[320px] shadow-2xl shadow-slate-900/10">
             <Sidebar
               collapsed={false}
@@ -223,7 +223,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               ref={menuButtonRef}
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-white text-[var(--text)] shadow-sm transition-colors hover:border-[#CBD5E1] hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] lg:hidden"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-white text-[var(--text)] shadow-sm transition-colors hover:border-[#D8D2C4] hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] lg:hidden"
               aria-label="Open menu"
               aria-expanded={mobileOpen}
             >

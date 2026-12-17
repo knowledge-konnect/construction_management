@@ -1,12 +1,122 @@
 import BrandLogo from '@/components/BrandLogo';
-import { AppButton, StatCard } from '@/components/ui/DesignSystem';
-import { MaskedPrice } from '@/components/ui/MaskedPrice';
+import { AppButton } from '@/components/ui/DesignSystem';
 import {
-  ArrowRight, BarChart3, CalendarClock, Check, CheckCircle2, ChevronDown, FileText, FolderKanban,
-  IndianRupee, LayoutDashboard, ListChecks, Menu, PiggyBank, ReceiptText, Settings, Truck, UserCheck, Users, WalletCards, X,
+  ArrowRight, BarChart3, BellRing, Building2,
+  Check, CheckCircle2, ChevronDown,
+  FileText, Files, FolderKanban, HardHat, Home,
+  IndianRupee, Mail, MapPin, Menu, MessageCircle, PackageCheck, ReceiptText,
+  ShieldCheck, Truck, X
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+
+/* ------------------------------ Contact ------------------------------ */
+/* TODO: replace these placeholders with your real details before shipping. */
+
+const contact = {
+  email: 'support@yourdomain.com',
+  whatsapp: '91XXXXXXXXXX', // digits only, with country code
+  location: 'Visakhapatnam, Andhra Pradesh, India',
+};
+
+/* --------------------- Shared gradient + type styles --------------------- */
+/* Everything is scoped under .bd-landing so nothing leaks into the app.      */
+
+const landingStyles = `
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap');
+
+.bd-landing .bd-head { font-family: 'Manrope', var(--font-sans, ui-sans-serif), system-ui, sans-serif; }
+
+/* Headline gradients */
+/* background-clip:text only paints inside the element box, so a tight line-height
+   cuts off descenders (the "g" in "Manage"). Padding extends the painted box and
+   the equal negative margin keeps the visual spacing unchanged. */
+.bd-landing .bd-text-fade,
+.bd-landing .bd-text-gold {
+  padding-bottom: 0.18em;
+  margin-bottom: -0.18em;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.bd-landing .bd-text-fade {
+  background-image: linear-gradient(180deg, var(--text) 0%, #5B4A2C 100%);
+}
+.bd-landing .bd-text-gold {
+  background-image: linear-gradient(180deg, #A27B42 0%, #7A5C2E 100%);
+}
+
+/* Buttons */
+.bd-landing .bd-btn-gold {
+  background-image: linear-gradient(180deg, #946F3A 0%, #7A5C2E 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 10px 24px rgba(140,107,56,.28);
+}
+.bd-landing .bd-btn-gold:hover { filter: brightness(1.06); }
+.bd-landing .bd-btn-ghost:hover { background-color: var(--primary-soft) !important; }
+
+/* Page + section washes */
+.bd-landing .bd-hero-wash {
+  background:
+    radial-gradient(60rem 28rem at 0% 0%, rgba(176,138,78,.22), transparent 60%),
+    radial-gradient(60rem 28rem at 100% 0%, rgba(176,138,78,.18), transparent 60%),
+    linear-gradient(180deg, #F3EBDD 0%, #F7F2E8 55%, #FFFFFF 100%);
+}
+.bd-landing .bd-grid-fade {
+  -webkit-mask-image: radial-gradient(ellipse at top, #000 30%, transparent 75%);
+  mask-image: radial-gradient(ellipse at top, #000 30%, transparent 75%);
+}
+/* Solid tinted band: crisp edges between sections */
+.bd-landing .bd-band {
+  background: var(--surface-soft);
+  border-block: 1px solid var(--border);
+}
+
+/* Cards, tiles, steps */
+.bd-landing .bd-ring-card {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(180deg, var(--primary-soft) 0%, #FFFFFF 45%) padding-box,
+    linear-gradient(180deg, #B8935A 0%, #E9DCC0 100%) border-box;
+  box-shadow: 0 0 0 6px rgba(140,107,56,.09), 0 28px 56px rgba(140,107,56,.20);
+}
+.bd-landing .bd-tile {
+  background: linear-gradient(180deg, #FFFFFF 0%, var(--primary-soft) 100%);
+  border: 1px solid rgba(140,107,56,.2);
+}
+.bd-landing .bd-step {
+  background: linear-gradient(180deg, #FFFFFF 0%, var(--primary-soft) 100%);
+}
+.bd-landing .bd-cta-card {
+  background: linear-gradient(135deg, #EFE3CC 0%, var(--primary-soft) 45%, var(--surface-soft) 100%);
+}
+
+/* Hover lift for cards */
+.bd-landing .bd-card-hover {
+  transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease;
+}
+@media (hover: hover) {
+  .bd-landing .bd-card-hover:hover {
+    transform: translateY(-4px);
+    border-color: rgba(140,107,56,.45);
+    box-shadow: 0 16px 36px rgba(30,42,50,.08);
+  }
+}
+
+/* Scroll reveal (applied to wrappers, never to elements that also use bd-card-hover) */
+.bd-landing [data-reveal] {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity .6s ease, transform .6s ease;
+}
+.bd-landing [data-reveal].is-visible { opacity: 1; transform: none; }
+
+/* Accessibility */
+.bd-landing :focus-visible { outline: 2px solid #8C6B38; outline-offset: 3px; border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .bd-landing .bd-rise { animation: none !important; opacity: 1 !important; transform: none !important; }
+  .bd-landing .animate-ping { animation: none !important; }
+  .bd-landing [data-reveal] { opacity: 1 !important; transform: none !important; transition: none !important; }
+  .bd-landing .bd-card-hover:hover { transform: none; }
+}
+`;
 
 /* ------------------------------ Content ------------------------------ */
 
@@ -17,23 +127,14 @@ const navItems = [
   { label: 'FAQ', href: '#faq' },
 ];
 
-const features = [
-  { icon: FolderKanban, title: 'Project Management', description: 'Create and organize projects from quotation flow or direct entry, then monitor progress across active jobs.' },
-  { icon: FileText, title: 'Quotations and BOQ', description: 'Prepare itemized quotations with scope, rates, and structured BOQ-style details for customer-ready documents.' },
-  { icon: ReceiptText, title: 'Booking Receipts', description: 'Generate and manage booking receipt workflows for apartment-style bookings with payment stage tracking.' },
-  { icon: Users, title: 'Customer and Supplier Management', description: 'Maintain customer and supplier records once, then use them across quotations, projects, receipts, and payments.' },
-  { icon: PiggyBank, title: 'Investor Management', description: 'Track investor records and contributions with visibility through dedicated investor and reporting views.' },
-  { icon: WalletCards, title: 'Expenses and Payments', description: 'Record project expenses, customer receipts, and supplier payments to keep balances and obligations visible.' },
-  { icon: Truck, title: 'Purchase Orders and Materials', description: 'Raise purchase orders against a project and record material receipts so received quantities stay visible.' },
-  { icon: ListChecks, title: 'Stages and Progress Tracking', description: 'Break each project into stages and update progress as work moves, so the current status is always clear.' },
-  { icon: UserCheck, title: 'Customer and Investor Access', description: 'Give customers and investors their own view of the projects they are linked to, managed by your owners and admins.' },
-];
+const heroBenefits = ['Convert approved quotations into projects', 'Track project expenses and supplier balances', 'Separate views for owners, staff, customers, and investors'];
 
-const businessTypes = [
-  { title: 'Individual House Contractors', workflow: 'Create quotation, convert to project, track expenses and customer receipts, then review outstanding balances.' },
-  { title: 'Apartment Developers', workflow: 'Manage project-level planning and use booking receipt workflows for unit bookings and payment stage tracking.' },
-  { title: 'Civil Contractors', workflow: 'Handle multiple site projects, maintain supplier and material records, and monitor expense-heavy execution cycles.' },
-  { title: 'Material Suppliers', workflow: 'Track customer-facing quotation and receipt activity, maintain party records, and review payment collections clearly.' },
+const workflowSteps = [
+  { label: 'Quotation' },
+  { label: 'Project' },
+  { label: 'Expenses' },
+  { label: 'Collections' },
+  { label: 'Reports' },
 ];
 
 const steps = [
@@ -43,205 +144,252 @@ const steps = [
   { step: '04', title: 'Review financial reports and outstanding balances', description: 'Use dashboard and reports to review collections, expenses, and unpaid balances for informed decisions.' },
 ];
 
-const financeBlindSpots = [
-  'Customer receipt status not centralized',
-  'Project expense entries spread across files',
-  'Supplier outstanding dues missed',
-  'Investor contribution tracking fragmented',
-];
-
-const financeSolutions = [
-  'Customer payments received and pending balance visibility',
-  'Project expenses recorded against active jobs',
-  'Supplier payments and outstanding balances in one view',
-  'Investor contributions and project financial performance in reports',
-];
-
 const freePlanFeatures = [
-  'Up to 3 quotations per month',
-  'Essential quotation creation and calculations',
-  'Customer and quotation management',
-  'Standard quotation documents',
+  '1 company',
+  '3 quotations per month',
+  '1–2 users',
+  '2 active projects',
+  'Essential projects and financial tracking',
 ];
 
-const proPlanFeatures = [
-  'Unlimited quotation usage once your paid plan is active',
-  'Project management and progress tracking',
-  'Expense and supplier payment tracking',
-  'Purchase orders and material receipt tracking',
-  'Customer receipt and payment tracking',
-  'Financial reports and outstanding-balance visibility',
-  'Company branding and document support in the app',
+const paidPlans = [
+  {
+    name: 'Builder',
+    audience: 'For individual builders and small contractors',
+    monthlyPrice: '₹499',
+    annualPrice: '₹4,999',
+    annualEquivalent: '₹417/month',
+    recommended: true,
+    features: [
+      'Unlimited quotations',
+      '10 active projects',
+      '3 team users',
+      'Project stages and documents',
+      'Purchase orders and material receipts',
+      'Invoices and receipt allocation',
+      'Supplier due tracking',
+      'Project and company reports',
+    ],
+  },
+  {
+    name: 'Construction Team',
+    audience: 'For builders with office staff and site teams',
+    monthlyPrice: '₹999',
+    annualPrice: '₹9,999',
+    annualEquivalent: '₹833/month',
+    recommended: false,
+    features: [
+      'Unlimited projects and quotations',
+      '8 team users',
+      'Customer and investor project access',
+      'Team and access controls',
+      'Advanced project and financial reports',
+      'Priority support',
+    ],
+  },
 ];
 
 const faqs = [
-  { question: 'Which construction businesses can use BuilderDocs?', answer: 'BuilderDocs is built for individual house contractors, apartment developers, civil contractors, and teams that need centralized quotation, project, and finance tracking.' },
-  { question: 'Can I track project expenses and payments?', answer: 'Yes. BuilderDocs supports project expense tracking, customer payment receipts, supplier payments, purchase orders with material receipts, and outstanding-balance visibility.' },
-  { question: 'Can my customers or investors see their projects?', answer: 'Yes. Owners and admins can give customers and investors access to the projects they are linked to, and remove that access at any time.' },
-  { question: 'When will paid plans be available?', answer: 'Paid plans are coming soon and pricing will be shared on this page. The free plan is available now and includes up to 3 quotations a month.' },
-  { question: 'Can I manage apartment bookings?', answer: 'Yes. The application includes booking receipt workflows with booking IDs, staged payments, and receipt documents.' },
-  { question: 'Can I migrate existing data?', answer: 'There is no one-click migration wizard in the current app. Existing records can be moved in using your current process and then managed in BuilderDocs.' },
-  { question: 'Is my company data secure?', answer: 'BuilderDocs keeps company data scoped by organization and user access through the existing authentication and company access controls.' },
+  { question: 'Which construction businesses can use BuilderDocs?', answer: 'BuilderDocs is built for individual house contractors, apartment developers, civil contractors, and small construction teams.' },
+  { question: 'Can I convert a quotation into a project?', answer: 'Yes. An accepted quotation can be used to create a project with stages ready for execution tracking.' },
+  { question: 'Can I track project costs and payments?', answer: 'Yes. You can record project expenses, supplier bills and payments, customer receipts, invoices, and outstanding balances.' },
+  { question: 'Can customers or investors see project information?', answer: 'Yes. Project owners can share project-scoped access with accepted customers and active investors, subject to available visibility controls.' },
+  { question: 'Can I manage apartment bookings?', answer: 'Yes. BuilderDocs supports property-development project units and booking receipt workflows, including agreement values and outstanding balances.' },
+  { question: 'What does the free plan include?', answer: 'The free plan includes one company, up to three quotations per month, up to two users, and up to two active projects.' },
+  { question: 'Are paid plans available now?', answer: 'Paid plans are not available for purchase yet. Join the waitlist and we will let you know when billing opens.' },
+  { question: 'Can I migrate existing data?', answer: 'There is no one-click migration wizard currently. Existing records can be entered through the project, quotation, finance, and contact workflows.' },
 ];
 
-const heroBenefits = ['Free plan', 'No credit card required', 'Quick setup'];
-
-/* Static, read-only preview. All figures are illustrative sample data and are
-   not connected to any real company, API, or financial calculation. */
-const previewNav = [
-  { label: 'Dashboard', icon: LayoutDashboard, active: true },
-  { label: 'Projects', icon: FolderKanban },
-  { label: 'Quotations', icon: FileText },
-  { label: 'Finance', icon: IndianRupee },
-  { label: 'Expenses', icon: WalletCards },
-  { label: 'Booking Receipts', icon: ReceiptText },
-  { label: 'Reports', icon: BarChart3 },
-  { label: 'Settings', icon: Settings },
+const solutionPoints = [
+  { title: 'Turn quotations into projects', description: 'Convert approved quotations into projects with stages ready to track.' },
+  { title: 'Record every expense and payment', description: 'Log project costs, supplier bills, customer receipts, and payment activity.' },
+  { title: 'Order and receive materials', description: 'Raise purchase orders and record accepted or rejected material quantities.' },
+  { title: 'Share the right project view', description: 'Give customers and investors project-scoped access without exposing unrelated work.' },
 ];
 
-const previewMetrics = [
-  { label: 'Projects', value: '24', icon: FolderKanban, tone: 'bg-[var(--primary-soft)] text-[var(--primary)]' },
-  { label: 'Active', value: '18', icon: CalendarClock, tone: 'bg-[var(--primary-soft)] text-[var(--primary)]' },
-  { label: 'Contract value', value: '₹48.2L', icon: IndianRupee, tone: 'bg-[var(--success-soft)] text-[var(--success)]' },
-  { label: 'Supplier cost', value: '₹21.6L', icon: WalletCards, tone: 'bg-[var(--success-soft)] text-[var(--success)]' },
+const features = [
+  { icon: FolderKanban, title: 'Projects and stages', description: 'Create projects, track stage progress, planned dates, progress updates, documents, and project status.' },
+  { icon: FileText, title: 'Quotations and invoices', description: 'Create itemized BOQ quotations, generate PDFs, manage taxes and discounts, issue invoices, and allocate receipts.' },
+  { icon: ReceiptText, title: 'Expenses and payments', description: 'Record project expenses, supplier bills, payment history, customer receipts, and supplier dues.' },
+  { icon: PackageCheck, title: 'Purchasing and materials', description: 'Create project purchase orders and track ordered, received, accepted, and rejected material quantities.' },
+  { icon: BarChart3, title: 'Dashboards and reports', description: 'Review project value, billed amounts, collections, expenses, supplier dues, budgets, and financial reports.' },
+  { icon: ShieldCheck, title: 'Customer and investor access', description: 'Share the correct project information with accepted customers and active investors.' },
 ];
 
-const previewProjects = [
-  { name: 'Green Valley Residency', progress: 72, status: 'In progress' },
-  { name: 'City Plaza Commercial', progress: 48, status: 'In progress' },
-  { name: 'Lakeview Villas', progress: 100, status: 'Completed' },
-  { name: 'Office Renovation', progress: 35, status: 'On hold' },
+const businessTypes = [
+  { icon: Home, title: 'Individual House Contractors', workflow: 'Create quotations, convert accepted work into projects, track expenses and customer receipts, and review outstanding balances.' },
+  { icon: Building2, title: 'Apartment Developers', workflow: 'Manage project planning, project units, stage progress, booking receipts, and payment tracking.' },
+  { icon: HardHat, title: 'Civil Contractors', workflow: 'Handle multiple site projects, supplier bills, material records, and expense-heavy execution cycles.' },
+  { icon: Truck, title: 'Material Suppliers', workflow: 'Track quotations, customer receipts, party records, purchase activity, and collection balances.' },
 ];
-
-const previewFinanceRows = [
-  { label: 'Customer collections', value: '₹26.4L', tone: 'text-[var(--success)]' },
-  { label: 'Project expenses', value: '₹21.6L', tone: 'text-[var(--text)]' },
-  { label: 'Supplier outstanding', value: '₹4.8L', tone: 'text-[var(--primary)]' },
-];
-
-const previewStatusStyles: Record<string, string> = {
-  'In progress': 'bg-[var(--primary-soft)] text-[var(--primary)]',
-  Completed: 'bg-[var(--success-soft)] text-[var(--success)]',
-  'On hold': 'bg-[#EEF2FF] text-[#3730A3]',
-};
-
-const previewTrend = [35, 55, 42, 68, 74, 61, 82];
 
 /* --------------------------- Small helpers --------------------------- */
 
-function SectionHead({ eyebrow, title }: { eyebrow: string; title: ReactNode }) {
+function SectionHead({ title, description }: { title: ReactNode; description?: string }) {
   return (
-    <div className="mx-auto max-w-3xl text-center">
-      <p className="text-sm font-semibold text-[var(--primary)]">{eyebrow}</p>
-      <h2 className="mt-2 text-balance text-3xl font-bold tracking-[-0.04em] text-[var(--text)] sm:text-4xl">{title}</h2>
+    <div data-reveal className="mx-auto max-w-3xl text-center">
+      <h2 className="bd-head text-balance text-3xl font-extrabold tracking-[-0.035em] text-[var(--text)] sm:text-4xl">{title}</h2>
+      {description && <p className="mx-auto mt-3 max-w-2xl text-base leading-7 text-[var(--text-secondary)]">{description}</p>}
     </div>
   );
 }
 
-function trendPaths(values: number[], w = 120, h = 40) {
-  const step = w / (values.length - 1);
-  const pts = values.map((v, i) => [i * step, h - (v / 100) * (h - 4) - 2] as const);
-  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  return { line, area: `${line} L${w},${h} L0,${h} Z`, last: pts[pts.length - 1] };
+/** Icon in a soft gradient tile — one consistent treatment across the page. */
+function IconTile({ icon: Icon, size = 'md' }: { icon: typeof Files; size?: 'md' | 'lg' }) {
+  const box = size === 'lg' ? 'h-12 w-12 rounded-2xl' : 'h-11 w-11 rounded-xl';
+  const glyph = size === 'lg' ? 'h-6 w-6' : 'h-5 w-5';
+  return (
+    <div className={`bd-tile flex shrink-0 items-center justify-center text-[var(--primary)] ${box}`}>
+      <Icon className={glyph} strokeWidth={2} aria-hidden />
+    </div>
+  );
 }
 
-/* ------------------------- Dashboard preview ------------------------- */
+/* ------------------------- Dashboard mockups ------------------------- */
 
-function DashboardPreviewCard() {
-  const { line, area, last } = trendPaths(previewTrend);
+function WorkspaceOverview({ variant = 'full', className = '' }: { variant?: 'full' | 'compact'; className?: string }) {
+  const full = variant === 'full';
+  const stageRows = [
+    ['Foundation', '100'],
+    ['Structure', '82'],
+    ['Finishing', '38'],
+  ];
+  const kpis = full
+    ? [['Project value', '₹48.2L'], ['Collected', '₹26.4L'], ['Outstanding', '₹21.8L'], ['Supplier dues', '₹4.8L']]
+    : [['Collected', '₹26.4L'], ['Outstanding', '₹21.8L']];
 
   return (
-    <div role="img" aria-label="Illustrative BuilderDocs dashboard preview with sample data" className="w-full">
-      <div className="overflow-hidden rounded-2xl border border-[#DDE3EC] bg-white shadow-[0_24px_56px_rgba(23,36,58,0.14)]">
-        <div className="flex items-center gap-3 border-b border-[var(--border)] bg-[var(--surface-soft)] px-4 py-2.5">
-          <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#F8B4B4]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#FCD9A0]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#A7E3C4]" />
-          </div>
-          <div className="mx-auto max-w-[16rem] flex-1 truncate rounded-md border border-[var(--border)] bg-white px-3 py-1 text-center text-xs font-medium text-[var(--text-muted)]">
-            app.builderdocs.in/dashboard
-          </div>
-          <span className="w-12 shrink-0 max-sm:hidden" aria-hidden />
-        </div>
+    <div role="img" aria-label="BuilderDocs project dashboard preview" className={`relative overflow-hidden rounded-[20px] border border-[var(--border)] bg-white shadow-[var(--shadow-pop)] ${className}`}>
+      <div className="flex items-center gap-3 border-b border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3">
+        <BrandLogo size="sm" onDark={false} />
+        <span className="ml-auto rounded-full border border-[var(--border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)]">Project workspace</span>
+      </div>
 
-        <div className="flex">
-          <aside className="hidden w-36 shrink-0 flex-col gap-1 bg-[var(--navy)] p-3 md:flex">
-            <p className="px-2.5 pb-2 pt-1 text-xs font-semibold text-[#93B4F5]">Workspace</p>
-            {previewNav.map(({ label, icon: Icon, active }) => (
-              <div
-                key={label}
-                className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium ${active ? 'bg-[var(--primary)] text-white' : 'text-slate-300'}`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{label}</span>
+      <div className={`grid gap-3 bg-[var(--surface-alt)] p-3 sm:p-4 ${full ? 'sm:grid-cols-[56px_1fr]' : ''}`}>
+        {full && (
+          <aside className="hidden flex-col gap-1.5 self-start rounded-xl border border-[var(--border)] bg-white p-1.5 sm:flex" aria-hidden>
+            {[FolderKanban, IndianRupee, ReceiptText, BarChart3].map((Icon, index) => (
+              <div key={index} className={`flex h-9 items-center justify-center rounded-lg ${index === 0 ? 'bd-tile text-[var(--primary)]' : 'text-[var(--text-secondary)]'}`}>
+                <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
               </div>
             ))}
           </aside>
+        )}
 
-          <div className="min-w-0 flex-1 bg-[var(--surface-soft)] p-4 sm:p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-base font-semibold text-[var(--text)]">Dashboard</p>
-                <p className="text-xs text-[var(--text-muted)]">Workspace overview</p>
-              </div>
-              <span className="shrink-0 rounded-full border border-[var(--border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">Sample data</span>
+        <div className="min-w-0">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-[var(--text)]">Green Valley Residency</p>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">Project overview</p>
             </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              {previewMetrics.map(({ label, value, icon: Icon, tone }) => (
-                <StatCard key={label} label={label} value={value} icon={<Icon className="h-3.5 w-3.5" />} iconTone={tone} compact className="p-3" />
-              ))}
-            </div>
-
-            <div className="mt-3 grid gap-3 xl:grid-cols-2">
-              <div className="rounded-xl border border-[var(--border)] bg-white p-4">
-                <p className="text-sm font-semibold text-[var(--text)]">Recent projects</p>
-                <div className="mt-3 space-y-3">
-                  {previewProjects.map((project) => (
-                    <div key={project.name}>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate text-xs font-medium text-[var(--text)]">{project.name}</span>
-                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${previewStatusStyles[project.status]}`}>{project.status}</span>
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-2">
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--border)]">
-                          <div className={`h-full rounded-full ${project.status === 'Completed' ? 'bg-[var(--success)]' : 'bg-[var(--primary)]'}`} style={{ width: `${project.progress}%` }} />
-                        </div>
-                        <span className="w-8 shrink-0 text-right text-xs tabular-nums text-[var(--text-muted)]">{project.progress}%</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[var(--border)] bg-white p-4">
-                <p className="text-sm font-semibold text-[var(--text)]">Finance snapshot</p>
-                <div className="mt-3 space-y-2">
-                  {previewFinanceRows.map((row) => (
-                    <div key={row.label} className="flex items-center justify-between gap-2 rounded-lg border border-[#EEF2F6] bg-[var(--surface-soft)] px-3 py-2">
-                      <p className="min-w-0 truncate text-xs font-medium text-[var(--text-muted)]">{row.label}</p>
-                      <p className={`shrink-0 text-sm font-semibold tabular-nums ${row.tone}`}>{row.value}</p>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-3 rounded-lg border border-[var(--border)] px-3 py-2.5">
-                  <p className="text-xs font-medium text-[var(--text-muted)]">Collection trend</p>
-                  <svg viewBox="0 0 120 40" className="mt-1.5 h-10 w-full" preserveAspectRatio="none" aria-hidden>
-                    <defs>
-                      <linearGradient id="bd-trend" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#1D4ED8" stopOpacity="0.22" />
-                        <stop offset="100%" stopColor="#1D4ED8" stopOpacity="0" />
-                      </linearGradient>
-                    </defs>
-                    <path d={area} fill="url(#bd-trend)" />
-                    <path d={line} fill="none" stroke="#1D4ED8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-                    <circle cx={last[0]} cy={last[1]} r="2.4" fill="#1D4ED8" stroke="#fff" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
-                  </svg>
-                </div>
-              </div>
-            </div>
+            <span className="shrink-0 rounded-full bg-[var(--success-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--success-fg)]">In progress</span>
           </div>
+
+          <div className={`mt-3 grid grid-cols-2 gap-2 ${full ? 'lg:grid-cols-4' : ''}`}>
+            {kpis.map(([label, value]) => (
+              <div key={label} className="rounded-xl border border-[var(--border)] bg-white p-3">
+                <p className="text-xs text-[var(--text-secondary)]">{label}</p>
+                <p className="mt-1 text-base font-bold tabular-nums text-[var(--text)]">{value}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className={`mt-3 grid gap-2 ${full ? 'sm:grid-cols-[1.1fr_1.1fr_.9fr]' : ''}`}>
+            <div className="rounded-xl border border-[var(--border)] bg-white p-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-[var(--text)]">Stage progress</p>
+                <p className="text-xs font-bold text-[var(--primary)]">72%</p>
+              </div>
+              <div className="mt-3 space-y-2">
+                {stageRows.map(([stage, percent]) => (
+                  <div key={stage}>
+                    <div className="mb-1 flex justify-between text-[10px] text-[var(--text-secondary)]">
+                      <span>{stage}</span><span>{percent}%</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-muted)]">
+                      <div className="h-full rounded-full bg-[linear-gradient(90deg,#B8935A,#8C6B38)]" style={{ width: `${percent}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {full && (
+              <>
+                <div className="hidden rounded-xl border border-[var(--border)] bg-white p-3 sm:block">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-[var(--text)]">Collections</p>
+                    <p className="text-[10px] text-[var(--text-secondary)]">Monthly trend</p>
+                  </div>
+                  <div className="mt-3 flex h-24 items-end gap-1.5" aria-hidden>
+                    {[38, 62, 50, 78, 58, 86, 70, 96].map((height, index) => (
+                      <div
+                        key={index}
+                        className={`flex-1 rounded-t-sm ${index === 7 ? 'bg-[linear-gradient(180deg,var(--success),var(--success-fg))]' : 'bg-[linear-gradient(180deg,#D9C39A,var(--primary-soft))]'}`}
+                        style={{ height: `${height}%` }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="hidden rounded-xl border border-[var(--border)] bg-white p-3 sm:block">
+                  <p className="text-xs font-semibold text-[var(--text)]">Budget used</p>
+                  <div className="mt-3 flex items-center gap-3">
+                    <svg viewBox="0 0 64 64" className="h-16 w-16 shrink-0 -rotate-90" aria-hidden>
+                      <circle cx="32" cy="32" r="26" fill="none" stroke="var(--surface-muted)" strokeWidth="8" />
+                      <circle cx="32" cy="32" r="26" fill="none" stroke="var(--primary)" strokeWidth="8" strokeLinecap="round" strokeDasharray="73.5 163.4" />
+                    </svg>
+                    <div>
+                      <p className="text-base font-bold tabular-nums text-[var(--text)]">45%</p>
+                      <p className="text-[10px] leading-4 text-[var(--text-secondary)]">₹21.6L of ₹48.2L</p>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FinancialDashboard() {
+  return (
+    <div className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-white p-3 shadow-[var(--shadow-soft)] sm:p-4">
+      <div className="flex items-center justify-between rounded-xl bg-[var(--surface-soft)] px-4 py-3">
+        <div>
+          <p className="text-sm font-semibold text-[var(--text)]">Financial dashboard</p>
+          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">All active projects</p>
+        </div>
+        <span className="rounded-full bg-[var(--success-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--success-fg)]">Up to date</span>
+      </div>
+      <div className="grid grid-cols-2 gap-3 pt-3">
+        {[
+          ['Billed', '₹48.2L'],
+          ['Collected', '₹26.4L'],
+          ['Expenses', '₹21.6L'],
+          ['Supplier dues', '₹4.8L'],
+        ].map(([label, value], index) => (
+          <div key={label} className="rounded-xl bg-[var(--surface-soft)] p-4">
+            <p className="text-xs text-[var(--text-secondary)]">{label}</p>
+            <p className={`mt-2 text-lg font-bold tabular-nums ${index === 3 ? 'text-[var(--primary)]' : 'text-[var(--text)]'}`}>{value}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 rounded-xl bg-[var(--surface-soft)] p-4">
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-semibold text-[var(--text)]">Monthly collections</p>
+          <p className="text-xs text-[var(--success-fg)]">Recorded cash flow</p>
+        </div>
+        <div className="mt-4 flex h-24 items-end gap-2" aria-hidden>
+          {[32, 48, 44, 66, 58, 78, 69, 88].map((height, index) => (
+            <div
+              key={index}
+              className={`flex-1 rounded-t-sm ${index === 7 ? 'bg-[linear-gradient(180deg,var(--success),var(--success-fg))]' : 'bg-[linear-gradient(180deg,#D9C39A,var(--primary-soft))]'}`}
+              style={{ height: `${height}%` }}
+            />
+          ))}
         </div>
       </div>
     </div>
@@ -254,19 +402,25 @@ export default function LandingPage() {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
-  const [annual, setAnnual] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [active, setActive] = useState('');
 
+  /* Header state, active nav item, resize + Escape handling */
   useEffect(() => {
     const handleResize = () => {
       if (window.innerWidth >= 1024) setMobileMenuOpen(false);
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileMenuOpen(false);
     };
     const onScroll = () => setScrolled(window.scrollY > 8);
     onScroll();
 
     const io = new IntersectionObserver(
-      (entries) => entries.forEach((e) => e.isIntersecting && setActive(`#${e.target.id}`)),
+      (entries) => entries.forEach((e) => {
+        if (e.isIntersecting) setActive(`#${e.target.id}`);
+        else setActive((current) => (current === `#${e.target.id}` ? '' : current));
+      }),
       { rootMargin: '-45% 0px -50% 0px' },
     );
     navItems.forEach((n) => {
@@ -275,16 +429,36 @@ export default function LandingPage() {
     });
 
     window.addEventListener('resize', handleResize);
+    window.addEventListener('keydown', handleKey);
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keydown', handleKey);
       window.removeEventListener('scroll', onScroll);
       io.disconnect();
     };
   }, []);
 
+  /* Scroll reveal for elements marked with data-reveal */
+  useEffect(() => {
+    const els = document.querySelectorAll('.bd-landing [data-reveal]');
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((e) => {
+        if (e.isIntersecting) {
+          e.target.classList.add('is-visible');
+          io.unobserve(e.target);
+        }
+      }),
+      { rootMargin: '0px 0px -10% 0px', threshold: 0.1 },
+    );
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
   const goToSignup = () => navigate('/login?mode=register');
   const goToLogin = () => navigate('/login');
+  // The register page should read `plan` and save it, otherwise waitlist interest is lost.
+  const joinWaitlist = (plan: string) => navigate(`/login?mode=register&plan=${encodeURIComponent(plan)}`);
 
   const scrollToSection = (href: string) => {
     const el = document.querySelector(href);
@@ -293,8 +467,11 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <header className={`sticky top-0 z-40 border-b bg-white/90 backdrop-blur-xl transition-shadow ${scrolled ? 'border-[var(--border)] shadow-[0_6px_24px_rgba(23,36,58,0.06)]' : 'border-transparent'}`}>
+    <div className="bd-landing min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <style>{landingStyles}</style>
+
+      {/* ------------------------------ Header ------------------------------ */}
+      <header className={`sticky top-0 z-40 border-b bg-white/90 backdrop-blur-xl transition-shadow ${scrolled ? 'border-[var(--border)] shadow-[0_6px_24px_rgba(30,42,50,0.06)]' : 'border-transparent'}`}>
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
           <button type="button" onClick={() => navigate('/')} className="text-left" aria-label="BuilderDocs home">
             <BrandLogo size="sm" onDark={false} />
@@ -315,8 +492,8 @@ export default function LandingPage() {
           </nav>
 
           <div className="hidden items-center gap-3 lg:flex">
-            <AppButton variant="secondary" onClick={goToLogin} className="border-[var(--border)] px-4 py-2.5 text-sm">Sign In</AppButton>
-            <AppButton onClick={goToSignup} className="px-4 py-2.5 text-sm">Get Started Free</AppButton>
+            <AppButton variant="secondary" onClick={goToLogin} className="bd-btn-ghost !rounded-full border-[var(--border)] px-4 py-2.5 text-sm">Sign In</AppButton>
+            <AppButton onClick={goToSignup} className="bd-btn-gold !rounded-full px-4 py-2.5 text-sm">Get Started Free</AppButton>
           </div>
 
           <button
@@ -344,8 +521,8 @@ export default function LandingPage() {
                 </button>
               ))}
               <div className="mt-2 grid gap-2 pt-2">
-                <AppButton variant="secondary" onClick={goToLogin} className="w-full justify-center">Sign In</AppButton>
-                <AppButton onClick={goToSignup} className="w-full justify-center">Get Started Free</AppButton>
+                <AppButton variant="secondary" onClick={goToLogin} className="bd-btn-ghost w-full justify-center">Sign In</AppButton>
+                <AppButton onClick={goToSignup} className="bd-btn-gold w-full justify-center">Get Started Free</AppButton>
               </div>
             </nav>
           </div>
@@ -353,85 +530,181 @@ export default function LandingPage() {
       </header>
 
       <main>
-        {/* Hero */}
-        <section className="relative isolate overflow-hidden bg-[linear-gradient(180deg,#FFFFFF_0%,#F5F8FF_65%,#F5F7FA_100%)]">
-          <div className="bd-grid pointer-events-none absolute inset-0 -z-10" aria-hidden />
-          <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 py-10 sm:px-6 sm:py-14 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-12 lg:px-8 lg:py-16">
-            <div className="min-w-0">
-              <div className="bd-rise inline-flex items-center gap-2 rounded-full border border-[#D9E7FF] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--primary)] shadow-sm">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--primary)] opacity-40" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--primary)]" />
-                </span>
-                Construction business management
+        {/* ------------------------------- Hero ------------------------------- */}
+        <section className="bd-hero-wash relative isolate overflow-hidden pt-10 sm:pt-12">
+          <div className="bd-grid bd-grid-fade pointer-events-none absolute inset-0 -z-10" aria-hidden />
+
+          <div className="mx-auto max-w-4xl px-4 text-center sm:px-6">
+            <div className="bd-rise inline-flex items-center gap-2 rounded-full border border-[#D8D2C4] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--primary)] shadow-sm">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--primary)] opacity-40" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--primary)]" />
+              </span>
+              Construction business management
+            </div>
+
+            <h1 className="bd-head bd-rise bd-d1 mt-4 text-4xl font-extrabold leading-[1.15] tracking-[-0.04em] sm:text-5xl xl:text-[3.5rem]">
+              <span className="bd-text-fade block">Build Better.</span>
+              <span className="bd-text-gold block">Manage Smarter.</span>
+            </h1>
+
+            <p className="bd-rise bd-d2 mx-auto mt-6 max-w-xl text-base leading-7 text-[var(--text-secondary)] sm:text-lg">
+              Create quotations, convert accepted quotes into projects, track stages and supplier bills, record payments, and know what remains outstanding.
+            </p>
+
+            <div className="bd-rise bd-d3 mt-5 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
+              <AppButton onClick={goToSignup} className="bd-btn-gold group !rounded-full px-6 py-3.5 text-sm">
+                Get Started Free
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              </AppButton>
+              <AppButton variant="secondary" onClick={() => scrollToSection('#how-it-works')} className="bd-btn-ghost !rounded-full px-6 py-3.5 text-sm">
+                See How It Works
+              </AppButton>
+            </div>
+
+            <p className="bd-rise bd-d3 mt-3 text-xs text-[var(--text-secondary)]">Free plan available. No credit card required.</p>
+
+            <ul className="bd-rise bd-d3 mx-auto mt-5 flex max-w-3xl flex-col items-center gap-x-6 gap-y-2 sm:flex-row sm:flex-wrap sm:justify-center">
+              {heroBenefits.map((benefit) => (
+                <li key={benefit} className="flex items-center gap-2 text-sm text-[var(--text-secondary)] sm:whitespace-nowrap">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success-fg)]" />
+                  <span>{benefit}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Dashboard floats on a blurred gold glow; cropped to flow into the next section */}
+          <div className="bd-rise bd-d4 relative mx-auto mt-10 max-w-5xl px-4 sm:px-6 lg:mt-16">
+            <div className="pointer-events-none absolute -inset-x-6 top-6 bottom-0 -z-10 rounded-[48px] bg-[radial-gradient(ellipse_at_center,rgba(176,138,78,0.28),transparent_70%)] blur-3xl" aria-hidden />
+
+            <div className="max-h-[340px] overflow-hidden sm:max-h-[470px]">
+              <WorkspaceOverview className="rounded-b-none border-b-0" />
+            </div>
+            <div className="pointer-events-none absolute inset-x-4 bottom-0 h-24 bg-gradient-to-t from-white to-transparent sm:inset-x-6" aria-hidden />
+            <p className="absolute inset-x-0 bottom-1 z-10 text-center text-[11px] text-[var(--text-secondary)]">Illustrative preview</p>
+
+            {/* Sample floating notification: sits half outside the frame so it never covers a card */}
+            <div
+              className="absolute left-1/2 top-0 z-10 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-3 rounded-2xl border border-[var(--border)] bg-white px-4 py-3 shadow-[0_14px_32px_rgba(30,42,50,0.12)] lg:flex"
+              aria-hidden
+            >
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--success-soft)] text-[var(--success-fg)]">
+                <CheckCircle2 className="h-5 w-5" />
               </div>
-
-              <h1 className="bd-rise bd-d1 mt-5 text-4xl font-bold leading-[1.08] tracking-[-0.04em] text-[var(--text)] sm:text-5xl xl:text-6xl">
-                <span className="block">Build Better.</span>
-                <span className="block text-[var(--primary)]">Manage Smarter.</span>
-              </h1>
-
-              <p className="bd-rise bd-d2 mt-4 text-xl font-semibold tracking-[-0.02em] text-[var(--text)] sm:text-2xl">Your entire construction business. One workspace.</p>
-
-              <p className="bd-rise bd-d2 mt-4 max-w-xl text-base leading-7 text-[var(--text-secondary)] sm:text-lg">
-                Manage projects, quotations, customers, suppliers, expenses and payments from one centralized platform.
-              </p>
-
-              <div className="bd-rise bd-d3 mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <AppButton onClick={goToSignup} className="group w-full px-6 py-3.5 text-sm sm:w-auto">
-                  Get Started Free
-                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                </AppButton>
-                <AppButton variant="secondary" onClick={() => scrollToSection('#pricing')} className="w-full px-6 py-3.5 text-sm sm:w-auto">
-                  View Pricing
-                </AppButton>
+              <div>
+                <p className="text-xs font-semibold text-[var(--text)]">Payment received</p>
+                <p className="text-[11px] text-[var(--text-secondary)]">₹2.5L · Green Valley Residency</p>
               </div>
+            </div>
+          </div>
+        </section>
 
-              <ul className="bd-rise bd-d3 mt-5 flex flex-wrap gap-x-5 gap-y-2">
-                {heroBenefits.map((benefit) => (
-                  <li key={benefit} className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
-                    <span>{benefit}</span>
+        {/* ------------------------ Workflow snapshot ------------------------ */}
+        <section className="bg-white pb-5 pt-7 sm:pb-7">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+            <p className="mb-4 text-center text-xs font-semibold text-[var(--text-secondary)]">The complete project lifecycle</p>
+            <ol className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {workflowSteps.map(({ label }, index) => (
+                <li key={label} className="relative flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-3 text-sm font-semibold text-[var(--text)]">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-xs text-[var(--primary)] shadow-sm">{index + 1}</span>
+                  <span>{label}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* ------------------------------ Problem ----------------------------- */}
+        <section className="bg-white py-14 sm:py-20">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+            <SectionHead
+              title="Scattered records delay every construction decision"
+              description="Approved work, balances, and project performance become harder to follow when each record lives in a different place."
+            />
+            <div data-reveal className="mt-12 grid gap-10 md:grid-cols-3">
+              <div>
+                <IconTile icon={Files} size="lg" />
+                <h3 className="bd-head mt-5 text-lg font-bold text-[var(--text)]">Approved work does not reach the project</h3>
+                <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">Quotations, stages, budgets, and site work can remain disconnected.</p>
+              </div>
+              <div>
+                <IconTile icon={IndianRupee} size="lg" />
+                <h3 className="bd-head mt-5 text-lg font-bold text-[var(--text)]">Customer and supplier balances are unclear</h3>
+                <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">Pending customer payments and supplier bills need separate records and manual follow-up.</p>
+              </div>
+              <div>
+                <IconTile icon={BellRing} size="lg" />
+                <h3 className="bd-head mt-5 text-lg font-bold text-[var(--text)]">Project performance is hard to understand</h3>
+                <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">Progress, expenses, collections, budgets, and pending dues take effort to combine.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ------------------------------ Solution ---------------------------- */}
+        <section className="bd-band py-14 sm:py-20">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+            <SectionHead
+              title="One Record from the First Quote to the Final Collection"
+              description="Review project stages, expenses, supplier dues, collections, and financial reports in one connected workspace."
+            />
+
+            <div data-reveal className="mt-12 grid items-center gap-10 lg:grid-cols-[1.05fr_.95fr]">
+              <FinancialDashboard />
+
+              <ul className="divide-y divide-[var(--border)]">
+                {solutionPoints.map(({ title, description }) => (
+                  <li key={title} className="flex items-start gap-4 py-5 first:pt-0 last:pb-0">
+                    <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[var(--success-fg)]" strokeWidth={2} aria-hidden />
+                    <div>
+                      <h3 className="bd-head font-bold text-[var(--text)]">{title}</h3>
+                      <p className="mt-1 text-sm leading-6 text-[var(--text-secondary)]">{description}</p>
+                    </div>
                   </li>
                 ))}
               </ul>
             </div>
 
-            <div className="bd-rise bd-d4 relative min-w-0">
-              <div className="pointer-events-none absolute -inset-4 -z-10 rounded-[40px] bg-[radial-gradient(circle_at_center,rgba(29,78,216,0.12),transparent_68%)] blur-2xl" />
-              <DashboardPreviewCard />
-            </div>
+            <p className="mt-8 text-center text-xs leading-5 text-[var(--text-secondary)]">
+              Reports reflect the records entered in BuilderDocs and do not replace bookkeeping or bank reconciliation.
+            </p>
           </div>
         </section>
 
-        {/* Features */}
-        <section id="features" className="bg-[var(--bg)] py-12 sm:py-16">
+        {/* ------------------------------ Features ---------------------------- */}
+        <section id="features" className="scroll-mt-20 bg-white py-14 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-            <SectionHead eyebrow="Features" title="Everything you need to run your construction business" />
+            <SectionHead
+              title="Everything you need to run your construction business"
+              description="Projects, finance, purchasing, and access in one connected workspace."
+            />
 
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {features.map(({ icon: Icon, title, description }) => (
-                <div key={title} className="rounded-2xl border border-[var(--border)] bg-white p-6 shadow-[0_12px_28px_rgba(15,23,42,0.04)]">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface-alt)] text-[var(--primary)]">
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <h3 className="mt-4 text-lg font-semibold text-[var(--text)]">{title}</h3>
+            <div data-reveal className="mt-12 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {features.map(({ icon, title, description }) => (
+                <article key={title} className="bd-card-hover rounded-2xl border border-[var(--border)] bg-white p-6">
+                  <IconTile icon={icon} />
+                  <h3 className="bd-head mt-5 text-lg font-bold tracking-[-0.02em] text-[var(--text)]">{title}</h3>
                   <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">{description}</p>
-                </div>
+                </article>
               ))}
             </div>
           </div>
         </section>
 
-        {/* Business types */}
-        <section className="border-y border-[var(--border)] bg-white py-12 sm:py-16">
+        {/* ----------------------------- Who it's for ------------------------- */}
+        <section className="bd-band py-14 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-            <SectionHead eyebrow="Built for your construction business" title="Workflows for real construction teams" />
+            <SectionHead
+              title="Workflows for real construction teams"
+              description="Pick the way you work. The same workspace adapts to each type of business."
+            />
 
-            <div className="mt-10 grid gap-4 md:grid-cols-2">
-              {businessTypes.map(({ title, workflow }) => (
-                <div key={title} className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] p-5">
-                  <h3 className="text-lg font-semibold text-[var(--text)]">{title}</h3>
+            <div data-reveal className="mt-12 grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
+              {businessTypes.map(({ icon, title, workflow }) => (
+                <div key={title}>
+                  <IconTile icon={icon} size="lg" />
+                  <h3 className="bd-head mt-5 font-bold text-[var(--text)]">{title}</h3>
                   <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">{workflow}</p>
                 </div>
               ))}
@@ -439,20 +712,20 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* How it works */}
-        <section id="how-it-works" className="bg-[var(--bg)] py-12 sm:py-16">
+        {/* ---------------------------- How it works -------------------------- */}
+        <section id="how-it-works" className="scroll-mt-20 bg-white py-14 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-            <SectionHead eyebrow="How it works" title="From quotation to project completion" />
+            <SectionHead title="From quotation to project completion" />
 
-            <div className="relative mt-10">
-              <div className="absolute left-0 right-0 top-[22px] hidden h-px bg-[linear-gradient(90deg,transparent,#D9E7FF_10%,#D9E7FF_90%,transparent)] xl:block" aria-hidden />
+            <div data-reveal className="relative mt-12">
+              <div className="absolute left-0 right-0 top-[22px] hidden h-px bg-[linear-gradient(90deg,transparent,#D8D2C4_10%,#D8D2C4_90%,transparent)] xl:block" aria-hidden />
               <div className="grid gap-8 md:grid-cols-2 xl:grid-cols-4">
                 {steps.map(({ step, title, description }) => (
                   <div key={step} className="relative">
-                    <div className="relative z-10 flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#D9E7FF] bg-white text-sm font-bold text-[var(--primary)] shadow-sm">
+                    <div className="bd-step relative z-10 flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#D8D2C4] text-sm font-bold text-[var(--primary)] shadow-sm">
                       {step}
                     </div>
-                    <h3 className="mt-4 text-lg font-semibold leading-snug text-[var(--text)]">{title}</h3>
+                    <h3 className="bd-head mt-4 text-lg font-bold leading-snug text-[var(--text)]">{title}</h3>
                     <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">{description}</p>
                   </div>
                 ))}
@@ -461,129 +734,85 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Financial visibility */}
-        <section className="border-y border-[var(--border)] bg-white py-12 sm:py-16">
-          <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
-            <SectionHead eyebrow="Financial visibility" title="Know where every rupee is moving" />
+        {/* ------------------------------ Pricing ----------------------------- */}
+        <section id="pricing" className="bd-band scroll-mt-20 py-14 sm:py-20">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+            <SectionHead
+              title="Simple Plans. Built for Builders."
+              description="Start free and choose a plan that fits the way you manage your construction business."
+            />
 
-            <div className="mt-10 grid gap-6 md:grid-cols-2">
-              <div className="rounded-2xl border border-[var(--border)] bg-white p-6">
-                <p className="text-sm font-semibold text-[var(--text-muted)]">Financial blind spots</p>
-                <ul className="mt-5 space-y-4">
-                  {financeBlindSpots.map((point) => (
-                    <li key={point} className="flex items-center gap-3 text-sm text-[var(--text-secondary)]">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--danger-soft)] text-[var(--danger-fg)]">
-                        <X className="h-3.5 w-3.5" />
-                      </span>
-                      {point}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="rounded-2xl border-2 border-[#D9E7FF] bg-[#F8FBFF] p-6">
-                <p className="text-sm font-semibold text-[var(--primary)]">BuilderDocs financial view</p>
-                <ul className="mt-5 space-y-4">
-                  {financeSolutions.map((point) => (
-                    <li key={point} className="flex items-center gap-3 text-sm text-[var(--text)]">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#DCFCE7] text-[#166534]">
-                        <Check className="h-3.5 w-3.5" />
-                      </span>
-                      {point}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Pricing */}
-        <section id="pricing" className="bg-[var(--bg)] py-12 sm:py-16">
-          <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
-            <SectionHead eyebrow="Pricing" title="Simple, transparent plans." />
-
-            <div className="mt-6 flex justify-center">
-              <div role="group" aria-label="Billing period" className="inline-flex rounded-full border border-[var(--border)] bg-white p-1 text-sm font-medium">
-                {[{ k: false, l: 'Monthly' }, { k: true, l: 'Annual' }].map(({ k, l }) => (
-                  <button
-                    key={l}
-                    type="button"
-                    aria-pressed={annual === k}
-                    onClick={() => setAnnual(k)}
-                    className={`rounded-full px-4 py-1.5 transition ${annual === k ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
-                  >
-                    {l}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mt-8 grid gap-6 md:grid-cols-2">
-              <div className="flex flex-col rounded-3xl border border-[var(--border)] bg-white p-8">
-                <p className="text-sm font-semibold text-[var(--text-muted)]">Free</p>
-                <div className="mt-4 flex items-baseline gap-2">
-                  <span className="text-4xl font-bold text-[var(--text)]">₹0</span>
-                  <span className="text-sm text-[var(--text-muted)]">/ month</span>
-                </div>
-                <p className="mt-2 h-5 text-xs text-[var(--text-muted)]">For trying quotations before you upgrade</p>
-
-                <ul className="mt-6 space-y-3">
+            <div data-reveal className="mt-12 grid items-stretch gap-5 lg:grid-cols-3">
+              {/* Free */}
+              <div className="flex flex-col rounded-3xl border border-[var(--border)] bg-white p-6 sm:p-8">
+                <p className="bd-head text-sm font-bold text-[var(--primary)]">Free</p>
+                <p className="mt-4 text-4xl font-extrabold text-[var(--text)]">₹0 <span className="text-base font-medium text-[var(--text-secondary)]">/ month</span></p>
+                <p className="mt-3 text-sm text-[var(--text-secondary)]">For builders trying BuilderDocs.</p>
+                <ul className="mt-6 flex-1 space-y-3">
                   {freePlanFeatures.map((feature) => (
-                    <li key={feature} className="flex items-start gap-3 text-sm text-[var(--text-secondary)]">
-                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success)]" />
+                    <li key={feature} className="flex items-start gap-3 text-sm leading-6 text-[var(--text-secondary)]">
+                      <Check className="mt-1 h-4 w-4 shrink-0 text-[var(--success-fg)]" />
                       <span>{feature}</span>
                     </li>
                   ))}
                 </ul>
-
-                <AppButton variant="secondary" onClick={goToSignup} className="mt-auto w-full justify-center">Get Started Free</AppButton>
+                <AppButton variant="secondary" onClick={goToSignup} className="bd-btn-ghost mt-6 w-full justify-center !rounded-full">Get Started Free</AppButton>
+                <p className="mt-3 text-center text-xs text-[var(--text-secondary)]">No credit card required.</p>
               </div>
 
-              <div className="flex flex-col rounded-3xl border-2 border-[#D9E7FF] bg-white p-8 shadow-[0_18px_42px_rgba(29,78,216,0.12)]">
-                <div className="flex items-center justify-between gap-4">
-                  <p className="text-sm font-semibold text-[var(--primary)]">Pro</p>
-                  <span className="rounded-full bg-[var(--primary-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)]">Coming soon</span>
+              {/* Paid plans */}
+              {paidPlans.map((plan) => (
+                <div
+                  key={plan.name}
+                  className={`flex flex-col rounded-3xl p-6 sm:p-8 ${plan.recommended ? 'bd-ring-card lg:-my-3 lg:py-11' : 'bd-card-hover border border-[var(--border)] bg-white'}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="bd-head text-sm font-bold text-[var(--primary)]">{plan.name}</p>
+                    {plan.recommended && <span className="rounded-full bg-[var(--primary)] px-3 py-1 text-xs font-semibold text-white">Most popular</span>}
+                  </div>
+                  <p className="mt-4 text-4xl font-extrabold text-[var(--text)]">{plan.monthlyPrice} <span className="text-base font-medium text-[var(--text-secondary)]">/ month</span></p>
+                  <p className="mt-2 text-sm font-semibold text-[var(--text)]">{plan.annualPrice} / year</p>
+                  <p className="mt-1 text-xs text-[var(--text-secondary)]">Equivalent to {plan.annualEquivalent}</p>
+                  <p className="mt-3 text-sm leading-6 text-[var(--text-secondary)]">{plan.audience}</p>
+                  <ul className="mt-6 flex-1 space-y-3">
+                    {plan.features.map((feature) => (
+                      <li key={feature} className="flex items-start gap-3 text-sm leading-6 text-[var(--text-secondary)]">
+                        <Check className="mt-1 h-4 w-4 shrink-0 text-[var(--success-fg)]" />
+                        <span>{feature}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {plan.recommended ? (
+                    <AppButton onClick={() => joinWaitlist(plan.name)} className="bd-btn-gold mt-6 w-full justify-center !rounded-full">Join waitlist</AppButton>
+                  ) : (
+                    <AppButton variant="secondary" onClick={() => joinWaitlist(plan.name)} className="bd-btn-ghost mt-6 w-full justify-center !rounded-full">Join waitlist</AppButton>
+                  )}
+                  <p className="mt-3 text-center text-xs text-[var(--text-secondary)]">Get notified when billing opens.</p>
                 </div>
-
-                <div className="mt-4 flex items-baseline gap-2">
-                  <MaskedPrice pattern={annual ? '✕,✕✕✕' : '✕✕✕'} className="text-4xl font-bold text-[var(--text)]" />
-                  <span className="text-sm text-[var(--text-muted)]">/ {annual ? 'year' : 'month'}</span>
-                </div>
-                <p className="mt-2 h-5 text-xs text-[var(--text-muted)]">The price will be revealed soon</p>
-
-                <ul className="mt-6 space-y-3">
-                  {proPlanFeatures.map((feature) => (
-                    <li key={feature} className="flex items-start gap-3 text-sm text-[var(--text-secondary)]">
-                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success)]" />
-                      <span>{feature}</span>
-                    </li>
-                  ))}
-                </ul>
-
-                <AppButton disabled className="mt-8 w-full justify-center">
-                  Coming soon
-                </AppButton>
-              </div>
+              ))}
             </div>
+
+            <p className="mt-8 text-center text-xs leading-5 text-[var(--text-secondary)]">
+              Annual plans provide approximately two months of savings. Paid checkout is not available yet.
+            </p>
           </div>
         </section>
 
-        {/* FAQ */}
-        <section id="faq" className="border-t border-[var(--border)] bg-white py-12 sm:py-16">
+        {/* -------------------------------- FAQ ------------------------------- */}
+        <section id="faq" className="scroll-mt-20 bg-white py-14 sm:py-20">
           <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
-            <SectionHead eyebrow="FAQ" title="Everything you need to know" />
+            <SectionHead title="Everything you need to know" />
 
-            <div className="mt-8 overflow-hidden rounded-2xl border border-[var(--border)] bg-white">
+            <div data-reveal className="mt-10 divide-y divide-[var(--border)] border-y border-[var(--border)]">
               {faqs.map(({ question, answer }, index) => {
                 const isOpen = openFaq === index;
 
                 return (
-                  <div key={question} className={`border-b border-[var(--border)] transition-colors last:border-none ${isOpen ? 'bg-[var(--surface-soft)]' : ''}`}>
+                  <div key={question}>
                     <button
                       type="button"
                       onClick={() => setOpenFaq(isOpen ? null : index)}
-                      className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left sm:px-6"
+                      className="-mx-3 flex w-[calc(100%+1.5rem)] items-center justify-between gap-4 rounded-lg px-3 py-4 text-left transition-colors hover:bg-[var(--surface-soft)]"
                       aria-expanded={isOpen}
                       aria-controls={`faq-panel-${index}`}
                     >
@@ -597,7 +826,7 @@ export default function LandingPage() {
                       className={`grid transition-[grid-template-rows] duration-300 ease-out ${isOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
                     >
                       <div className="overflow-hidden">
-                        <p className="px-5 pb-5 text-sm leading-6 text-[var(--text-secondary)] sm:px-6">{answer}</p>
+                        <p className="pb-5 pr-8 text-sm leading-6 text-[var(--text-secondary)]">{answer}</p>
                       </div>
                     </div>
                   </div>
@@ -607,45 +836,107 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Closing CTA */}
-        <section className="relative overflow-hidden bg-[var(--navy)] py-14 text-white sm:py-16">
-          <div className="bd-grid absolute inset-0 opacity-40 [filter:invert(1)_brightness(2)]" aria-hidden />
-          <div className="pointer-events-none absolute left-1/2 top-0 h-64 w-[36rem] -translate-x-1/2 rounded-full bg-[#1D4ED8]/30 blur-3xl" aria-hidden />
-          <div className="relative mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
-            <h2 className="text-balance text-3xl font-bold tracking-[-0.04em] sm:text-4xl">Build Better. Manage Smarter.</h2>
-            <p className="mx-auto mt-4 max-w-2xl text-base text-slate-300">
-              Bring your quotations, projects, expenses, and payment tracking into one organized workspace.
-            </p>
-            <AppButton onClick={goToSignup} className="group mt-7 bg-[var(--primary)] px-6 py-3.5 text-sm hover:bg-[var(--primary-hover)]">
-              Get Started Free
-              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-            </AppButton>
+        {/* ----------------------------- Closing CTA -------------------------- */}
+        <section className="bg-white pb-14 sm:pb-20">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+            <div data-reveal className="bd-cta-card relative overflow-hidden rounded-[28px] border border-[var(--border)]">
+              <div className="pointer-events-none absolute -right-10 bottom-0 h-72 w-[32rem] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(176,138,78,0.35),transparent_70%)] blur-3xl" aria-hidden />
+
+              <div className="relative grid items-center gap-8 px-6 pt-8 sm:px-10 sm:pt-10 lg:grid-cols-[1fr_1.1fr] lg:pr-0">
+                <div className="pb-2 lg:pb-10">
+                  <h2 className="bd-head text-balance text-3xl font-extrabold tracking-[-0.035em] text-[var(--text)] sm:text-4xl">
+                    Bring your quotations, projects, and payments into one place.
+                  </h2>
+                  <p className="mt-4 max-w-md text-base leading-7 text-[var(--text-secondary)]">
+                    Start by creating your company and adding your first project.
+                  </p>
+                  <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <AppButton onClick={goToSignup} className="bd-btn-gold group !rounded-full px-6 py-3.5 text-sm">
+                      Get Started Free
+                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                    </AppButton>
+                    <AppButton variant="secondary" onClick={() => scrollToSection('#features')} className="bd-btn-ghost !rounded-full px-6 py-3.5 text-sm">
+                      Explore Features
+                    </AppButton>
+                  </div>
+                </div>
+
+                {/* Mock runs off the card edge — no extra frame */}
+                <div className="max-h-[300px] self-end overflow-hidden">
+                  <WorkspaceOverview variant="compact" className="rounded-b-none border-b-0 lg:rounded-r-none lg:border-r-0" />
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </main>
 
+      {/* ------------------------------ Footer ------------------------------ */}
       <footer className="border-t border-[var(--border)] bg-white">
-        <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+        <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:px-6 md:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1.3fr] lg:px-8">
           <div>
             <BrandLogo size="sm" onDark={false} />
-            <div className="mt-1 text-xs text-[var(--text-muted)]">Construction business management</div>
+            <p className="mt-3 max-w-xs text-sm leading-6 text-[var(--text-secondary)]">
+              Construction business management for quotations, projects, expenses, and payments.
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 text-sm text-[var(--text-secondary)]">
-            {navItems.map((item) => (
-              <button key={item.label} type="button" onClick={() => scrollToSection(item.href)} className="transition hover:text-[var(--text)]">
-                {item.label}
-              </button>
-            ))}
+          <div>
+            <p className="bd-head text-sm font-bold text-[var(--text)]">Product</p>
+            <ul className="mt-3 space-y-2 text-sm text-[var(--text-secondary)]">
+              {navItems.map((item) => (
+                <li key={item.label}>
+                  <button type="button" onClick={() => scrollToSection(item.href)} className="transition hover:text-[var(--text)]">{item.label}</button>
+                </li>
+              ))}
+            </ul>
           </div>
 
-          <div className="flex items-center gap-5 text-sm text-[var(--text-secondary)]">
-            <button type="button" onClick={goToLogin} className="transition hover:text-[var(--text)]">Sign In</button>
-            <button type="button" onClick={goToSignup} className="transition hover:text-[var(--text)]">Get Started</button>
+          <div>
+            <p className="bd-head text-sm font-bold text-[var(--text)]">Built for</p>
+            <ul className="mt-3 space-y-2 text-sm text-[var(--text-secondary)]">
+              {businessTypes.map(({ title }) => (
+                <li key={title}>{title}</li>
+              ))}
+            </ul>
+          </div>
+
+          <div>
+            <p className="bd-head text-sm font-bold text-[var(--text)]">Account</p>
+            <ul className="mt-3 space-y-2 text-sm text-[var(--text-secondary)]">
+              <li><button type="button" onClick={goToLogin} className="transition hover:text-[var(--text)]">Sign In</button></li>
+              <li><button type="button" onClick={goToSignup} className="transition hover:text-[var(--text)]">Get Started Free</button></li>
+            </ul>
+          </div>
+
+          <div>
+            <p className="bd-head text-sm font-bold text-[var(--text)]">Get in touch</p>
+            <ul className="mt-3 space-y-2.5 text-sm text-[var(--text-secondary)]">
+              <li>
+                <a href={`mailto:${contact.email}`} className="inline-flex items-center gap-2 transition hover:text-[var(--text)]">
+                  <Mail className="h-4 w-4 shrink-0" aria-hidden /> {contact.email}
+                </a>
+              </li>
+              <li>
+                <a href={`https://wa.me/${contact.whatsapp}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 transition hover:text-[var(--text)]">
+                  <MessageCircle className="h-4 w-4 shrink-0" aria-hidden /> WhatsApp us
+                </a>
+              </li>
+              <li className="inline-flex items-start gap-2">
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {contact.location}
+              </li>
+            </ul>
           </div>
         </div>
-        <div className="border-t border-[var(--border)] py-4 text-center text-xs text-[var(--text-muted)]">
-          © {new Date().getFullYear()} BuilderDocs. All rights reserved.
+
+        <div className="border-t border-[var(--border)]">
+          <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 py-4 text-xs text-[var(--text-secondary)] sm:flex-row sm:px-6 lg:px-8">
+            <p>© {new Date().getFullYear()} BuilderDocs. All rights reserved.</p>
+            <div className="flex items-center gap-5">
+              <Link to="/privacy" className="transition hover:text-[var(--text)]">Privacy Policy</Link>
+              <Link to="/terms" className="transition hover:text-[var(--text)]">Terms of Service</Link>
+            </div>
+          </div>
         </div>
       </footer>
     </div>

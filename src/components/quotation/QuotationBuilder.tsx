@@ -1,22 +1,25 @@
-﻿import BOQStep from '@/components/quotation/BOQStep';
+import BOQStep from '@/components/quotation/BOQStep';
 import CommercialStep from '@/components/quotation/CommercialStep';
 import PaymentStep from '@/components/quotation/PaymentStep';
 import PdfPreviewModal from '@/components/quotation/PdfPreviewModal';
 import PreviewStep from '@/components/quotation/PreviewStep';
 import ProjectStep from '@/components/quotation/ProjectStep';
 import QuestionnaireStep from '@/components/quotation/QuestionnaireStep';
+import QuotationSummary from '@/components/quotation/QuotationSummary';
 import SpecificationsStep from '@/components/quotation/SpecificationsStep';
 import StepNav, { type StepDef } from '@/components/quotation/StepNav';
 import TermsStep from '@/components/quotation/TermsStep';
+import StatusBadge from '@/components/StatusBadge';
 import { AppButton } from '@/components/ui/DesignSystem';
 import { useAuth } from '@/context/AuthContext';
 import { BuilderProvider, useBuilder } from '@/context/BuilderContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { downloadQuotationPDF } from '@/lib/pdf';
+import { validateQuotationForGeneration } from '@/lib/quotationValidation';
 import { formatTime } from '@/lib/utils';
-import { ArrowLeft, ArrowRight, Eye, FileDown, Loader2, Save } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, ArrowLeft, ArrowRight, Eye, FileDown, Loader2, Save } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 const steps: StepDef[] = [
@@ -34,11 +37,29 @@ function BuilderInner() {
   const [current, setCurrent] = useState(0);
   const [showPreview, setShowPreview] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const navigate = useNavigate();
   const { push } = useToast();
   const { company } = useCompany();
   const { user } = useAuth();
   const { quotation, saveStatus, lastSaved, saveNow, isExisting, hasConflict, resolveConflict } = useBuilder();
+  const validationIssues = useMemo(
+    () => quotation && validationAttempted ? validateQuotationForGeneration(quotation) : [],
+    [quotation, validationAttempted],
+  );
+  const saveStatusTone = saveStatus === 'error'
+    ? 'bg-[var(--warning-soft)] text-[var(--warning-fg)]'
+    : saveStatus === 'saved' || (saveStatus === 'idle' && lastSaved)
+      ? 'bg-[var(--success-soft)] text-[var(--success-fg)]'
+      : 'bg-[var(--surface-soft)] text-[var(--text-secondary)]';
+
+  const saveLabel = saveStatus === 'saving'
+    ? 'Saving…'
+    : saveStatus === 'error'
+      ? 'Needs attention'
+      : lastSaved
+        ? `Saved at ${formatTime(lastSaved)}`
+        : 'Not saved yet';
 
   if (!quotation) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="w-6 h-6 animate-spin text-[var(--text-subtle)]" /></div>;
@@ -48,6 +69,34 @@ function BuilderInner() {
     void saveNow();
   };
 
+  const previousStep = () => setCurrent((step) => Math.max(0, step - 1));
+  const nextStep = () => setCurrent((step) => Math.min(steps.length - 1, step + 1));
+
+  const prevLabel = steps[current - 1]?.label;
+  const nextLabel = steps[current + 1]?.label;
+  const goToStep = (key: string) => {
+    const idx = steps.findIndex((step) => step.key === key);
+    if (idx >= 0) setCurrent(idx);
+  };
+
+  const stepActions = () => (
+    <div className="flex items-center justify-between gap-3">
+      <AppButton variant="secondary" onClick={previousStep} disabled={current === 0}>
+        <ArrowLeft className="h-4 w-4" />
+        {prevLabel ? <span><span className="hidden sm:inline">Previous: </span>{prevLabel}</span> : 'Previous'}
+      </AppButton>
+      {current < steps.length - 1 ? (
+        <AppButton variant="primary" onClick={nextStep}>
+          <span><span className="hidden sm:inline">Next: </span>{nextLabel}</span> <ArrowRight className="h-4 w-4" />
+        </AppButton>
+      ) : (
+        <AppButton variant="primary" onClick={handleGeneratePDF} loading={generating} loadingText="Generating…">
+          <FileDown className="h-4 w-4" /> Generate PDF
+        </AppButton>
+      )}
+    </div>
+  );
+
   const handlePreviewPDF = () => {
     void saveNow();
     setShowPreview(true);
@@ -55,6 +104,14 @@ function BuilderInner() {
 
   const handleGeneratePDF = async () => {
     if (!quotation || !company || !user || generating) return;
+    const issues = validateQuotationForGeneration(quotation);
+    if (issues.length > 0) {
+      setValidationAttempted(true);
+      const firstInvalidStep = steps.findIndex((step) => step.key === issues[0].step);
+      if (firstInvalidStep >= 0) setCurrent(firstInvalidStep);
+      return;
+    }
+    setValidationAttempted(false);
     setGenerating(true);
     try {
       const now = new Date().toISOString();
@@ -62,7 +119,8 @@ function BuilderInner() {
       // version conflict) nothing is generated and the quotation is not marked as generated.
       const saved = await saveNow({ status: 'GENERATED', generatedAt: now });
       if (!saved) {
-        push('error', 'The quotation could not be saved, so the PDF was not generated. Your changes are still in this tab.');
+        // AutosaveController already surfaces the specific server error (including quota/conflict).
+        // Leave the draft and its local recovery copy untouched when generation is rejected.
         return;
       }
       downloadQuotationPDF({ ...saved, updatedAt: now }, company.settings);
@@ -103,72 +161,84 @@ function BuilderInner() {
           </div>
         </div>
       )}
-      <div className="mb-4 rounded-2xl border border-[var(--border)] bg-[linear-gradient(135deg,#F8FAFC_0%,#EFF4FF_100%)] p-4 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-[var(--text)]">Keep the quotation flow moving</p>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">Save your draft at any time. Generate the PDF once the project details and commercial values are ready.</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-[var(--info-border)] bg-white px-3 py-1 text-xs font-semibold text-[var(--primary)]">
-              {quotation.status === 'DRAFT' ? 'Draft' : 'In progress'}
-            </span>
-            <span className="rounded-full bg-[var(--success-soft)] px-3 py-1 text-xs font-semibold text-[var(--success-fg)]">
-              {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'saved' ? 'Saved' : saveStatus === 'error' ? 'Needs attention' : 'Ready to save'}
-            </span>
+      {validationIssues.length > 0 && (
+        <div role="alert" aria-live="assertive" className="mb-4 rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-soft)] p-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--danger-fg)]" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-[var(--danger-fg)]">Review these details before generating the PDF</p>
+              <ul className="mt-2 space-y-1.5">
+                {validationIssues.map((issue, index) => {
+                  const targetStep = steps.find((step) => step.key === issue.step);
+                  const targetIndex = steps.findIndex((step) => step.key === issue.step);
+                  return (
+                    <li key={`${issue.step}-${index}`} className="flex flex-wrap items-center justify-between gap-2 text-sm text-[var(--text-secondary)]">
+                      <span>{issue.message}</span>
+                      {targetStep && (
+                        <button
+                          type="button"
+                          onClick={() => setCurrent(targetIndex)}
+                          className="shrink-0 rounded px-1 font-semibold text-[var(--primary)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                        >
+                          Review {targetStep.label}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           </div>
         </div>
-      </div>
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--text)]">{isExisting ? 'Edit Quotation' : 'New Quotation'}</h1>
-          <p className="text-sm text-[var(--text-muted)]">
-            {quotation.quotationNumber}
-            {lastSaved && (
-              <span className="ml-3">
-                {saveStatus === 'saving' ? <span className="text-[var(--warning-fg)]">Saving…</span>
-                  : saveStatus === 'saved' ? <span className="text-[var(--success-fg)]">Saved</span>
-                    : saveStatus === 'error' ? <span className="text-[var(--danger-fg)]">Save error</span>
-                      : <span>Saved at {formatTime(lastSaved)}</span>}
-              </span>
-            )}
-          </p>
+      )}
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <button
+            type="button"
+            onClick={() => navigate('/quotations')}
+            className="mb-1 inline-flex min-h-8 items-center gap-1.5 rounded-lg text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+          >
+            <ArrowLeft className="h-4 w-4" /> Quotations
+          </button>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[var(--text)]">
+              {isExisting ? 'Edit Quotation' : 'New Quotation'}
+            </h1>
+            <span className="rounded-full bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+              {quotation.quotationNumber}
+            </span>
+            <StatusBadge status={quotation.status} />
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={() => navigate(-1)} className="px-3 py-2 text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text)]">Back to List</button>
-          <AppButton variant="secondary" onClick={handleSaveDraft}>
-            <Save className="w-4 h-4" /> Save Draft
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            role="status"
+            aria-live="polite"
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${saveStatusTone}`}
+          >
+            {saveStatus === 'saving' && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+            {saveLabel}
+          </span>
+          <AppButton variant="secondary" onClick={handlePreviewPDF} className="!min-h-9 !py-1.5">
+            <Eye className="h-4 w-4" /> Preview
           </AppButton>
-          {current === steps.length - 1 && (
-            <>
-              <AppButton variant="secondary" onClick={handlePreviewPDF}>
-                <Eye className="w-4 h-4" /> Preview
-              </AppButton>
-              <AppButton variant="primary" onClick={handleGeneratePDF} loading={generating} loadingText="Generating…">
-                <FileDown className="w-4 h-4" /> Generate PDF
-              </AppButton>
-            </>
-          )}
+          <AppButton onClick={handleSaveDraft} className="!min-h-9 !py-1.5">
+            <Save className="h-4 w-4" /> Save draft
+          </AppButton>
         </div>
       </div>
 
-      <StepNav steps={steps} current={current} onStepClick={setCurrent}>{renderStep()}</StepNav>
+      <StepNav
+        steps={steps}
+        current={current}
+        onStepClick={setCurrent}
+        aside={current < steps.length - 1 ? <QuotationSummary onGoToStep={goToStep} /> : undefined}
+      >
+        {renderStep()}
+      </StepNav>
 
-      <div className="mt-6 flex items-center justify-between border-t border-[var(--border)] pt-4">
-        <button onClick={() => setCurrent((c) => Math.max(0, c - 1))} disabled={current === 0} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text)] disabled:opacity-40"><ArrowLeft className="w-4 h-4" /> Previous</button>
-        {current < steps.length - 1 ? (
-          <AppButton variant="primary" onClick={() => setCurrent((c) => Math.min(steps.length - 1, c + 1))}>Next <ArrowRight className="w-4 h-4" /></AppButton>
-        ) : (
-          <div className="flex items-center gap-2">
-            <AppButton variant="secondary" onClick={handlePreviewPDF}>
-              <Eye className="w-4 h-4" /> Preview
-            </AppButton>
-            <AppButton variant="primary" onClick={handleGeneratePDF} loading={generating} loadingText="Generating…">
-              <FileDown className="w-4 h-4" /> Generate PDF
-            </AppButton>
-          </div>
-        )}
+      <div className="sticky bottom-0 z-20 -mx-4 mt-4 border-t border-[var(--border)] bg-[var(--bg)]/95 px-4 py-3 backdrop-blur-sm sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:py-3 lg:backdrop-blur-none">
+        {stepActions()}
       </div>
 
       {showPreview && company && (

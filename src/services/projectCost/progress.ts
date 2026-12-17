@@ -24,7 +24,7 @@ export async function listProjectProgressUpdates(projectId: string): Promise<Pro
     const { data, error } = await apiGet<{ updates?: any[] }>(`/api/project-progress-updates?projectId=${encodeURIComponent(projectId)}`);
     if (error || !data?.updates) {
         console.warn('Failed to load project progress updates', error);
-        return [];
+        throw new Error(error || 'Could not load site updates. Please try again.');
     }
     return data.updates.map(mapProgressUpdateRow);
 }
@@ -51,7 +51,7 @@ export async function createProjectProgressUpdate(input: {
 
     if (error || !data?.update) {
         console.warn('Failed to create project progress update', error);
-        return null;
+        throw new Error(error || 'Could not create this site update. Please try again.');
     }
     return mapProgressUpdateRow(data.update);
 }
@@ -70,7 +70,7 @@ export async function updateProjectProgressUpdate(id: string, input: Partial<Pro
 
     if (error || !data?.update) {
         console.warn('Failed to update project progress update', error);
-        return null;
+        throw new Error(error || 'Could not update this site update. Please try again.');
     }
     return mapProgressUpdateRow(data.update);
 }
@@ -78,7 +78,7 @@ export async function deleteProjectProgressUpdate(id: string): Promise<boolean> 
     const { error } = await apiDelete<{ ok: boolean }>(`/api/project-progress-updates/${id}`);
     if (error) {
         console.warn('Failed to delete project progress update', error);
-        return false;
+        throw new Error(error || 'Could not delete this site update. Please try again.');
     }
     return true;
 }

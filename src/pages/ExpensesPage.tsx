@@ -619,7 +619,7 @@ export default function ExpensesPage() {
                     <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">Paid</p>
                     <div className="mt-4 flex items-center justify-between">
                         <p className="text-3xl font-semibold text-[var(--text)]">{formatCurrency(totals.totalPaid)}</p>
-                        <TrendingUp className="h-10 w-10 rounded-xl bg-[var(--success-soft)] p-2 text-[var(--success)]" />
+                        <TrendingUp className="h-10 w-10 rounded-xl bg-[var(--success-soft)] p-2 text-[var(--success-fg)]" />
                     </div>
                     <p className="mt-2 text-sm text-[var(--text-muted)]">Settled using actual recorded payment transactions.</p>
                 </PremiumCard>

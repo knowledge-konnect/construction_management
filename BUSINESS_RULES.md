@@ -46,7 +46,8 @@ Project statuses are `planned`, `in_progress`, `on_hold`, `completed`, and `canc
 ## 4. Project creation and lifecycle
 
 - Project number is generated per company and must be unique within that company.
-- Project can originate from a source quotation; source document links are validated for company scope and uniqueness.
+- Project creation remains manual; an optional accepted quotation can be selected as its source during project setup, with project details editable before saving.
+- A source quotation must belong to the same company and customer, remain accepted, and may be linked to only one project. The project stores the reference in `source_document_id`; linking does not modify the quotation.
 - Project data includes customer, type snapshot/type ID, name, address, description, contract amount, optional budget, dates, status, and business-model fields.
 - Project creation is transactional when the database RPC is used: project plus initial stages are created together.
 - Soft delete is used in source patterns where `is_deleted`/`deleted_at` is present.
@@ -154,10 +155,14 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - Discount type supports `None`, `Percentage`, and `Fixed Amount`.
 - Percentage discount cannot exceed 100%; fixed discount cannot exceed subtotal/additional-charge base.
 - Payment schedule percentages must not exceed 100% in aggregate.
+- Incomplete quotations may be saved as `DRAFT`. Moving a quotation to a customer-facing status requires a valid quotation/valid-until date range, customer name and mobile, project name, and at least one complete BOQ item; invalid charges, discounts, tax, and payment stages are rejected.
+- Customer mobile must be a 10-digit Indian number beginning with 6–9; email is optional but must be valid when supplied. PIN code is optional, but if supplied must contain exactly six digits.
+- Draft saves and autosaves do not consume the free monthly quotation limit. A successful first save in any non-draft status consumes one slot; subsequent edits or moving the same quotation back to/from draft do not consume another slot. A rejected/failed save consumes no slot. Deleting a generated quotation does not restore its slot.
+- A payment schedule totaling less than 100% is allowed, but the editor recommends completing it before PDF generation.
 - Draft quotation saves may omit brand snapshots; generated/sent documents capture company brand data.
 - `documents.version` enables optimistic concurrency. A stale save gets a conflict and must reload or explicitly keep edits.
 - First-save concurrency is serialized with an application keyed lock and database advisory lock.
-- A subscription quotation slot may be reserved and released around save failures according to the current subscription implementation.
+- The database counts a quotation quota slot on the first successful non-draft save; drafts and later saves of that same quotation do not consume additional slots.
 
 ## 13. Dashboard and report calculations
 

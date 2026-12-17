@@ -14,7 +14,7 @@ export async function listProjectProgressUpdatesForProject(projectId: string, co
 
     let query = supabaseAdmin
         .from('project_progress_updates')
-        .select('*, project_stages(name)')
+        .select('*, project_stages!project_progress_updates_stage_id_fkey(name)')
         .eq('project_id', projectId);
 
     if (externalOnly) {
@@ -29,7 +29,7 @@ export async function listProjectProgressUpdatesForProject(projectId: string, co
 export async function getProjectProgressUpdateRowById(id: string) {
     const { data, error } = await supabaseAdmin
         .from('project_progress_updates')
-        .select('*, project_stages(name), projects!project_id(id, company_id)')
+        .select('*, project_stages!project_progress_updates_stage_id_fkey(name), projects!project_id(id, company_id)')
         .eq('id', id)
         .maybeSingle();
 
@@ -86,7 +86,7 @@ export async function createProjectProgressUpdateForProject(projectId: string, c
     const { data, error } = await supabaseAdmin
         .from('project_progress_updates')
         .insert(updatePayload)
-        .select('*, project_stages(name)')
+        .select('*, project_stages!project_progress_updates_stage_id_fkey(name)')
         .single();
 
     if (error) throw error;
@@ -134,7 +134,7 @@ export async function updateProjectProgressUpdateRow(id: string, companyId: stri
         .from('project_progress_updates')
         .update(updates)
         .eq('id', id)
-        .select('*, project_stages(name)')
+        .select('*, project_stages!project_progress_updates_stage_id_fkey(name)')
         .single();
 
     if (error) throw error;

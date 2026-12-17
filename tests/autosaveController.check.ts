@@ -205,10 +205,12 @@ const ok = (n: string) => { passed++; console.log(`ok  ${n}`); };
 { // A version never goes backwards, and results from a replaced quotation are ignored.
   const t = setup({ serverVersion: 7 }); t.behaviour.mode = 'auto';
   t.ctrl.reset({ id: 'q', text: 'a', version: 7 });
+  t.ctrl.update({ id: 'q', text: 'b', version: 7 });
   await t.ctrl.flush();
   assert.equal(t.ctrl.getLatest()?.version, 8);
   const t2 = setup({ serverVersion: 1 });
   t2.ctrl.reset({ id: 'q', text: 'old', version: 1 });
+  t2.ctrl.update({ id: 'q', text: 'old-edited', version: 1 });
   const inflight = t2.ctrl.flush();
   t2.ctrl.reset({ id: 'q', text: 'reloaded', version: 9 });
   await t2.answerNext(); await inflight;
@@ -226,5 +228,13 @@ const ok = (n: string) => { passed++; console.log(`ok  ${n}`); };
   assert.equal(t.calls.length, 1);
   assert.equal(t.server.text, 'typed just before leaving');
   ok('closing the editor saves edits typed in the last second, and saves nothing when there are none');
+}
+{ // An unchanged saved quotation should not generate a duplicate manual Save Draft request.
+  const t = setup({ serverVersion: 3 }); t.behaviour.mode = 'auto';
+  t.ctrl.reset({ id: 'q', text: 'saved', version: 3 });
+  const unchanged = await t.ctrl.flush();
+  assert.equal(unchanged.ok, true);
+  assert.equal(t.calls.length, 0);
+  ok('unchanged Save Draft does not create a duplicate save request');
 }
 console.log(`\n${passed} checks passed`);

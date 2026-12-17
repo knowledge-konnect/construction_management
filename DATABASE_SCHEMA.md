@@ -71,7 +71,7 @@ Party roles are booleans: `is_customer`, `is_supplier`, `is_investor`. Migration
 | Table | Purpose |
 |---|---|
 | `document_sequences` | Per-company document numbering state for quotation/booking document types |
-| `documents` | Quotations and booking receipts, financial totals, snapshots, versioning, project/customer/party links, soft deletion |
+| `documents` | Quotations and booking receipts, financial totals, snapshots, versioning, project/customer/party links, soft deletion; quotation quota-count marker |
 | `document_sections` | Quotation BOQ sections |
 | `document_items` | BOQ/document line items, with unit scope validation |
 | `document_specifications` | Document specifications |
@@ -89,6 +89,7 @@ Important migration changes:
 - 0025 adds project unit locking and booking status/prior unit status.
 - 0033 adds agreement value, balance due, payment mode, and due date.
 - 0037 adds an advisory lock to serialize first saves of a quotation.
+- 0040 adds `documents.quota_counted_at` and an atomic trigger that consumes a free-plan slot only on the first successful non-draft quotation save; saving/editing drafts remains unmetered.
 
 `documents.version` starts at 1 and increments on updates. Save conflicts are returned by the SQL function when `p_expected_version` differs.
 
@@ -210,7 +211,7 @@ For high-volume deployments, migration comments recommend `CREATE INDEX CONCURRE
 | `current_app_user_id()` | Reads Supabase JWT `sub` claim if present |
 | `create_project_with_stages` / `create_project_with_stages_with_business_model` | Transactionally creates a project and seed stages with business-model and arrangement validation |
 | `allocate_document_number` | Allocates quotation/booking document numbers per company |
-| `save_quotation` | Optimistically saves quotation, recalculates totals, replaces child rows, and increments version |
+| `save_quotation` | Optimistically saves quotation, recalculates totals, replaces child rows, increments version, and transactionally triggers first full-quotation quota accounting |
 | `confirm_booking_receipt_unit` | Locks/validates a unit and marks it booked |
 | `cancel_booking_receipt_unit` | Cancels a booking and restores prior unit status |
 | `apply_receipt_allocation` | Locks receipt/invoice, validates states/balances, and inserts the minimum valid allocation |

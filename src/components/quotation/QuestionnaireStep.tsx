@@ -1,4 +1,4 @@
-﻿import { Field, Select, TextArea } from '@/components/ui/Form';
+import { Field, Select, TextArea, TextInput } from '@/components/ui/Form';
 import { useBuilder } from '@/context/BuilderContext';
 import {
   Q_CEMENT_BRANDS,
@@ -17,32 +17,51 @@ import {
   Q_WIRING_BRANDS,
 } from '@/lib/constants';
 import type { Questionnaire } from '@/lib/models';
-import { ChevronDown } from 'lucide-react';
-import { useState } from 'react';
+import { Boxes, Building2, Cable, Check, ChevronDown, DoorOpen, ListChecks, Paintbrush, type LucideIcon } from 'lucide-react';
+import { useId, useState } from 'react';
 
 function Collapsible({
-  title, description, children, defaultOpen = false,
+  title, description, children, icon: Icon, filled, total, defaultOpen = false,
 }: {
   title: string;
   description?: string;
   children: React.ReactNode;
+  icon: LucideIcon;
+  filled: number;
+  total: number;
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const panelId = useId();
+  const complete = filled === total;
   return (
-    <div className="bg-white border border-[var(--border)] rounded-xl shadow-sm overflow-hidden">
+    <section className={`overflow-hidden rounded-2xl border bg-[var(--surface)] transition-colors ${open ? 'border-[var(--primary)]/40 shadow-[var(--shadow-soft)]' : 'border-[var(--border)] hover:border-[var(--border-strong)]'}`}>
       <button
+        type="button"
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left hover:bg-[var(--surface-soft)] transition-colors"
+        aria-expanded={open}
+        aria-controls={panelId}
+        className={`flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)] sm:px-5 ${open ? 'bg-[var(--primary-soft)]' : 'hover:bg-[var(--surface-soft)]'}`}
       >
-        <div>
-          <h3 className="text-base font-semibold text-[var(--text)]">{title}</h3>
-          {description && <p className="text-sm text-[var(--text-muted)] mt-0.5">{description}</p>}
+        <div className="flex min-w-0 items-center gap-3">
+          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${open ? 'bg-[var(--surface)] text-[var(--primary)]' : 'bg-[var(--surface-soft)] text-[var(--primary)]'}`}>
+            <Icon className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold text-[var(--text)] sm:text-base">{title}</span>
+            {description && <span className="mt-0.5 block text-xs leading-5 text-[var(--text-secondary)] sm:text-sm">{description}</span>}
+          </span>
         </div>
-        <ChevronDown className={`w-5 h-5 text-[var(--text-subtle)] transition-transform ${open ? 'rotate-180' : ''}`} />
+        <span className="flex shrink-0 items-center gap-2">
+          <span className={`hidden rounded-full border px-2.5 py-1 text-xs font-medium sm:inline-flex ${complete ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)]' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]'}`}>
+            {filled}/{total} filled
+          </span>
+          {complete && <Check className="h-4 w-4 text-[var(--success)] sm:hidden" aria-label="All fields filled" />}
+          <ChevronDown className={`h-5 w-5 text-[var(--text-secondary)] transition-transform ${open ? 'rotate-180 text-[var(--primary)]' : ''}`} aria-hidden="true" />
+        </span>
       </button>
-      {open && <div className="px-5 pb-5 pt-1 border-t border-[var(--border)]">{children}</div>}
-    </div>
+      {open && <div id={panelId} className="border-t border-[var(--border)] bg-[var(--surface)] px-4 pb-4 pt-3 sm:px-5">{children}</div>}
+    </section>
   );
 }
 
@@ -52,10 +71,12 @@ export default function QuestionnaireStep() {
 
   const update = (patch: Partial<Questionnaire>) =>
     setQuotation((prev) => ({ ...prev, questionnaire: { ...prev.questionnaire, ...patch } }));
+  const answered = (...values: string[]) => values.filter((value) => value.trim().length > 0).length;
+  const q = quotation.questionnaire;
 
   return (
     <div className="space-y-4">
-      <div className="bg-[#1D4ED8]/5 border border-[#1D4ED8]/10 rounded-lg p-4">
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--primary-soft)] px-4 py-3">
         <p className="text-sm text-[var(--text-secondary)]">
           Capture the client's material and finish preferences. These answers feed the
           Material &amp; Work Specifications section of the PDF. Leave any field blank if
@@ -63,8 +84,15 @@ export default function QuestionnaireStep() {
         </p>
       </div>
 
-      <Collapsible title="Project & Structure" description="Structural system, foundation, and plot details" defaultOpen>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+      <Collapsible
+        title="Project & Structure"
+        description="Structural system, foundation, and plot details"
+        icon={Building2}
+        filled={answered(q.structureType, q.foundationType, q.floorsPlanned, q.plotSize)}
+        total={4}
+        defaultOpen
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Field label="Structure Type">
             <Select value={quotation.questionnaire.structureType} onChange={(e) => update({ structureType: e.target.value })}>
               <option value="">— Select —</option>
@@ -78,28 +106,16 @@ export default function QuestionnaireStep() {
             </Select>
           </Field>
           <Field label="Floors Planned">
-            <input
-              type="text"
-              value={quotation.questionnaire.floorsPlanned}
-              onChange={(e) => update({ floorsPlanned: e.target.value })}
-              placeholder="e.g. G+1"
-              className="w-full px-3 py-2 text-sm border rounded-lg bg-white text-[var(--text)] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--ring)] focus:border-[var(--primary)]"
-            />
+            <TextInput value={quotation.questionnaire.floorsPlanned} onChange={(e) => update({ floorsPlanned: e.target.value })} placeholder="e.g. G+1" />
           </Field>
           <Field label="Plot Size">
-            <input
-              type="text"
-              value={quotation.questionnaire.plotSize}
-              onChange={(e) => update({ plotSize: e.target.value })}
-              placeholder="e.g. 30x40 ft"
-              className="w-full px-3 py-2 text-sm border rounded-lg bg-white text-[var(--text)] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--ring)] focus:border-[var(--primary)]"
-            />
+            <TextInput value={quotation.questionnaire.plotSize} onChange={(e) => update({ plotSize: e.target.value })} placeholder="e.g. 30x40 ft" />
           </Field>
         </div>
       </Collapsible>
 
-      <Collapsible title="Cement, Concrete & Steel" description="Core construction materials">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+      <Collapsible title="Cement, Concrete & Steel" description="Core construction materials" icon={Boxes} filled={answered(q.cementBrand, q.concreteMix, q.steelBrand, q.steelGrade)} total={4}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Field label="Cement Brand">
             <Select value={quotation.questionnaire.cementBrand} onChange={(e) => update({ cementBrand: e.target.value })}>
               <option value="">— Select —</option>
@@ -127,8 +143,8 @@ export default function QuestionnaireStep() {
         </div>
       </Collapsible>
 
-      <Collapsible title="Flooring & Wall Finishes" description="Surface finishes and paint">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+      <Collapsible title="Flooring & Wall Finishes" description="Surface finishes and paint" icon={Paintbrush} filled={answered(q.flooringType, q.flooringBrand, q.wallFinish, q.paintBrand, q.paintType)} total={5}>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Field label="Flooring Type">
             <Select value={quotation.questionnaire.flooringType} onChange={(e) => update({ flooringType: e.target.value })}>
               <option value="">— Select —</option>
@@ -162,8 +178,8 @@ export default function QuestionnaireStep() {
         </div>
       </Collapsible>
 
-      <Collapsible title="Doors & Windows" description="Door and window types">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+      <Collapsible title="Doors & Windows" description="Door and window types" icon={DoorOpen} filled={answered(q.doorsType, q.windowsType)} total={2}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Field label="Doors Type">
             <Select value={quotation.questionnaire.doorsType} onChange={(e) => update({ doorsType: e.target.value })}>
               <option value="">— Select —</option>
@@ -179,8 +195,8 @@ export default function QuestionnaireStep() {
         </div>
       </Collapsible>
 
-      <Collapsible title="Electrical, Plumbing & Sanitary" description="Wiring, switches, pipes, and sanitaryware">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+      <Collapsible title="Electrical, Plumbing & Sanitary" description="Wiring, switches, pipes, and sanitaryware" icon={Cable} filled={answered(q.wiringBrand, q.switchesBrand, q.plumbingPipes, q.sanitaryBrand)} total={4}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Field label="Wiring Brand">
             <Select value={quotation.questionnaire.wiringBrand} onChange={(e) => update({ wiringBrand: e.target.value })}>
               <option value="">— Select —</option>
@@ -208,8 +224,8 @@ export default function QuestionnaireStep() {
         </div>
       </Collapsible>
 
-      <Collapsible title="Additional Inclusions & Exclusions" description="Free-form notes beyond the standard checklist">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+      <Collapsible title="Additional Inclusions & Exclusions" description="Free-form notes beyond the standard checklist" icon={ListChecks} filled={answered(q.extraInclusions, q.extraExclusions)} total={2}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Field label="Extra Inclusions (one per line)">
             <TextArea rows={4} value={quotation.questionnaire.extraInclusions} onChange={(e) => update({ extraInclusions: e.target.value })} placeholder={"e.g. Modular kitchen fittings\nSolar water heater"} />
           </Field>

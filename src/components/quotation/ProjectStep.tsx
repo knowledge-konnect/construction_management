@@ -1,8 +1,9 @@
-﻿import { Field, SectionCard, Select, TextArea, TextInput } from '@/components/ui/Form';
+import { Field, SectionCard, Select, TextArea, TextInput } from '@/components/ui/Form';
 import { useAuth } from '@/context/AuthContext';
 import { useBuilder } from '@/context/BuilderContext';
 import { useCompany } from '@/context/CompanyContext';
 import { AREA_UNITS, FLOOR_OPTIONS, INDIAN_STATES, PROJECT_TYPES, VALIDITY_OPTIONS } from '@/lib/constants';
+import { defaultCustomer } from '@/lib/defaults';
 import type { Quotation } from '@/lib/models';
 import { quotationRepo } from '@/lib/storage';
 import { calcValidUntil, isValidEmail, isValidMobile, isValidPincode } from '@/lib/utils';
@@ -18,7 +19,6 @@ export default function ProjectStep() {
   const [projectTypes, setProjectTypes] = useState<MasterItem[]>([]);
   const [areaUnits, setAreaUnits] = useState<MasterItem[]>([]);
   const [availableCustomerContacts, setAvailableCustomerContacts] = useState<PartyRecord[]>([]);
-  const [selectedCustomerContactId, setSelectedCustomerContactId] = useState('');
 
   const storageScope = { userId: user?.id ?? 'local', companyId: company?.companyId ?? 'local-company' };
 
@@ -41,7 +41,6 @@ export default function ProjectStep() {
       setProjectTypes([]);
       setAreaUnits([]);
       setAvailableCustomerContacts([]);
-      setSelectedCustomerContactId('');
       return;
     }
 
@@ -79,12 +78,11 @@ export default function ProjectStep() {
     updateCustomer({ ...matchedCustomer, mobile: q.customer.mobile });
   };
 
-  const onValidityChange = (validity: string) => update({ validity, validUntil: calcValidUntil(q.quotationDate, validity) });
-  const onDateChange = (date: string) => update({ quotationDate: date, validUntil: calcValidUntil(date, q.validity) });
+  const onValidityChange = (validity: string) => update({ validity, validUntil: validity ? calcValidUntil(q.quotationDate, validity) : '' });
+  const onDateChange = (date: string) => update({ quotationDate: date, validUntil: q.validity ? calcValidUntil(date, q.validity) : q.validUntil });
   const applyCustomerContact = (partyId: string) => {
     const selectedParty = availableCustomerContacts.find((party) => party.id === partyId);
     if (!selectedParty) return;
-    setSelectedCustomerContactId(partyId);
     setQuotation((prev) => ({
       ...prev,
       customerPartyId: partyId,
@@ -104,12 +102,22 @@ export default function ProjectStep() {
   const areaUnitOptions = areaUnits.length > 0 ? areaUnits : AREA_UNITS.map((name) => ({ id: name, name, code: name, symbol: name, companyId: null, isActive: true } as MasterItem));
 
   const onProjectTypeChange = (value: string) => {
+    if (!value) {
+      update({ projectTypeId: null });
+      updateProject({ projectType: '' });
+      return;
+    }
     const selected = projectTypeOptions.find((item) => item.id === value || item.name === value);
     update({ projectTypeId: selected?.id ?? null });
     updateProject({ projectType: selected?.name ?? value });
   };
 
   const onAreaUnitChange = (value: string) => {
+    if (!value) {
+      update({ areaUnitId: null });
+      updateProject({ builtupAreaUnit: '' });
+      return;
+    }
     const selected = areaUnitOptions.find((item) => item.id === value || item.name === value || item.symbol === value);
     update({ areaUnitId: selected?.id ?? null });
     updateProject({ builtupAreaUnit: selected?.symbol || selected?.name || value });
@@ -118,7 +126,7 @@ export default function ProjectStep() {
   return (
     <div className="space-y-6">
       <SectionCard title="Quotation Information">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
           <Field label="Quotation Number" required>
             <TextInput value={q.quotationNumber} onChange={(e) => update({ quotationNumber: e.target.value })} />
           </Field>
@@ -127,6 +135,7 @@ export default function ProjectStep() {
           </Field>
           <Field label="Validity">
             <Select value={q.validity} onChange={(e) => onValidityChange(e.target.value)}>
+              <option value="">Select validity</option>
               {VALIDITY_OPTIONS.map((v) => <option key={v} value={v}>{v}</option>)}
             </Select>
           </Field>
@@ -137,31 +146,31 @@ export default function ProjectStep() {
       </SectionCard>
 
       <SectionCard title="Customer Details">
-        {availableCustomerContacts.length > 0 && (
-          <div className="mb-4">
-            <Field label="Reuse Existing Customer Contact">
-              <Select
-                value={selectedCustomerContactId}
-                onChange={(e) => {
-                  const nextValue = e.target.value;
-                  if (!nextValue) {
-                    setSelectedCustomerContactId('');
-                    return;
-                  }
-                  applyCustomerContact(nextValue);
-                }}
-              >
-                <option value="">Create new customer</option>
-                {availableCustomerContacts.map((party) => (
-                  <option key={party.id} value={party.id}>
-                    {party.name} {party.mobile ? `• ${party.mobile}` : ''}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-        )}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="mb-4">
+          <Field label="Customer Contact">
+            <Select
+              value={q.customerPartyId ?? ''}
+              onChange={(e) => {
+                const nextValue = e.target.value;
+                if (nextValue === '__new_customer__') {
+                  setQuotation((prev) => ({ ...prev, customerPartyId: null, customer: defaultCustomer() }));
+                  return;
+                }
+                if (!nextValue) return;
+                applyCustomerContact(nextValue);
+              }}
+            >
+              <option value="">Select an existing customer</option>
+              <option value="__new_customer__">Create new customer (clear details)</option>
+              {availableCustomerContacts.map((party) => (
+                <option key={party.id} value={party.id}>
+                  {party.name} {party.mobile ? `• ${party.mobile}` : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
           <Field label="Customer Name" required error={!q.customer.name ? 'Required' : ''}>
             <TextInput value={q.customer.name} onChange={(e) => updateCustomer({ name: e.target.value })} placeholder="e.g. Ramesh Kumar" />
           </Field>
@@ -171,7 +180,7 @@ export default function ProjectStep() {
               <button
                 type="button"
                 onClick={useMatchedCustomer}
-                className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--primary)] bg-[#1D4ED8]/5 hover:bg-[#1D4ED8]/10 px-2 py-1 rounded-md"
+                className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--primary)] bg-[var(--primary-soft)] hover:bg-[var(--surface-soft)] px-2 py-1 rounded-md"
               >
                 <UserCheck className="w-3.5 h-3.5" /> Existing customer found: {matchedCustomer.name} — use their details
               </button>
@@ -180,7 +189,7 @@ export default function ProjectStep() {
           <Field label="Email" error={!isValidEmail(q.customer.email) ? 'Invalid email' : ''}>
             <TextInput type="email" value={q.customer.email} onChange={(e) => updateCustomer({ email: e.target.value })} />
           </Field>
-          <Field label="Address" className="md:col-span-3">
+          <Field label="Address" className="sm:col-span-2 xl:col-span-3">
             <TextArea rows={2} value={q.customer.address} onChange={(e) => updateCustomer({ address: e.target.value })} />
           </Field>
           <Field label="City / Town">
@@ -188,6 +197,7 @@ export default function ProjectStep() {
           </Field>
           <Field label="State">
             <Select value={q.customer.state} onChange={(e) => updateCustomer({ state: e.target.value })}>
+              <option value="">Select state</option>
               {INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
             </Select>
           </Field>
@@ -198,29 +208,35 @@ export default function ProjectStep() {
       </SectionCard>
 
       <SectionCard title="Project Details">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
           <Field label="Project Name" required error={!q.project.name ? 'Required' : ''}>
             <TextInput value={q.project.name} onChange={(e) => updateProject({ name: e.target.value })} placeholder="e.g. G+1 House at Visakhapatnam" />
           </Field>
           <Field label="Project Type">
             <Select value={q.projectTypeId ?? q.project.projectType} onChange={(e) => onProjectTypeChange(e.target.value)}>
+              <option value="">Select project type</option>
               {projectTypeOptions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
           </Field>
           <Field label="Floors">
-            <Select value={q.project.floors} onChange={(e) => updateProject({ floors: e.target.value })}>
+            <Select
+              value={FLOOR_OPTIONS.includes(q.project.floors) ? q.project.floors : q.project.floors ? 'Custom' : ''}
+              onChange={(e) => updateProject({ floors: e.target.value })}
+            >
+              <option value="">Select floors</option>
               {FLOOR_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
             </Select>
           </Field>
-          {q.project.floors === 'Custom' && (
+          {(q.project.floors === 'Custom' || (Boolean(q.project.floors) && !FLOOR_OPTIONS.includes(q.project.floors))) && (
             <Field label="Custom Floors">
               <TextInput value={q.project.floors} onChange={(e) => updateProject({ floors: e.target.value })} placeholder="e.g. G+3 with Basement" />
             </Field>
           )}
           <Field label="Built-up Area">
             <div className="flex flex-col sm:flex-row gap-2">
-              <TextInput type="number" value={q.project.builtupArea} onChange={(e) => updateProject({ builtupArea: e.target.value })} />
-              <Select className="sm:w-28" value={q.areaUnitId ?? q.project.builtupAreaUnit} onChange={(e) => onAreaUnitChange(e.target.value)}>
+              <TextInput type="number" inputMode="decimal" onFocus={(e) => e.currentTarget.select()} onWheel={(e) => e.currentTarget.blur()} value={q.project.builtupArea} onChange={(e) => updateProject({ builtupArea: e.target.value })} />
+              <Select className="sm:w-40" value={q.areaUnitId ?? q.project.builtupAreaUnit} onChange={(e) => onAreaUnitChange(e.target.value)}>
+                <option value="">Select unit</option>
                 {areaUnitOptions.map((u) => {
                   const label = u.symbol ? `${u.name} (${u.symbol})` : u.name;
                   return <option key={u.id} value={u.id}>{label}</option>;
@@ -228,7 +244,7 @@ export default function ProjectStep() {
               </Select>
             </div>
           </Field>
-          <Field label="Project Address" className="md:col-span-2">
+          <Field label="Project Address" className="sm:col-span-2 xl:col-span-2">
             <TextArea rows={2} value={q.project.address} onChange={(e) => updateProject({ address: e.target.value })} />
           </Field>
           <Field label="City / Town">
@@ -236,6 +252,7 @@ export default function ProjectStep() {
           </Field>
           <Field label="State">
             <Select value={q.project.state} onChange={(e) => updateProject({ state: e.target.value })}>
+              <option value="">Select state</option>
               {INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
             </Select>
           </Field>

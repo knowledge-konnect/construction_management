@@ -3,76 +3,79 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   Design tokens. One brand blue, one navy, one set of greys and statuses.
+   Builder Docs Real Estate palette and semantic status colours.
    Old variable names are kept so existing var(--...) usages keep working.
    ========================================================================== */
 @layer base {
   :root {
     /* surfaces */
-    --bg: #F5F7FA;
+    --bg: #FAF8F4;
     --surface: #FFFFFF;
-    --surface-soft: #F8FAFC;
-    --surface-alt: #EEF4FF;
-    --surface-muted: #F1F5F9;
+    --surface-soft: #F1EEE7;
+    --surface-alt: #F6F3ED;
+    --surface-muted: #ECE8DF;
 
     /* brand */
-    --navy: #17243A;
-    --navy-strong: #101C2F;
-    --primary: #1D4ED8;
-    --primary-hover: #1E40AF;
-    --primary-soft: #EAF1FF;
-    --ring: rgba(29, 78, 216, 0.3);
+    --navy: #1E2A32;
+    --navy-strong: #172127;
+    --primary: #8C6B38;
+    --primary-hover: #73572D;
+    --primary-fg: #73572D;
+    --primary-soft: #F3EFE7;
+    --ring: #8C6B38;
 
     /* text */
-    --text: #17243A;
-    --text-secondary: #475467;
-    --text-muted: #667085;
-    --text-subtle: #98A2B3;
+    --text: #1E2A32;
+    --slate-grey: #66717A;
+    --text-secondary: #5E6870;
+    --text-muted: #5E6870;
+    --text-subtle: #5E6870;
     /* icons and placeholders only, never body text */
 
     /* lines */
-    --border: #E6E8EC;
-    --border-strong: #D0D5DD;
+    --border: #D8D2C4;
+    --border-strong: #C5BEAF;
+    --border-control: #928D80;
 
     /* status: fill = icons/bars, soft = tinted background, fg = text on soft */
-    --success: #0F766E;
-    --success-soft: #ECFDF5;
-    --success-fg: #0F766E;
-    --warning: #D97706;
-    --warning-soft: #FFFBEB;
-    --warning-fg: #92400E;
-    --danger: #DC2626;
-    --danger-soft: #FEF2F2;
-    --danger-fg: #B91C1C;
-    --info: #1D4ED8;
-    --info-soft: #EAF1FF;
-    --info-fg: #1D4ED8;
+    --success: #27835D;
+    --success-soft: #EAF4EE;
+    --success-fg: #226C4E;
+    --warning: #B7791F;
+    --warning-soft: #F8F0E1;
+    --warning-fg: #79500F;
+    --danger: #B54747;
+    --danger-soft: #F8EDED;
+    --danger-fg: #973A3A;
+    --info: #3F6F8F;
+    --info-soft: #EAF0F4;
+    --info-fg: #345D78;
     /* thin borders for tinted alerts and banners */
-    --success-border: #A7DCD3;
-    --warning-border: #F5D9A4;
-    --danger-border: #F7C1C1;
-    --info-border: #C7D8FA;
-    --neutral-soft: #F1F5F9;
-    --neutral-fg: #475467;
+    --success-border: #B8D8C7;
+    --warning-border: #E5D0A7;
+    --danger-border: #E5BDBD;
+    --info-border: #C1D2DE;
+    --neutral-soft: #F1EEE7;
+    --neutral-fg: #526069;
 
     /* chart series, in order of use */
-    --chart-1: #1D4ED8;
-    --chart-2: #0F766E;
-    --chart-3: #D97706;
-    --chart-4: #6D28D9;
-    --chart-5: #64748B;
+    --chart-1: #8C6B38;
+    --chart-2: #27835D;
+    --chart-3: #3F6F8F;
+    --chart-4: #66717A;
+    --chart-5: #A69E8E;
 
-    /* shape */
-    --radius-control: 12px;
-    /* buttons, inputs, selects */
-    --radius-card: 16px;
-    /* cards, panels, modals */
+    /* shape (Tailwind's rounded-xl / rounded-2xl read these, see tailwind.config.js) */
+    --radius-control: 10px;
+    /* buttons, inputs, selects, icon tiles */
+    --radius-card: 12px;
+    /* cards, panels, modals, KPI cards */
 
     /* elevation */
-    --shadow-card: 0 1px 2px rgba(23, 36, 58, 0.04);
-    --shadow-soft: 0 6px 18px rgba(23, 36, 58, 0.06);
-    --shadow-pop: 0 18px 38px rgba(15, 23, 42, 0.11);
-    --shadow-modal: 0 24px 60px rgba(15, 23, 42, 0.18);
+    --shadow-card: 0 1px 2px rgba(30, 42, 50, 0.04);
+    --shadow-soft: 0 6px 18px rgba(30, 42, 50, 0.06);
+    --shadow-pop: 0 18px 38px rgba(23, 33, 39, 0.11);
+    --shadow-modal: 0 24px 60px rgba(23, 33, 39, 0.18);
 
     /* motion */
     --duration-fast: 150ms;
@@ -99,7 +102,7 @@
   }
 
   ::selection {
-    background: rgba(29, 78, 216, 0.18);
+    background: rgba(140, 107, 56, 0.18);
     color: var(--text);
   }
 
@@ -129,6 +132,63 @@
     border-radius: var(--radius-control);
   }
 
+  /* Quotation builder density. Change the --q-* values to make every step looser or tighter. */
+  .quotation-step-body {
+    --q-head-pad: 0.6rem 1rem;
+    --q-card-pad: 0.875rem 1rem;
+    --q-control-h: 36px;
+    --q-gap-x: 0.875rem;
+    --q-gap-y: 0.75rem;
+  }
+
+  .quotation-step-body .surface-card {
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  .quotation-step-body .surface-card>div:first-child {
+    position: relative;
+    padding: var(--q-head-pad);
+    background: linear-gradient(90deg, var(--surface-soft), var(--surface-alt));
+  }
+
+  .quotation-step-body .surface-card>div:first-child::before {
+    position: absolute;
+    inset-block: 0.55rem;
+    inset-inline-start: 0;
+    width: 3px;
+    border-radius: 0 999px 999px 0;
+    background: var(--primary);
+    content: '';
+  }
+
+  .quotation-step-body .surface-card>div:last-child {
+    padding: var(--q-card-pad);
+  }
+
+  /* Tighter fields, grids and card stacks inside the builder only. */
+  .quotation-step-body .input-shell {
+    min-height: var(--q-control-h);
+    padding-block: 0.3rem;
+  }
+
+  .quotation-step-body .grid {
+    column-gap: var(--q-gap-x);
+    row-gap: var(--q-gap-y);
+  }
+
+  .quotation-step-body .space-y-6> :not([hidden])~ :not([hidden]) {
+    margin-top: 1rem;
+  }
+
+  .quotation-step-body .space-y-5> :not([hidden])~ :not([hidden]) {
+    margin-top: 0.875rem;
+  }
+
+  .quotation-step-body .space-y-4> :not([hidden])~ :not([hidden]) {
+    margin-top: 0.75rem;
+  }
+
   .input-shell {
     width: 100%;
     min-height: 40px;
@@ -136,7 +196,7 @@
     font-size: 0.875rem;
     color: var(--text);
     background: var(--surface);
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-control);
     transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
   }
@@ -146,13 +206,13 @@
   }
 
   .input-shell:hover {
-    border-color: #98A2B3;
+    border-color: var(--text-subtle);
   }
 
   .input-shell:focus {
     outline: none;
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px var(--ring);
+    box-shadow: 0 0 0 2px rgba(140, 107, 56, 0.22);
   }
 
   .input-shell:disabled {
@@ -166,7 +226,7 @@
   }
 
   .input-shell[aria-invalid='true']:focus {
-    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2);
+    box-shadow: 0 0 0 2px rgba(181, 71, 71, 0.2);
   }
 
   /* ----------------------------------------------------------------------
@@ -175,13 +235,13 @@
      ---------------------------------------------------------------------- */
   .data-table {
     /* default: soft brand tint */
-    --th-bg: linear-gradient(180deg, #EEF4FF 0%, #E6EEFF 100%);
-    --th-fg: #17243A;
-    --th-border: #CFDDFB;
+    --th-bg: var(--surface-soft);
+    --th-fg: var(--text);
+    --th-border: var(--border);
     /* other presets:
-       navy   --th-bg: #17243A;  --th-fg: #FFFFFF;  --th-border: #17243A;
-       brand  --th-bg: #1D4ED8;  --th-fg: #FFFFFF;  --th-border: #1D4ED8;
-       light  --th-bg: #F8FAFC;  --th-fg: #667085;  --th-border: #E6E8EC;  */
+       navy   --th-bg: var(--navy);  --th-fg: #FFFFFF;  --th-border: var(--navy);
+       brand  --th-bg: var(--primary);  --th-fg: #FFFFFF;  --th-border: var(--primary);
+       light  --th-bg: var(--surface-soft);  --th-fg: var(--text-secondary);  --th-border: var(--border);  */
     width: 100%;
     font-size: 0.875rem;
     border-collapse: separate;
@@ -189,21 +249,21 @@
   }
 
   .data-table--navy {
-    --th-bg: #17243A;
+    --th-bg: var(--navy);
     --th-fg: #FFFFFF;
-    --th-border: #17243A;
+    --th-border: var(--navy);
   }
 
   .data-table--brand {
-    --th-bg: #1D4ED8;
+    --th-bg: var(--primary);
     --th-fg: #FFFFFF;
-    --th-border: #1D4ED8;
+    --th-border: var(--primary);
   }
 
   .data-table--light {
-    --th-bg: #F8FAFC;
-    --th-fg: #667085;
-    --th-border: #E6E8EC;
+    --th-bg: var(--surface-soft);
+    --th-fg: var(--text-secondary);
+    --th-border: var(--border);
   }
 
   .data-table thead th {
@@ -318,13 +378,14 @@
 
   /* pagination bar and empty state that go with the table */
   .data-footer {
-    background: linear-gradient(180deg, #F8FAFC, #F1F5F9);
+    background: var(--surface-soft);
     border-top: 1px solid var(--border);
   }
 
+  /* Flat empty state: no tinted box, no dashed border. */
   .data-empty {
-    background: linear-gradient(180deg, #F8FBFF 0%, #F3F7FF 100%);
-    border: 1px dashed #BFD2F8;
+    background: transparent;
+    border: 0;
   }
 
   /* Badges: soft background with dark text of the same hue */
@@ -370,6 +431,21 @@
    Utilities
    ========================================================================== */
 @layer utilities {
+
+  /* Form boundaries remain visible on white and linen surfaces (3:1 minimum). */
+  input:not(.border-0):not(:focus),
+  select:not(.border-0):not(:focus),
+  textarea:not(.border-0):not(:focus),
+  input[type='checkbox'],
+  input[type='radio'] {
+    border-color: var(--border-control);
+  }
+
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--primary);
+  }
+
   .animate-in {
     animation-duration: 0.2s;
     animation-fill-mode: both;
@@ -445,8 +521,8 @@
 
 .bd-grid {
   background-image:
-    linear-gradient(to right, rgba(29, 78, 216, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(29, 78, 216, 0.06) 1px, transparent 1px);
+    linear-gradient(to right, rgba(140, 107, 56, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(140, 107, 56, 0.06) 1px, transparent 1px);
   background-size: 40px 40px;
   -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 40%, transparent 100%);
   mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 40%, transparent 100%);

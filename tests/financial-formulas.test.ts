@@ -13,7 +13,7 @@ import {
     validateProjectPayload,
     validateSupplierPayload,
 } from '../server/src/validation.ts';
-import { calcCommercial } from '../src/lib/utils.ts';
+import { calcCommercial, reconcilePaymentSchedule } from '../src/lib/utils.ts';
 
 function makeInvoiceItems() {
     return [
@@ -294,4 +294,21 @@ test('property development projects require an explicit development arrangement'
     });
 
     assert.equal(error, 'Property development projects require an explicit development arrangement: self or joint_development.');
+});
+
+test('quotation payment schedules reconcile display amounts and remaining percentage', () => {
+    const stages = [
+        { id: '1', name: 'Advance', percentage: 10, notes: '', displayOrder: 0 },
+        { id: '2', name: 'Completion', percentage: 90, notes: '', displayOrder: 1 },
+    ];
+    const complete = reconcilePaymentSchedule(stages, 100000.01);
+    assert.equal(complete.percentTotal, 100);
+    assert.equal(complete.amountTotal, 100000.01);
+    assert.equal(complete.rows[0].amount, 10000);
+    assert.equal(complete.rows[1].amount, 90000.01);
+
+    const partial = reconcilePaymentSchedule([stages[0]], 100000.01);
+    assert.equal(partial.percentTotal, 10);
+    assert.equal(partial.unallocatedPercent, 90);
+    assert.equal(partial.unallocatedAmount, 90000.01);
 });

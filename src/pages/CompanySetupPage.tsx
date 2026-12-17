@@ -1,4 +1,4 @@
-﻿import BrandLogo from '@/components/BrandLogo';
+import BrandLogo from '@/components/BrandLogo';
 import { AppLoader, FileUploadProgress } from '@/components/loading/Loaders';
 import { AppButton } from '@/components/ui/DesignSystem';
 import { Field, SectionCard, Select, TextArea, TextInput } from '@/components/ui/Form';
@@ -7,6 +7,7 @@ import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { INDIAN_STATES, VALIDITY_OPTIONS } from '@/lib/constants';
 import { DEFAULT_SETTINGS } from '@/lib/defaults';
+import { readableBrandBackground, readableTextColor } from '@/lib/pdfTheme';
 import type { CompanySettings } from '@/lib/models';
 import { getSafeRedirectPath, validateCompanySettings } from '@/lib/utils';
 import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, FileText, Info, Loader2, Save, ShieldCheck, Upload, X } from 'lucide-react';
@@ -126,7 +127,7 @@ function UploadArea({
                     ) : (
                         <img src={currentUrl} alt={label} className="h-12 max-w-[180px] rounded-md border border-[var(--border)] bg-[var(--surface-soft)] object-contain p-1" />
                     )}
-                    <span className="absolute bottom-1.5 right-1.5 rounded-full bg-[#17243A]/80 px-1 py-0.5 text-[8px] font-medium text-white">
+                    <span className="absolute bottom-1.5 right-1.5 rounded-full bg-[#1E2A32]/80 px-1 py-0.5 text-[8px] font-medium text-white">
                         {formatBytes(dataUrlBytes(currentUrl ?? ''))}
                     </span>
                 </div>
@@ -135,7 +136,7 @@ function UploadArea({
                     type="button"
                     onClick={() => inputRef.current?.click()}
                     disabled={processing}
-                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#A7B6D8] bg-[var(--surface-soft)] px-3 py-3 text-xs font-medium text-[var(--primary)] transition hover:border-[var(--primary)] hover:bg-[var(--surface-alt)] disabled:cursor-not-allowed disabled:opacity-70"
+                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#C5BEAF] bg-[var(--surface-soft)] px-3 py-3 text-xs font-medium text-[var(--primary-fg)] transition hover:border-[var(--primary)] hover:bg-[var(--surface-alt)] disabled:cursor-not-allowed disabled:opacity-70"
                 >
                     {processing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                     {processing ? 'Processing…' : hasImage ? 'Replace file' : 'Choose file'}
@@ -544,7 +545,7 @@ export default function CompanySetupPage() {
                             </div>
 
                             <div className="overflow-hidden rounded-lg border border-[var(--border)]">
-                                <div className="flex items-center justify-between gap-3 px-3 py-3" style={{ background: settings.primaryColor, color: '#fff' }}>
+                                <div className="flex items-center justify-between gap-3 px-3 py-3" style={{ background: readableBrandBackground(settings.primaryColor || DEFAULT_SETTINGS.primaryColor || '#1E2A32'), color: readableTextColor(readableBrandBackground(settings.primaryColor || DEFAULT_SETTINGS.primaryColor || '#1E2A32')) }}>
                                     <div className="flex items-center gap-2.5">
                                         {settings.logoUrl ? (
                                             <img src={settings.logoUrl} alt="Preview logo" className="h-10 w-10 rounded-full border border-white/50 bg-white object-contain p-1" />
@@ -574,7 +575,7 @@ export default function CompanySetupPage() {
                                         <span className="text-[var(--text-muted)]">Brand accent</span>
                                         <span className="inline-flex items-center gap-1.5">
                                             <span className="h-3.5 w-3.5 rounded-full border border-[var(--border)]" style={{ background: settings.secondaryColor }} />
-                                            {settings.secondaryColor || '#F4B72B'}
+                                            {settings.secondaryColor || '#8C6B38'}
                                         </span>
                                     </div>
                                 </div>
@@ -695,7 +696,7 @@ export default function CompanySetupPage() {
                 </SectionCard>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between rounded-xl border border-[#DCE7FF] bg-[#F4F8FF] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                <div className="flex flex-wrap items-center justify-between rounded-xl border border-[#D8D2C4] bg-[#F1EEE7] px-3 py-2 text-xs text-[var(--text-secondary)]">
                     <div className="flex items-center gap-2 text-[var(--text)]">
                         <ShieldCheck className="h-3.5 w-3.5 text-[var(--primary)]" />
                         Basic company details are saved independently from optional branding, banking, and GST details.
@@ -706,7 +707,7 @@ export default function CompanySetupPage() {
                     </div>
                 </div>
 
-                <div className="sticky bottom-0 z-20 border-t border-[#D9E3FF] bg-white/95 px-3 py-2 shadow-[0_-8px_24px_rgba(23,36,58,0.08)] backdrop-blur-sm">
+                <div className="sticky bottom-0 z-20 border-t border-[#D8D2C4] bg-white/95 px-3 py-2 shadow-[0_-8px_24px_rgba(30,42,50,0.08)] backdrop-blur-sm">
                     <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
                         <div className="text-xs text-[var(--text-muted)]">
                             {hasUnsavedChanges ? 'You have unsaved changes.' : 'All changes saved.'}

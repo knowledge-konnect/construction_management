@@ -4,8 +4,8 @@
 
 export type RGB = [number, number, number];
 
-export const DEFAULT_PRIMARY = '#0B2857';
-export const DEFAULT_ACCENT = '#F4B72B';
+export const DEFAULT_PRIMARY = '#1E2A32';
+export const DEFAULT_ACCENT = '#8C6B38';
 
 const WHITE: RGB = [255, 255, 255];
 const BLACK: RGB = [0, 0, 0];
@@ -55,6 +55,28 @@ export function contrastRatio(a: RGB, b: RGB): number {
   const lb = luminance(b);
   const [hi, lo] = la > lb ? [la, lb] : [lb, la];
   return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Choose a neutral foreground that stays readable against a company brand color. */
+export function readableTextColor(backgroundHex: string): string {
+  const background = hexToRgb(backgroundHex);
+  if (!background) return '#1E2A32';
+  const whiteContrast = contrastRatio(WHITE, background);
+  const charcoalContrast = contrastRatio(INK, background);
+  return whiteContrast >= charcoalContrast ? '#FFFFFF' : '#1E2A32';
+}
+
+/** Adjust an unusable mid-tone brand fill just enough to support readable text. */
+export function readableBrandBackground(backgroundHex: string): string {
+  const source = hexToRgb(backgroundHex);
+  if (!source) return DEFAULT_PRIMARY;
+  if (Math.max(contrastRatio(WHITE, source), contrastRatio(INK, source)) >= 4.5) return backgroundHex;
+
+  let adjusted = source;
+  for (let i = 0; i < 24 && contrastRatio(WHITE, adjusted) < 4.5; i++) {
+    adjusted = mix(adjusted, BLACK, 0.12);
+  }
+  return `#${adjusted.map((channel) => channel.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
 }
 
 export function mix(a: RGB, b: RGB, t: number): RGB {

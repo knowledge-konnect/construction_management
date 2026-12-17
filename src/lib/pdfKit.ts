@@ -263,7 +263,7 @@ export function addFooters(ctx: PdfCtx, footerText?: string) {
     doc.line(MARGIN, FOOTER_Y - 4, PAGE_W - MARGIN, FOOTER_Y - 4);
     setFont(doc, theme, 'normal', 7.5, theme.muted);
     const pageLabel = `Page ${i} of ${total}`;
-    const left = [ctx.companyName, ctx.phone].filter(Boolean).join('  |  ');
+    const left = [ctx.docRef, ctx.companyName, ctx.phone].filter(Boolean).join('  |  ');
     doc.text(fitText(doc, theme, left, CONTENT_W - doc.getTextWidth(pageLabel) - 8), MARGIN, FOOTER_Y);
     doc.text(pageLabel, PAGE_W - MARGIN, FOOTER_Y, { align: 'right' });
     if (footerText && i === total) {

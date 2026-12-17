@@ -25,8 +25,14 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
 
     const loadUpdates = async () => {
         setLoading(true);
-        setUpdates(await listProjectProgressUpdates(projectId));
-        setLoading(false);
+        try {
+            setUpdates(await listProjectProgressUpdates(projectId));
+        } catch (error) {
+            console.error('Failed to load site updates', error);
+            push('error', error instanceof Error ? error.message : 'Could not load site updates. Please try again.');
+        } finally {
+            setLoading(false);
+        }
     };
 
     useEffect(() => {
@@ -86,31 +92,31 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
             updateDate: form.updateDate || null,
         };
 
-        const result = editing
-            ? await updateProjectProgressUpdate(editing.id, payload)
-            : await createProjectProgressUpdate({ projectId, ...payload });
-        setSaving(false);
-
-        if (!result) {
-            push('error', editing ? 'Could not update this site update right now. Please try again.' : 'Could not create this site update right now. Please try again.');
-            return;
+        try {
+            const result = editing
+                ? await updateProjectProgressUpdate(editing.id, payload)
+                : await createProjectProgressUpdate({ projectId, ...payload });
+            if (!result) throw new Error(editing ? 'Could not update this site update. Please try again.' : 'Could not create this site update. Please try again.');
+            push('success', editing ? 'Site update saved successfully.' : 'Site update created successfully.');
+            setModalOpen(false);
+            await loadUpdates();
+        } catch (error) {
+            push('error', error instanceof Error ? error.message : 'Could not save this site update. Please try again.');
+        } finally {
+            setSaving(false);
         }
-
-        push('success', editing ? 'Site update saved successfully.' : 'Site update created successfully.');
-        setModalOpen(false);
-        await loadUpdates();
     };
 
     const handleDelete = async () => {
         if (!deleteId) return;
-        const ok = await deleteProjectProgressUpdate(deleteId);
-        setDeleteId(null);
-        if (!ok) {
-            push('error', 'Could not delete this site update right now. Please try again.');
-            return;
+        try {
+            await deleteProjectProgressUpdate(deleteId);
+            setDeleteId(null);
+            push('success', 'Site update deleted successfully.');
+            await loadUpdates();
+        } catch (error) {
+            push('error', error instanceof Error ? error.message : 'Could not delete this site update. Please try again.');
         }
-        push('success', 'Site update deleted successfully.');
-        await loadUpdates();
     };
 
     if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading site updates...</div>;
@@ -163,7 +169,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                             </Field>
                             <Field label="Visibility">
                                 <select className={inputClass} value={form.visibilityStatus} onChange={(event) => setForm((prev) => ({ ...prev, visibilityStatus: event.target.value as ProjectProgressVisibility }))}>
-                                    {progressVisibilityStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                                    {progressVisibilityStatuses.map((status) => <option key={status} value={status}>{status === 'draft' ? 'Draft — internal, still being prepared' : 'Published — visible to project viewers'}</option>)}
                                 </select>
                             </Field>
                             <Field label="Update date">
@@ -173,6 +179,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                                 <textarea className={`${inputClass} min-h-[96px]`} value={form.description} onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} />
                             </Field>
                         </div>
+                        <p className="-mt-2 text-xs text-[var(--text-muted)]">Draft updates stay internal. Published updates are visible to project viewers. Project status changes when stage work starts.</p>
 
                         <div className="flex justify-end gap-2 pt-1">
                             <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>

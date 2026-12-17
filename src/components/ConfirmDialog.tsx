@@ -1,4 +1,4 @@
-﻿import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { useEffect, useId, type ReactNode } from 'react';
 
 interface Props {
@@ -37,7 +37,7 @@ export default function ConfirmDialog({
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#17243A]/50 p-4" onClick={onCancel}>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1E2A32]/50 p-4" onClick={onCancel}>
       <div
         role="dialog"
         aria-modal="true"
@@ -54,7 +54,7 @@ export default function ConfirmDialog({
           </div>
           <div className="min-w-0 flex-1">
             <h3 id={titleId} className="text-base font-semibold text-[var(--text)]">{title}</h3>
-            <div className="mt-1.5 text-sm leading-6 text-[#5B6475]">{message}</div>
+            <div className="mt-1.5 text-sm leading-6 text-[#66717A]">{message}</div>
           </div>
         </div>
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

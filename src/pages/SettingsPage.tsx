@@ -1,10 +1,11 @@
-﻿import { AppLoader, FileUploadProgress } from '@/components/loading/Loaders';
+import { AppLoader, FileUploadProgress } from '@/components/loading/Loaders';
 import { AppButton, PageHeader } from '@/components/ui/DesignSystem';
 import { Field, SectionCard, Select, TextArea, TextInput } from '@/components/ui/Form';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { BUSINESS_MODEL_OPTIONS, type BusinessModel } from '@/lib/businessModels';
 import { INDIAN_STATES, VALIDITY_OPTIONS } from '@/lib/constants';
+import { readableBrandBackground, readableTextColor } from '@/lib/pdfTheme';
 import type { CompanySettings } from '@/lib/models';
 import { validateCompanySettings } from '@/lib/utils';
 import { listProjects } from '@/services/project.service';
@@ -196,7 +197,7 @@ function ImageUploadField({ label, hint, currentUrl, type, onProcessed, onRemove
           type="button"
           onClick={() => inputRef.current?.click()}
           disabled={processing}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[var(--primary)] border border-[#1D4ED8]/30 hover:bg-[#1D4ED8]/5 rounded-lg disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[var(--primary)] border border-[#8C6B38]/30 hover:bg-[#8C6B38]/5 rounded-lg disabled:opacity-60"
         >
           {processing
             ? <><Loader2 className="w-4 h-4 animate-spin" /> Compressing…</>
@@ -255,12 +256,18 @@ export default function SettingsPage() {
 
   const validateSettings = validateCompanySettings;
 
-  const primaryColor = settings?.primaryColor ?? '#1D4ED8';
-  const accentColor = settings?.secondaryColor ?? '#F4B72B';
+  const primaryColor = settings?.primaryColor ?? '#1E2A32';
+  const accentColor = settings?.secondaryColor ?? '#8C6B38';
+  const previewPrimaryColor = readableBrandBackground(primaryColor);
+  const previewAccentColor = readableBrandBackground(accentColor);
 
   const isLowContrastTheme = useMemo(() => {
     const ratio = contrastRatio(primaryColor, accentColor);
-    return ratio !== null && ratio < 2.2;
+    const primaryTextContrast = contrastRatio(readableTextColor(primaryColor), primaryColor);
+    const accentTextContrast = contrastRatio(readableTextColor(accentColor), accentColor);
+    return (ratio !== null && ratio < 2.2)
+      || (primaryTextContrast !== null && primaryTextContrast < 4.5)
+      || (accentTextContrast !== null && accentTextContrast < 4.5);
   }, [primaryColor, accentColor]);
 
   const canUseEyeDropper = typeof window !== 'undefined' && 'EyeDropper' in window;
@@ -304,7 +311,7 @@ export default function SettingsPage() {
   const applyHexColor = (target: 'primary' | 'accent', value: string) => {
     const normalized = normalizeHexColor(value);
     if (!normalized) {
-      push('error', 'Please enter a valid hex color like #1D4ED8 or #1D4.');
+      push('error', 'Please enter a valid hex color like #8C6B38 or #1D4.');
       return;
     }
     if (target === 'primary') update({ primaryColor: normalized });
@@ -491,7 +498,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => logoInputRef.current?.click()}
                         disabled={logoProcessing}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[var(--primary)] border border-[#1D4ED8]/30 hover:bg-[#1D4ED8]/5 rounded-lg disabled:opacity-60"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[var(--primary)] border border-[#8C6B38]/30 hover:bg-[#8C6B38]/5 rounded-lg disabled:opacity-60"
                       >
                         {logoProcessing
                           ? <><Loader2 className="w-4 h-4 animate-spin" /> Compressing…</>
@@ -537,7 +544,7 @@ export default function SettingsPage() {
                             value={primaryColor}
                             onChange={(e) => update({ primaryColor: e.target.value })}
                             onBlur={(e) => applyHexColor('primary', e.target.value)}
-                            placeholder="#1D4ED8"
+                            placeholder="#1E2A32"
                           />
                         </div>
                         {canUseEyeDropper && (
@@ -566,7 +573,7 @@ export default function SettingsPage() {
                             value={accentColor}
                             onChange={(e) => update({ secondaryColor: e.target.value })}
                             onBlur={(e) => applyHexColor('accent', e.target.value)}
-                            placeholder="#F4B72B"
+                            placeholder="#1E2A32"
                           />
                         </div>
                         {canUseEyeDropper && (
@@ -585,7 +592,7 @@ export default function SettingsPage() {
                   <div className="mt-3">
                     <button
                       type="button"
-                      onClick={() => update({ primaryColor: '#1D4ED8', secondaryColor: '#F4B72B' })}
+                      onClick={() => update({ primaryColor: '#1E2A32', secondaryColor: '#8C6B38' })}
                       className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-muted)]"
                     >
                       Reset to Default Colors
@@ -594,14 +601,14 @@ export default function SettingsPage() {
 
                   {isLowContrastTheme && (
                     <p className="mt-2 text-xs text-[var(--warning-fg)] bg-[var(--warning-soft)] border border-[var(--warning-border)] rounded-md px-2 py-1.5">
-                      Selected colors are very close. PDF headings may be less readable.
+                      One or both brand colors have limited text contrast. Preview labels use a readable foreground, and document headings are adjusted automatically.
                     </p>
                   )}
                 </div>
               </div>
 
               <div className="rounded-xl border border-[var(--border)] overflow-hidden">
-                <div className="px-4 py-2.5 text-white text-xs font-semibold tracking-wide" style={{ backgroundColor: primaryColor }}>
+                <div className="px-4 py-2.5 text-xs font-semibold tracking-wide" style={{ backgroundColor: previewPrimaryColor, color: readableTextColor(previewPrimaryColor) }}>
                   Brand Preview
                 </div>
                 <div className="p-4 bg-white space-y-3">
@@ -619,7 +626,7 @@ export default function SettingsPage() {
                         <p className="text-sm text-[var(--text-secondary)]">{settings.tagline || 'Your company tagline appears here.'}</p>
                       </div>
                     </div>
-                    <span className="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold text-white" style={{ backgroundColor: accentColor }}>
+                    <span className="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold" style={{ backgroundColor: previewAccentColor, color: readableTextColor(previewAccentColor) }}>
                       Accent Style
                     </span>
                   </div>
@@ -627,11 +634,11 @@ export default function SettingsPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="rounded-lg border border-[var(--border)] p-2.5">
                       <p className="text-xs text-[var(--text-muted)] mb-1">Sample heading</p>
-                      <p className="text-sm font-semibold" style={{ color: primaryColor }}>Quotation Summary</p>
+                      <p className="text-sm font-semibold" style={{ color: (contrastRatio(primaryColor, '#FFFFFF') ?? 0) >= 4.5 ? primaryColor : '#1E2A32' }}>Quotation Summary</p>
                     </div>
                     <div className="rounded-lg border border-[var(--border)] p-2.5">
                       <p className="text-xs text-[var(--text-muted)] mb-1">Sample highlight</p>
-                      <div className="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium text-white" style={{ backgroundColor: accentColor }}>
+                      <div className="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium" style={{ backgroundColor: previewAccentColor, color: readableTextColor(previewAccentColor) }}>
                         Approved
                       </div>
                     </div>

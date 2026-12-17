@@ -69,10 +69,10 @@ export default function BrandLogo({
         <div className={`inline-flex min-w-0 items-center ${config.gap} ${className}`}>
             <div className={`shrink-0 self-center ${config.mark}`}>{mark}</div>
             <div
-                className={`flex min-w-0 items-center whitespace-nowrap font-black leading-none tracking-[-0.05em] ${config.text} ${onDark ? 'text-white' : 'text-[#0E2245]'}`}
+                className={`flex min-w-0 items-center whitespace-nowrap font-black leading-none tracking-[-0.05em] ${config.text} ${onDark ? 'text-white' : 'text-[#1E2A32]'}`}
             >
                 <span className="inline-block align-middle">Builder</span>
-                <span className={`ml-0.5 inline-block align-middle ${onDark ? 'text-[#6FA8FF]' : 'text-[#1D4ED8]'}`}>Docs</span>
+                <span className={`ml-0.5 inline-block align-middle ${onDark ? 'text-[#D8D2C4]' : 'text-[#8C6B38]'}`}>Docs</span>
             </div>
         </div>
     );
