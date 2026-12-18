@@ -2,6 +2,7 @@ import BrandLogo from '@/components/BrandLogo';
 import {
     BarChart3,
     Briefcase,
+    Building2,
     ChevronDown,
     ChevronLeft,
     Contact,
@@ -56,6 +57,7 @@ const navGroups: NavGroup[] = [
             // Was "Finance" inside the "Finance" group; renamed so the two labels no longer repeat.
             { to: '/invoices', label: 'Invoices', icon: Wallet, match: ['/invoices', '/billing'] },
             { to: '/expenses', label: 'Expenses', icon: IndianRupee },
+            { to: '/company-expenses', label: 'Company Expenses', icon: Building2, roles: ADMIN_ROLES },
             { to: '/client-receipts', label: 'Booking Receipts', icon: ReceiptText, match: ['/client-receipts', '/flat-billing'] },
             { to: '/reports', label: 'Reports', icon: BarChart3 },
         ],

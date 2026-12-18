@@ -119,7 +119,8 @@ async function getPreviousLineTotalsByPurchaseOrderLine(purchaseOrderLineIds: st
 
     const { data, error } = await supabaseAdmin
         .from('material_receipt_lines')
-        .select('purchase_order_line_id, accepted_quantity, rejected_quantity, quantity_received')
+        .select('purchase_order_line_id, accepted_quantity, rejected_quantity, quantity_received, material_receipts!inner(status)')
+        .eq('material_receipts.status', 'accepted')
         .in('purchase_order_line_id', purchaseOrderLineIds);
 
     if (error) throw error;
@@ -137,32 +138,33 @@ async function getPreviousLineTotalsByPurchaseOrderLine(purchaseOrderLineIds: st
 }
 
 async function refreshPurchaseOrderReceiptStatus(purchaseOrderId: string) {
+    const { data: order, error: orderError } = await supabaseAdmin
+        .from('purchase_orders')
+        .select('status')
+        .eq('id', purchaseOrderId)
+        .maybeSingle();
+
+    if (orderError) throw orderError;
+    // Draft and cancelled orders are never changed by receipts.
+    if (!order || (order.status !== 'approved' && order.status !== 'closed')) return;
+
     const { data: lines, error: linesError } = await supabaseAdmin
         .from('purchase_order_lines')
         .select('id, quantity')
         .eq('purchase_order_id', purchaseOrderId);
 
     if (linesError) throw linesError;
-    if (!lines || !lines.length) {
-        await supabaseAdmin.from('purchase_orders').update({ status: 'approved' }).eq('id', purchaseOrderId);
-        return;
+
+    const orderedLines = (lines ?? []).filter((line) => Number(line.quantity ?? 0) > 0);
+    let fullyReceived = false;
+    if (orderedLines.length > 0) {
+        const totals = await getPreviousLineTotalsByPurchaseOrderLine(orderedLines.map((line) => line.id));
+        // Every ordered line must be fully accepted; surplus on one line cannot cover a shortfall on another.
+        fullyReceived = orderedLines.every((line) => (totals.get(line.id)?.accepted ?? 0) >= Number(line.quantity ?? 0));
     }
 
-    const lineIds = lines.map((line) => line.id);
-    const { data: deliveredRows, error: deliveredError } = await supabaseAdmin
-        .from('material_receipt_lines')
-        .select('purchase_order_line_id, accepted_quantity')
-        .in('purchase_order_line_id', lineIds);
-
-    if (deliveredError) throw deliveredError;
-
-    const acceptedTotal = (deliveredRows ?? []).reduce((sum, row) => sum + Number(row.accepted_quantity ?? 0), 0);
-    const orderedTotal = lines.reduce((sum, line) => sum + Number(line.quantity ?? 0), 0);
-
-    let nextStatus: PurchaseOrderStatus = 'approved';
-    if (orderedTotal > 0 && acceptedTotal >= orderedTotal) {
-        nextStatus = 'closed';
-    }
+    const nextStatus: PurchaseOrderStatus = fullyReceived ? 'closed' : 'approved';
+    if (nextStatus === order.status) return;
 
     const { error: updateError } = await supabaseAdmin
         .from('purchase_orders')
@@ -331,6 +333,7 @@ export async function createMaterialReceiptForProject(projectId: string, company
 
         const orderedQuantity = Number(poLine.quantity ?? 0);
         const previousTotalsForLine = previousTotals.get(purchaseOrderLineId) ?? { accepted: 0, rejected: 0, received: 0 };
+        previousTotals.set(purchaseOrderLineId, { ...previousTotalsForLine });
         const acceptedQuantity = roundQty(Number(rawLine?.acceptedQuantity ?? rawLine?.accepted_quantity ?? rawLine?.quantityAccepted ?? rawLine?.quantity_received ?? 0));
         const rejectedQuantity = roundQty(Number(rawLine?.rejectedQuantity ?? rawLine?.rejected_quantity ?? 0));
         const quantityReceived = roundQty(acceptedQuantity + rejectedQuantity);
@@ -342,14 +345,9 @@ export async function createMaterialReceiptForProject(projectId: string, company
         }
 
         const totalAcceptedAfter = previousTotalsForLine.accepted + acceptedQuantity;
-        const totalReceivedAfter = previousTotalsForLine.received + quantityReceived;
+        // Only accepted quantity counts against the order: rejected goods go back to the supplier and may be re-delivered.
         if (totalAcceptedAfter > orderedQuantity) {
             const err: any = new Error('Accepted quantity cannot exceed the ordered quantity for a purchase order line.');
-            err.statusCode = 400;
-            throw err;
-        }
-        if (totalReceivedAfter > orderedQuantity) {
-            const err: any = new Error('Total received quantity cannot exceed the ordered quantity for a purchase order line.');
             err.statusCode = 400;
             throw err;
         }
@@ -366,6 +364,11 @@ export async function createMaterialReceiptForProject(projectId: string, company
             remaining_quantity: remainingQuantity,
             notes: rawLine?.notes ?? null,
         });
+        // A line repeated in the same receipt counts against the same order line.
+        const running = previousTotals.get(purchaseOrderLineId)!;
+        running.accepted += acceptedQuantity;
+        running.rejected += rejectedQuantity;
+        running.received += quantityReceived;
     }
 
     const { data: receiptData, error: receiptError } = await supabaseAdmin

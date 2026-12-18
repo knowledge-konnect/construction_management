@@ -48,6 +48,8 @@ function mergeMasterRows(rows: any[], table: string, companyId: string): any[] {
             continue;
         }
         if (!isMasterRowActive(row)) continue;
+        // Company-overhead categories (migration 0052) are listed by /api/company-expenses/categories, not in project pickers.
+        if (table === 'expense_categories' && row.applies_to === 'company') continue;
         if (table === 'tax_rates' && !isTaxRateCurrent(row, todayIso)) continue;
 
         const key = getMasterRowKey(table, row);

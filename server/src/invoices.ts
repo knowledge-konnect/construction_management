@@ -1,4 +1,7 @@
 import { supabaseAdmin } from './auth.js';
+import { fetchAllRows, fetchAllRowsForIds } from './fetchAll.js';
+import { conflictFromDb } from './dbConflict.js';
+import { assertCustomerMatchesProject } from './customerProjectMatch.js';
 import { getCompanyById } from './company.js';
 import { pageBounds, type PageRequest } from './pagination.js';
 
@@ -416,7 +419,68 @@ export function computeInvoiceFinancials(
     };
 }
 
-export function validateInvoicePayload(payload: any): string | null {
+// GST state codes are two digits: 01–38 for states and union territories, 97 for Other Territory.
+export function isValidGstStateCode(value: unknown): boolean {
+    if (typeof value !== 'string' || !/^\d{2}$/.test(value.trim())) return false;
+    const code = Number(value.trim());
+    return (code >= 1 && code <= 38) || code === 97;
+}
+
+function hasValue(value: unknown): boolean {
+    return value !== undefined && value !== null && String(value).trim() !== '';
+}
+
+// checkFormatOf limits the two-digit format check to the fields being saved now. On an edit, a code already
+// stored on the draft is not re-checked, so supplying a valid place of supply is enough to save the draft.
+export function validateGstStateCodes(payload: any, checkFormatOf?: string[]): string | null {
+    const fields: Array<[string, string]> = [
+        ['supplier_state_code_snapshot', 'Supplier state code'],
+        ['customer_state_code_snapshot', 'Customer state code'],
+        ['place_of_supply_state_code', 'Place of supply state code'],
+    ];
+    for (const [field, label] of fields) {
+        if (checkFormatOf && !checkFormatOf.includes(field)) continue;
+        if (hasValue(payload?.[field]) && !isValidGstStateCode(String(payload[field]))) {
+            return `${label} must be a valid two-digit GST state code.`;
+        }
+    }
+
+    if (!payload?.is_gst_invoice) return null;
+
+    if (!hasValue(payload.place_of_supply_state_code)) {
+        return 'Place of supply state code is required for GST invoices.';
+    }
+
+    // Same state as the supplier means CGST + SGST (intra-state); a different state means IGST (inter-state).
+    if (hasValue(payload.supplier_state_code_snapshot)) {
+        const sameState = String(payload.supplier_state_code_snapshot).trim() === String(payload.place_of_supply_state_code).trim();
+        if (payload.supply_type === 'intra_state' && !sameState) {
+            return 'An intra-state GST invoice needs the place of supply in the supplier state.';
+        }
+        if (payload.supply_type === 'inter_state' && sameState) {
+            return 'An inter-state GST invoice needs the place of supply in a different state from the supplier.';
+        }
+    }
+
+    return null;
+}
+
+// The customer's saved state code is copied onto a GST invoice only when it is a valid GST code.
+export function resolveCustomerStateCode(
+    payloadCode: unknown,
+    customerCode: unknown,
+    isGstInvoice: boolean,
+): { code: string | null; error: string | null } {
+    if (hasValue(payloadCode)) return { code: String(payloadCode).trim(), error: null };
+    if (!hasValue(customerCode)) return { code: null, error: null };
+    const saved = String(customerCode).trim();
+    if (isValidGstStateCode(saved)) return { code: saved, error: null };
+    return isGstInvoice
+        ? { code: null, error: 'The customer\'s saved GST state code is not valid. Correct it on the customer or enter a customer state code on the invoice.' }
+        : { code: null, error: null };
+}
+
+export function validateInvoicePayload(payload: any, options: { stateCodeFieldsToCheck?: string[] } = {}): string | null {
     if (!payload || typeof payload !== 'object') return 'Invoice payload is required.';
     if (!payload.items || !Array.isArray(payload.items) || payload.items.length === 0) {
         return 'At least one invoice item is required.';
@@ -459,13 +523,8 @@ export function validateInvoicePayload(payload: any): string | null {
         }
     }
 
-    if (payload.is_gst_invoice && payload.customer_id) {
-        // The actual customer lookup and company validation happen in the service code,
-        // but the payload must still include GST metadata when GST is enabled.
-        if (payload.supply_type === 'intra_state' && payload.customer_state_code_snapshot === null && payload.place_of_supply_state_code === null) {
-            return 'State details are required for GST invoices.';
-        }
-    }
+    const stateCodeError = validateGstStateCodes(payload, options.stateCodeFieldsToCheck);
+    if (stateCodeError) return stateCodeError;
 
     return null;
 }
@@ -475,15 +534,15 @@ async function getInvoicePaymentSummaryByInvoiceIds(invoiceIds: string[]) {
         return new Map<string, { paid_amount: number; outstanding_amount: number }>();
     }
 
-    const { data: allocations, error } = await supabaseAdmin
+    const allocations = await fetchAllRowsForIds(invoiceIds, (idChunk, from, to) => supabaseAdmin
         .from('payment_allocations')
-        .select('invoice_id, allocated_amount')
-        .in('invoice_id', invoiceIds);
-
-    if (error) throw error;
+        .select('id, invoice_id, allocated_amount', { count: 'exact' })
+        .in('invoice_id', idChunk)
+        .order('id', { ascending: true })
+        .range(from, to));
 
     const totalsByInvoice = new Map<string, number>();
-    for (const row of allocations ?? []) {
+    for (const row of allocations) {
         const invoiceId = String(row?.invoice_id ?? '');
         if (!invoiceId) continue;
         const existing = totalsByInvoice.get(invoiceId) ?? 0;
@@ -533,38 +592,40 @@ export async function getInvoiceRowById(id: string) {
 }
 
 export async function listInvoicesForCompany(companyId: string, projectId?: string | null, paging?: PageRequest | null) {
-    let query = supabaseAdmin
-        .from('invoices')
-        .select('*', paging ? { count: 'exact' } : undefined)
-        .eq('company_id', companyId);
+    const buildQuery = () => {
+        let query = supabaseAdmin
+            .from('invoices')
+            .select('*', { count: 'exact' })
+            .eq('company_id', companyId);
+        if (projectId) query = query.eq('project_id', projectId);
+        return query.order('invoice_date', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: true });
+    };
 
-    if (projectId) {
-        query = query.eq('project_id', projectId);
-    }
-
-    query = query.order('invoice_date', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: true });
+    let invoices: any[];
     if (paging) {
         const { from, to } = pageBounds(paging);
-        query = query.range(from, to);
+        const { data, error, count } = await buildQuery().range(from, to);
+        if (error) throw error;
+        paging.total = count ?? 0;
+        invoices = data ?? [];
+    } else {
+        // No page asked for: read every invoice, never a silently capped first response.
+        invoices = await fetchAllRows((from, to) => buildQuery().range(from, to));
     }
 
-    const { data: invoices, error, count } = await query;
-    if (error) throw error;
-    if (paging) paging.total = count ?? 0;
-
-    if (!invoices || invoices.length === 0) return [];
+    if (invoices.length === 0) return [];
 
     const invoiceIds = invoices.map((item) => item.id).filter(Boolean);
-    const { data: items, error: itemsError } = await supabaseAdmin
+    const items = await fetchAllRowsForIds(invoiceIds, (idChunk, from, to) => supabaseAdmin
         .from('invoice_items')
-        .select('*')
-        .in('invoice_id', invoiceIds)
-        .order('display_order', { ascending: true });
-
-    if (itemsError) throw itemsError;
+        .select('*', { count: 'exact' })
+        .in('invoice_id', idChunk)
+        .order('display_order', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to));
 
     const byInvoice = new Map<string, any[]>();
-    for (const row of items ?? []) {
+    for (const row of items) {
         const invoiceId = String(row.invoice_id ?? '');
         if (!invoiceId) continue;
         const bucket = byInvoice.get(invoiceId) ?? [];
@@ -612,12 +673,16 @@ export async function assertCustomerExistsForCompany(companyId: string, customer
     return customer;
 }
 
-export async function assertProjectExistsForCompany(companyId: string, projectId: string | null) {
+export async function assertProjectExistsForCompany(
+    companyId: string,
+    projectId: string | null,
+    options: { keepDeletedProjectId?: string | null } = {},
+) {
     if (!projectId) return null;
 
     const { data: project, error } = await supabaseAdmin
         .from('projects')
-        .select('id, company_id')
+        .select('id, company_id, deleted_at')
         .eq('id', projectId)
         .eq('company_id', companyId)
         .maybeSingle();
@@ -628,13 +693,56 @@ export async function assertProjectExistsForCompany(companyId: string, projectId
         err.statusCode = 404;
         throw err;
     }
+    // A deleted project cannot take new invoices or receipts; a record already on it may still be edited.
+    if (project.deleted_at && project.id !== options.keepDeletedProjectId) {
+        const err: any = new Error('This project has been deleted. Choose an active project.');
+        err.statusCode = 400;
+        throw err;
+    }
 
     return project;
+}
+
+function toInvoiceItemRows(lines: any[]) {
+    return lines.map((line) => ({
+        description: line.description,
+        quantity: line.quantity,
+        unit: line.unit,
+        rate: line.rate,
+        tax_percentage: line.tax_percentage,
+        tax_amount: line.tax_amount,
+        total_amount: line.total_amount,
+        display_order: line.display_order,
+        hsn_sac_code: line.hsn_sac_code,
+        tax_treatment: line.tax_treatment,
+        cgst_rate: line.cgst_rate,
+        sgst_rate: line.sgst_rate,
+        igst_rate: line.igst_rate,
+        cgst_amount: line.cgst_amount,
+        sgst_amount: line.sgst_amount,
+        igst_amount: line.igst_amount,
+    }));
+}
+
+/** Maps the errors raised by create_invoice_with_items / update_invoice_with_items to API errors. */
+function invoiceRpcError(error: { code?: string; message?: string }) {
+    const known: Record<string, [number, string]> = {
+        '23505': [409, 'Invoice number already exists for this company.'],
+        'P0002': [404, 'Invoice not found for this company.'],
+        '55000': [409, 'Issued or cancelled invoices are read-only and cannot be edited.'],
+        '22023': [400, error.message || 'Invoice details are not valid.'],
+    };
+    const match = error.code ? known[error.code] : undefined;
+    if (!match) return error;
+    const err: any = new Error(match[1]);
+    err.statusCode = match[0];
+    return err;
 }
 
 export async function createInvoiceForCompany(companyId: string, payload: InvoicePayload) {
     const customer = await assertCustomerExistsForCompany(companyId, payload.customer_id ?? null);
     await assertProjectExistsForCompany(companyId, payload.project_id ?? null);
+    await assertCustomerMatchesProject(companyId, payload.project_id ?? null, payload.customer_id ?? null);
 
     const items = Array.isArray(payload.items) ? payload.items : [];
     if (items.length === 0) {
@@ -643,9 +751,20 @@ export async function createInvoiceForCompany(companyId: string, payload: Invoic
         throw err;
     }
 
+    const normalizedStatus = normalizeInvoiceStatus(payload.status ?? 'Draft');
+    if (normalizedStatus === 'Cancelled') {
+        const err: any = new Error('A new invoice must be saved as Draft or Issued.');
+        err.statusCode = 400;
+        throw err;
+    }
+    const customerStateCode = resolveCustomerStateCode(payload.customer_state_code_snapshot, customer?.gst_state_code, Boolean(payload.is_gst_invoice));
+    if (customerStateCode.error) {
+        const err: any = new Error(customerStateCode.error);
+        err.statusCode = 400;
+        throw err;
+    }
     const requestedNumber = String(payload.invoice_number ?? '').trim();
     const invoiceNumber = requestedNumber || (await allocateInvoiceNumber(companyId));
-    const normalizedStatus = normalizeInvoiceStatus(payload.status ?? 'Draft');
     const computed = computeInvoiceFinancials(items, {
         discountAmount: payload.discount_amount,
         discountPercentage: payload.discount_percentage,
@@ -677,7 +796,7 @@ export async function createInvoiceForCompany(companyId: string, payload: Invoic
         supplier_gstin_snapshot: payload.supplier_gstin_snapshot ?? null,
         supplier_state_code_snapshot: payload.supplier_state_code_snapshot ?? null,
         customer_gstin_snapshot: payload.customer_gstin_snapshot ?? (customer?.gstin ?? null),
-        customer_state_code_snapshot: payload.customer_state_code_snapshot ?? (customer?.gst_state_code ?? null),
+        customer_state_code_snapshot: customerStateCode.code,
         place_of_supply_state_code: payload.place_of_supply_state_code ?? null,
         supply_type: normalizeInvoiceSupplyType(payload.supply_type),
         reverse_charge: Boolean(payload.reverse_charge),
@@ -690,51 +809,14 @@ export async function createInvoiceForCompany(companyId: string, payload: Invoic
         igst_rate: financials.igst_rate,
     };
 
-    const { data: insertedInvoice, error: invoiceError } = await supabaseAdmin
-        .from('invoices')
-        .insert(invoiceInsert)
-        .select('*')
-        .single();
+    // One transaction in the database: the invoice and all its items are saved together or not at all.
+    const { data: insertedInvoiceId, error: invoiceError } = await supabaseAdmin.rpc('create_invoice_with_items', {
+        p_invoice: invoiceInsert,
+        p_items: toInvoiceItemRows(computed.lines),
+    });
+    if (invoiceError) throw invoiceRpcError(invoiceError);
 
-    if (invoiceError) {
-        if (invoiceError.code === '23505') {
-            const err: any = new Error('Invoice number already exists for this company.');
-            err.statusCode = 409;
-            throw err;
-        }
-        throw invoiceError;
-    }
-
-    const invoiceItems = computed.lines.map((line) => ({
-        invoice_id: insertedInvoice.id,
-        description: line.description,
-        quantity: line.quantity,
-        unit: line.unit,
-        rate: line.rate,
-        tax_percentage: line.tax_percentage,
-        tax_amount: line.tax_amount,
-        total_amount: line.total_amount,
-        display_order: line.display_order,
-        hsn_sac_code: line.hsn_sac_code,
-        tax_treatment: line.tax_treatment,
-        cgst_rate: line.cgst_rate,
-        sgst_rate: line.sgst_rate,
-        igst_rate: line.igst_rate,
-        cgst_amount: line.cgst_amount,
-        sgst_amount: line.sgst_amount,
-        igst_amount: line.igst_amount,
-    }));
-
-    const { error: itemsError } = await supabaseAdmin
-        .from('invoice_items')
-        .insert(invoiceItems);
-
-    if (itemsError) {
-        await supabaseAdmin.from('invoices').delete().eq('id', insertedInvoice.id);
-        throw itemsError;
-    }
-
-    return getInvoiceRowById(insertedInvoice.id);
+    return getInvoiceRowById(String(insertedInvoiceId));
 }
 
 export async function updateInvoiceRow(id: string, companyId: string, payload: Partial<InvoicePayload>) {
@@ -752,7 +834,7 @@ export async function updateInvoiceRow(id: string, companyId: string, payload: P
     }
 
     const validationPayload = mergeInvoiceForValidation(existing, payload);
-    const validationError = validateInvoicePayload(validationPayload);
+    const validationError = validateInvoicePayload(validationPayload, { stateCodeFieldsToCheck: Object.keys(payload ?? {}) });
     if (validationError) {
         const err: any = new Error(validationError);
         err.statusCode = 400;
@@ -760,13 +842,21 @@ export async function updateInvoiceRow(id: string, companyId: string, payload: P
     }
 
     const updates: Record<string, unknown> = {};
+    let replacementItems: ReturnType<typeof toInvoiceItemRows> | null = null;
     if (payload.customer_id !== undefined) {
         await assertCustomerExistsForCompany(companyId, payload.customer_id ?? null);
         updates.customer_id = payload.customer_id;
     }
     if (payload.project_id !== undefined) {
-        await assertProjectExistsForCompany(companyId, payload.project_id ?? null);
+        await assertProjectExistsForCompany(companyId, payload.project_id ?? null, { keepDeletedProjectId: existing.project_id ?? null });
         updates.project_id = payload.project_id ?? null;
+    }
+    if (payload.customer_id !== undefined || payload.project_id !== undefined) {
+        await assertCustomerMatchesProject(
+            companyId,
+            payload.project_id !== undefined ? payload.project_id ?? null : existing.project_id ?? null,
+            payload.customer_id !== undefined ? payload.customer_id ?? null : existing.customer_id ?? null,
+        );
     }
     if (payload.invoice_number !== undefined) {
         const invoiceNumber = String(payload.invoice_number ?? '').trim();
@@ -850,47 +940,18 @@ export async function updateInvoiceRow(id: string, companyId: string, payload: P
         updates.sgst_rate = financials.sgst_rate;
         updates.igst_rate = financials.igst_rate;
 
-        const { error: deleteItemsError } = await supabaseAdmin
-            .from('invoice_items')
-            .delete()
-            .eq('invoice_id', id);
-        if (deleteItemsError) throw deleteItemsError;
-
-        const invoiceItems = computed.lines.map((line) => ({
-            invoice_id: id,
-            description: line.description,
-            quantity: line.quantity,
-            unit: line.unit,
-            rate: line.rate,
-            tax_percentage: line.tax_percentage,
-            tax_amount: line.tax_amount,
-            total_amount: line.total_amount,
-            display_order: line.display_order,
-            hsn_sac_code: line.hsn_sac_code,
-            tax_treatment: line.tax_treatment,
-            cgst_rate: line.cgst_rate,
-            sgst_rate: line.sgst_rate,
-            igst_rate: line.igst_rate,
-            cgst_amount: line.cgst_amount,
-            sgst_amount: line.sgst_amount,
-            igst_amount: line.igst_amount,
-        }));
-
-        const { error: insertItemsError } = await supabaseAdmin
-            .from('invoice_items')
-            .insert(invoiceItems);
-        if (insertItemsError) throw insertItemsError;
+        replacementItems = toInvoiceItemRows(computed.lines);
     }
 
-    const { data: updated, error } = await supabaseAdmin
-        .from('invoices')
-        .update(updates)
-        .eq('id', id)
-        .select('*')
-        .single();
-
-    if (error) throw error;
-    return getInvoiceRowById(updated.id);
+    // Fields and replacement items are written in one transaction; the draft check is repeated under a row lock.
+    const { error } = await supabaseAdmin.rpc('update_invoice_with_items', {
+        p_company_id: companyId,
+        p_invoice_id: id,
+        p_updates: updates,
+        p_items: replacementItems,
+    });
+    if (error) throw invoiceRpcError(error);
+    return getInvoiceRowById(id);
 }
 
 export async function issueInvoiceRow(id: string, companyId: string) {
@@ -907,14 +968,25 @@ export async function issueInvoiceRow(id: string, companyId: string) {
         throw err;
     }
 
+    // A draft saved before the current rules, or whose project was deleted since, must be corrected first.
+    await assertCustomerExistsForCompany(companyId, existing.customer_id ?? null);
+    await assertProjectExistsForCompany(companyId, existing.project_id ?? null);
+    await assertCustomerMatchesProject(companyId, existing.project_id ?? null, existing.customer_id ?? null);
+
     const { data, error } = await supabaseAdmin
         .from('invoices')
         .update({ status: 'Issued' })
         .eq('id', id)
+        .eq('status', 'Draft')
         .select('*')
-        .single();
+        .maybeSingle();
 
-    if (error) throw error;
+    if (error) throw conflictFromDb(error);
+    if (!data) {
+        const err: any = new Error('This invoice was changed by someone else. Reload and try again.');
+        err.statusCode = 409;
+        throw err;
+    }
     return data;
 }
 
@@ -955,10 +1027,16 @@ export async function cancelInvoiceRow(id: string, companyId: string) {
         .from('invoices')
         .update({ status: 'Cancelled' })
         .eq('id', id)
+        .eq('status', existing.status)
         .select('*')
-        .single();
+        .maybeSingle();
 
-    if (error) throw error;
+    if (error) throw conflictFromDb(error);
+    if (!data) {
+        const err: any = new Error('This invoice was changed by someone else. Reload and try again.');
+        err.statusCode = 409;
+        throw err;
+    }
     return data;
 }
 
@@ -991,9 +1069,15 @@ export async function deleteInvoiceRow(id: string, companyId: string) {
         .from('invoices')
         .update({ status: 'Cancelled' })
         .eq('id', id)
+        .eq('status', existing.status)
         .select('*')
-        .single();
+        .maybeSingle();
 
-    if (error) throw error;
+    if (error) throw conflictFromDb(error);
+    if (!data) {
+        const err: any = new Error('This invoice was changed by someone else. Reload and try again.');
+        err.statusCode = 409;
+        throw err;
+    }
     return { ok: true, invoice: data };
 }

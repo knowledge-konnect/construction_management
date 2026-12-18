@@ -1,7 +1,7 @@
 import { supabaseAdmin } from './auth.js';
 import { getCompanyById } from './company.js';
 
-export type DocumentType = 'Quotation' | 'BookingReceipt';
+export type DocumentType = 'Quotation' | 'BookingReceipt' | 'Receipt';
 
 /**
  * Confirmed live schema for document_sequences:
@@ -29,6 +29,9 @@ async function defaultPrefixFor(companyId: string, documentType: DocumentType): 
     const settingsRow = Array.isArray(company?.company_settings) ? company.company_settings[0] : company?.company_settings;
     if (documentType === 'BookingReceipt') {
         return settingsRow?.booking_prefix || 'BR';
+    }
+    if (documentType === 'Receipt') {
+        return 'RCPT';
     }
     return settingsRow?.quotation_prefix || 'QTN';
 }

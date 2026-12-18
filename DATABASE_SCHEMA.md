@@ -42,6 +42,7 @@ flowchart TD
 | `companies` | Tenant record: owner, name, contact/location, GST/PAN, branding |
 | `company_settings` | Quotation/booking/invoice prefixes, validity, terms, tax defaults, bank details, authorized person/signature, enabled business models |
 | `company_users` | Company membership and `owner/admin/staff` role; active flag and unique `(company_id, user_id)` |
+| `profiles` | Supabase-template leftover, not created by any numbered migration; it exists in `server/builderdocs_final_schema.sql` and in the live database. Columns `id` (PK, FK to `auth.users` ON DELETE CASCADE), `full_name`, `phone`, `created_at`, `updated_at`. It is the only table with an RLS policy ("Users manage own profile": `auth.uid() = id`). No code in `server/src`, `src` or `tests` reads or writes it, since the app uses its own `users`/`user_profiles`. Treat it as unused; do not build on it |
 
 ### Membership constraints
 
@@ -54,7 +55,7 @@ flowchart TD
 
 | Table | Purpose |
 |---|---|
-| `project_types` | Company-specific or global project categories. Canonical codes and names were normalized by migrations 0026/0028. |
+| `project_types` | Company-specific or global project categories. Canonical codes and names were normalized by migrations 0026/0028. Live review 2026-12-18: 21 global rows (`company_id` null). 13 are active; 12 of those have stage templates and `other` has none, so a project of type `other` is created without seeded stages. 8 are inactive legacy rows with no templates: `apartment_building`, `civil_only`, `DRAINAGE`, `extension`, `individual_house`, `INDUSTRIAL`, `interior`, `ROAD`. Three use upper-case codes unlike the snake_case canonical codes. They were left in place and not checked for references from existing projects or documents, so do not delete them without that check. |
 | `expense_categories` | Expense category master data |
 | `units_of_measure` | Units used by quotation/document lines and other workflows |
 | `payment_methods` | Payment-method master data |
@@ -125,10 +126,13 @@ Projects add business-model fields:
 | `invoices` | Customer/project invoice details, status, supply type, tax/discount fields, allocation behavior |
 | `invoice_items` | Invoice line item rows |
 | `payment_allocations` | Links a receipt and invoice with an allocated amount |
+| `payment_allocation_reversals` | Migration 0045. One row per removed allocation: company, original allocation id, receipt, invoice, amount, when it was applied, required reason, who removed it and when |
+
+Migration 0045 adds `voided_by` (user) and `void_reason` to `project_receipts`, `project_expenses` and `project_expense_payments`, and `voided_at`, `voided_by`, `void_reason` to `project_investor_contributions`, which are now voided instead of deleted.
 
 Financial company scope was backfilled by migration 0014 and extended by 0035. Project receipts now permit `project_id = null` for company-level receipts.
 
-Expense status is `unpaid`, `partially_paid`, `paid`, or `void`. Expense type is `direct` or `supplier_bill`.
+Expense status is `unpaid`, `partially_paid`, `paid`, or `void`. Expense type is `direct` or `supplier_bill`. The API refuses `partially_paid` for a direct expense (all or nothing); there is no database constraint for it yet, so a legacy row can still hold it and is treated as unpaid.
 
 ## 7. Purchase and material tables
 
@@ -212,11 +216,17 @@ For high-volume deployments, migration comments recommend `CREATE INDEX CONCURRE
 | `create_project_with_stages` / `create_project_with_stages_with_business_model` | Transactionally creates a project and seed stages with business-model and arrangement validation |
 | `allocate_document_number` | Allocates quotation/booking document numbers per company |
 | `save_quotation` | Optimistically saves quotation, recalculates totals, replaces child rows, increments version, and transactionally triggers first full-quotation quota accounting |
-| `confirm_booking_receipt_unit` | Locks/validates a unit and marks it booked |
-| `cancel_booking_receipt_unit` | Cancels a booking and restores prior unit status |
-| `apply_receipt_allocation` | Locks receipt/invoice, validates states/balances, and inserts the minimum valid allocation |
+| `confirm_booking_receipt_unit` | Locks the document, then the unit; validates and marks it booked. Since 0049 it requires a `BookingReceipt` linked to a project (a null project used to slip past the project check), checks that the booking-details row exists, and keeps a `Completed` status |
+| `cancel_booking_receipt_unit` | Locks the document, the booking and the unit; marks the booking cancelled. Since 0049 the unit is released only if this booking was `Confirmed`/`Completed`, so cancelling or deleting a draft or an already-cancelled booking cannot free a unit another booking holds |
+| `create_invoice_with_items` / `update_invoice_with_items` | 0050. Save an invoice and its items in one transaction (server-computed totals passed in). The update locks the invoice row, refuses anything but a Draft (SQLSTATE 55000), replaces the items only when given, and sets `updated_at`. EXECUTE is limited to `service_role` |
+| `enforce_payment_allocation_scope`, `forbid_allocated_receipt_scope_change`, `forbid_allocated_invoice_scope_change` | 0050 trigger functions, see section 13 |
+| `supplier_bill_expected_status`, `sync_supplier_bill_status`, `refresh_supplier_bill_status_from_payment` | 0050. Derive a supplier bill's status from its non-voided payments, see section 13 |
+| `apply_receipt_allocation` | Locks receipt/invoice, validates states/balances, and inserts the minimum valid allocation. Since 0045 it also rejects a voided receipt, a receipt from another customer, and a receipt from another project (a company-level receipt may pay any project's invoice) |
+| `remove_receipt_allocation` | 0045. Locks receipt then invoice, logs the allocation in `payment_allocation_reversals` with a required reason, deletes it, and returns the receipt remaining and invoice outstanding afterwards |
 
 The original 0001 migration also adds trigger functions that validate project source quotations, progress-stage links, attachment links, master scope, customer scope, project scope, expense scope, payment-method scope, and document item units.
+
+Migration 0044 replaces `validate_project_source_quotation()` and its trigger on `projects`: besides the same-company, Quotation and Accepted checks, it now also (on insert, or when the source or customer changes) requires the project customer to match the quotation customer and, under a per-chain advisory lock, rejects a second live project for any quotation in the same revision chain with SQLSTATE 23505. It also recreates `ux_projects_company_source_document` as a partial index (`deleted_at IS NULL`), so a soft-deleted project no longer holds its quotation. `UNIQUE (company_id, project_number)` is unchanged and still includes soft-deleted projects.
 
 ## 13. Triggers
 
@@ -224,7 +234,7 @@ The base migration adds `set_updated_at` triggers to identity, company, customer
 
 Validation triggers from migration 0001 include:
 
-- Project source quotation validation.
+- Project source quotation validation (same company, Accepted, customer match, one live project per revision chain; migration 0044).
 - Progress update stage-link validation.
 - Attachment link validation.
 - Document/project/master/customer scope validation.
@@ -234,6 +244,20 @@ Validation triggers from migration 0001 include:
 - Document item unit scope validation.
 
 Later migrations add triggers for parties, POs, material receipts, and project units.
+
+Migration 0050 adds these finance guards. They sit next to, and do not replace, the balance triggers (`trg_enforce_payment_allocation_balance`, `trg_enforce_project_expense_bill_balance`, `trg_enforce_project_expense_payment_balance`, `trg_enforce_project_receipt_allocation_balance`, `trg_enforce_invoice_allocation_balance`), which run first because trigger names sort alphabetically:
+
+| Trigger | On | Rule |
+|---|---|---|
+| `trg_payment_allocation_scope` | `payment_allocations` insert / update of receipt, invoice, company | The receipt must have a customer, the invoice's customer; a project receipt may only pay an invoice of the same project (company-level receipts and invoices may cross projects) |
+| `trg_receipts_allocated_scope_frozen` | `project_receipts` update of customer, project, company | Refused while the receipt has allocations; locks the receipt row first |
+| `trg_invoices_allocated_scope_frozen` | `invoices` update of customer, project, company | Same, for an invoice |
+| `trg_sync_supplier_bill_status` | `project_expenses` insert / update of bill amount, status, voided_at, expense_type | For a non-void `supplier_bill`, the status is set to `unpaid` / `partially_paid` / `paid` from its non-voided payments, so a hand-written status is overwritten |
+| `trg_refresh_supplier_bill_status` | `project_expense_payments` after insert, delete, update of amount / voided_at / project_expense_id | Re-derives the status of the affected bill(s) |
+
+0050 also repairs any supplier bill whose stored status disagrees with its payments. The review of 2026-12-18 found one (`paid`, no payments).
+
+A hard delete of a customer that has allocated receipts or invoices now fails, because the `SET NULL` it applies would change an allocated customer.
 
 ## 14. Row Level Security and access
 
@@ -271,6 +295,12 @@ Migration sequence highlights:
 - `0028`–`0031`: project-type canonicalization, stage statuses/templates/master sync.
 - `0032`–`0035`: profile phone, booking receipt fields, unit resave, nullable project receipts.
 - `0036`–`0038`: idempotency and performance indexes.
+- `0045`: void reason/actor columns, voidable investor contributions, allocation removal with a reversal log, allocation customer/project match.
+- `0046`: `document_sequences.document_type` also allows `Invoice` and `Receipt`; receipts are numbered from the `Receipt` series.
+- `0047`: adds the `material_supply` project type and its stage templates.
+- `0049`: `confirm_booking_receipt_unit` and `cancel_booking_receipt_unit` hardened (see section 12). Functions only, no data change.
+- `0050`: allocation scope and frozen-scope triggers, supplier bill status derived from payments (with a repair of existing rows), and the atomic invoice save functions. Apply it before deploying the server that calls `create_invoice_with_items` / `update_invoice_with_items`.
+- `0048`: revokes EXECUTE on `count_quotation_quota_on_full_save()` from PUBLIC, `anon` and `authenticated`, and pins `search_path = public, pg_temp` on 23 functions that had none. No behaviour change.
 
 Rollback SQL is present for migrations 0022 and 0030. It must not be run casually on production data.
 
@@ -278,6 +308,26 @@ Rollback SQL is present for migrations 0022 and 0030. It must not be run casuall
 
 - The live database may include objects or data corrections not represented in every migration file; no live schema introspection was performed.
 - `server/builderdocs_final_schema.sql` is a snapshot and includes Supabase-managed auth/storage objects not owned by this application migration set.
-- The repository does not contain a migration runner or applied-migration ledger.
+- The repository has a runner (`npm run migrate`) but the live database has no `public.schema_migrations` ledger (checked 2026-12-18), so it was loaded by other means and must be baselined before the runner is used. See `docs/technical-debt.md`.
 - RLS policy completeness cannot be inferred only from enabled-RLS flags; live policies should be verified in the Supabase console before trusting direct database access.
 - Duplicate migration numbering (`0022`, `0023`, `0026`, `0036`) requires reviewing chronological deployment order from the environment rather than assuming filenames alone.
+
+### Migration 0051 (expense payment integrity, not yet applied)
+
+| Object | Purpose |
+|---|---|
+| `expense_audit_log` | Append-only history of expense and payment edits and cancellations: `company_id`, `entity_type` (`project_expense`, `project_expense_payment`, `company_expense`), `entity_id`, `action` (`create`, `update`, `void`), `reason` (required for `void`), `before_data`, `after_data`, `actor_id`, `created_at`. RLS enabled, no policies (service role only). |
+| `trg_expense_audit_log_immutable` | Blocks UPDATE and DELETE of audit rows (only clearing `actor_id` when a user is deleted is allowed) |
+| `trg_expense_payment_voided_immutable` | `project_expense_payments` before update: a voided payment cannot change (clearing `voided_by` when a user is deleted is allowed) |
+| `apply_expense_change(company, actor, entity, action, entity_id, values, reason)` | The only write path the API uses for project expenses and supplier payments: create / update / void, supplier-bill status recompute and audit row in one transaction. Column allow-lists; `company_id` always from the caller; P0002 not found, 22023 bad input, P0001 rule violation. Execute granted to `service_role` only. |
+| `enforce_project_expense_payment_balance`, `enforce_project_expense_bill_balance` and their two triggers | Exist in the schema dump but in no earlier migration; 0051 creates them only if missing |
+
+### Migration 0052 (company expenses, not yet applied)
+
+| Object | Purpose |
+|---|---|
+| `expense_categories.applies_to` | `project` (default for every existing row), `company` or `both`; check constraint `expense_categories_applies_to_check`. Six global company categories are added: rent, salaries, utilities, internet, marketing, administration. |
+| `company_expenses` | Company overhead not tied to a project: `company_id`, `category_id`, `category`, `description`, `vendor_name`, `reference_number`, `amount` (> 0), `expense_date`, `status` (`unpaid`, `paid`, `void`), `paid_date` and `payment_method` (required when paid), `payment_method_id`, `notes`, `created_by`, void fields. RLS enabled, no policies (service role only). |
+| `trg_company_expenses_scope` | Category must be global or the company's and `company`/`both`; payment method must be global or the company's |
+| `trg_company_expenses_voided_immutable` | A cancelled company expense cannot change (clearing a user reference on user deletion is allowed) |
+| `apply_company_expense_change(company, actor, action, id, values, reason)` | Create / update / void plus the `expense_audit_log` row in one transaction. Reason required to cancel and to edit a paid expense. Execute granted to `service_role` only. |

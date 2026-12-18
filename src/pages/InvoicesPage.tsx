@@ -1,4 +1,7 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
+import VoidReasonField from '@/components/VoidReasonField';
+import { netCustomerOutstanding, invoicePaymentStatus, invoicePaymentStatusTone, invoicesForReceiptAllocation, projectCustomerOptionId, projectsForCustomer } from '@/lib/financeDisplay';
+import { todayInIndia } from '@/lib/quotationStatus';
 import DataTable, { CellText, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, Modal, PageHeader, PremiumCard, StatCard, StatusPill } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
@@ -18,9 +21,33 @@ function formatCurrency(value: unknown) {
     return money.format(Number(value ?? 0));
 }
 
+const RECEIPT_PAYMENT_METHODS = [
+    { value: 'cash', label: 'Cash' },
+    { value: 'upi', label: 'UPI' },
+    { value: 'bank_transfer', label: 'Bank transfer' },
+    { value: 'cheque', label: 'Cheque' },
+    { value: 'other', label: 'Other' },
+];
+
+function paymentMethodLabel(value: unknown) {
+    const found = RECEIPT_PAYMENT_METHODS.find((method) => method.value === value);
+    return found?.label ?? String(value ?? 'Cash');
+}
+
+function isSimpleInvoice(invoice: any) {
+    const items = Array.isArray(invoice?.items) ? invoice.items : [];
+    if (items.length !== 1) return false;
+    const [item] = items;
+    return Number(item?.quantity ?? 0) === 1
+        && Number(item?.tax_percentage ?? 0) === 0
+        && Number(invoice?.discount_amount ?? 0) === 0
+        && Number(invoice?.discount_percentage ?? 0) === 0
+        && !invoice?.is_gst_invoice;
+}
+
+// Default form dates use the India calendar day, not UTC (UTC is still the previous day before 5:30 am IST).
 function getToday() {
-    const now = new Date();
-    return now.toISOString().slice(0, 10);
+    return todayInIndia();
 }
 
 function invoicePdfFilename(invoiceNumber: string | null | undefined, fallback: string) {
@@ -42,6 +69,7 @@ function formatDate(value: unknown) {
 
 export default function InvoicesPage() {
     const { company } = useCompany();
+    const canManageFinance = company?.callerRole === 'owner' || company?.callerRole === 'admin';
     const { push } = useToast();
     const [searchParams, setSearchParams] = useSearchParams();
     const selectedProjectId = searchParams.get('projectId') ?? '';
@@ -54,12 +82,24 @@ export default function InvoicesPage() {
     const [showCreateInvoiceForm, setShowCreateInvoiceForm] = useState(false);
     const [showCreateReceiptForm, setShowCreateReceiptForm] = useState(false);
     const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
+    const [editingInvoiceSnapshot, setEditingInvoiceSnapshot] = useState<any | null>(null);
     const [editingReceiptId, setEditingReceiptId] = useState<string | null>(null);
     const [deleteInvoiceId, setDeleteInvoiceId] = useState<string | null>(null);
     const [deleteReceiptId, setDeleteReceiptId] = useState<string | null>(null);
+    const [receiptVoidReason, setReceiptVoidReason] = useState('');
+    const [nextInvoiceNumber, setNextInvoiceNumber] = useState<string | null>(null);
+    const [placeOfSupply, setPlaceOfSupply] = useState('');
+    const [nextReceiptNumber, setNextReceiptNumber] = useState<string | null>(null);
+    const [editingReceiptNumber, setEditingReceiptNumber] = useState('');
+    const [appliedTarget, setAppliedTarget] = useState<{ receiptId: string; receiptNumber: string } | null>(null);
+    const [appliedRows, setAppliedRows] = useState<Array<{ id: string; invoiceId: string; allocatedAmount: number; createdAt: string | null }>>([]);
+    const [appliedLoading, setAppliedLoading] = useState(false);
+    const [removeAllocation, setRemoveAllocation] = useState<{ id: string; invoiceId: string; allocatedAmount: number } | null>(null);
+    const [removeReason, setRemoveReason] = useState('');
+    const [pendingInvoiceAction, setPendingInvoiceAction] = useState<{ type: 'issue' | 'cancel'; invoice: any } | null>(null);
     const [savingInvoice, setSavingInvoice] = useState(false);
     const [savingReceipt, setSavingReceipt] = useState(false);
-    const [allocationTarget, setAllocationTarget] = useState<{ receiptId: string; receiptNumber: string } | null>(null);
+    const [allocationTarget, setAllocationTarget] = useState<{ receiptId: string; receiptNumber: string; customerId: string | null; projectId: string | null } | null>(null);
     const [allocationAmount, setAllocationAmount] = useState('');
     const [allocationInvoiceId, setAllocationInvoiceId] = useState('');
     const [invoiceForm, setInvoiceForm] = useState({
@@ -75,46 +115,68 @@ export default function InvoicesPage() {
         customerId: '',
         projectId: '',
         amount: '',
+        paymentMethod: 'cash',
         receivedDate: getToday(),
         referenceNumber: '',
         notes: '',
     });
 
-    const customerOptions = useMemo(() => {
-        const merged = new Map<string, { id: string; name: string; email?: string; mobile?: string; address?: string; city?: string; state?: string; pincode?: string }>();
+    const { customerOptions, customerMap, customerAlias } = useMemo(() => {
+        type Option = { id: string; name: string; email?: string; mobile?: string; address?: string; city?: string; state?: string; pincode?: string };
+        const toOption = (row: any): Option => ({
+            id: row.id,
+            name: row.name ?? 'Unknown customer',
+            email: row.email ?? '',
+            mobile: row.mobile ?? '',
+            address: row.address ?? '',
+            city: row.city ?? '',
+            state: row.state ?? '',
+            pincode: row.pincode ?? '',
+        });
+        const identityKey = (row: any, option: Option) => {
+            const partyId = row.partyId ?? row.party_id ?? null;
+            if (partyId) return `party:${partyId}`;
+            const name = option.name.trim().toLowerCase();
+            const contact = (option.mobile || option.email || '').trim().toLowerCase();
+            return `name:${name}|${contact}`;
+        };
+
+        // Customer records and party records describe the same person, so one person gets one dropdown entry.
+        const byKey = new Map<string, Option>();
+        const lookup = new Map<string, Option>();
+        const alias = new Map<string, string>();
+        const register = (row: any, keys: string[]) => {
+            if (!row?.id) return;
+            const option = toOption(row);
+            lookup.set(option.id, option);
+            const existing = keys.map((key) => byKey.get(key)).find(Boolean);
+            if (existing) {
+                alias.set(option.id, existing.id);
+                keys.forEach((key) => { if (!byKey.has(key)) byKey.set(key, existing); });
+                return;
+            }
+            keys.forEach((key) => byKey.set(key, option));
+        };
 
         for (const customer of customers) {
-            if (!customer?.id) continue;
-            merged.set(customer.id, {
-                id: customer.id,
-                name: customer.name ?? 'Unknown customer',
-                email: customer.email ?? '',
-                mobile: customer.mobile ?? '',
-                address: customer.address ?? '',
-                city: customer.city ?? '',
-                state: customer.state ?? '',
-                pincode: customer.pincode ?? '',
-            });
+            const option = toOption(customer);
+            const keys = [identityKey(customer, option)];
+            if (customer?.partyId) keys.push(`party:${customer.partyId}`);
+            register(customer, keys);
         }
-
         for (const party of partyCustomers) {
-            if (!party?.id || merged.has(party.id)) continue;
-            merged.set(party.id, {
-                id: party.id,
-                name: party.name ?? 'Unknown customer',
-                email: party.email ?? '',
-                mobile: party.mobile ?? '',
-                address: party.address ?? '',
-                city: party.city ?? '',
-                state: party.state ?? '',
-                pincode: party.pincode ?? '',
-            });
+            const option = toOption(party);
+            register(party, [`party:${party.id}`, identityKey({}, option)]);
         }
 
-        return Array.from(merged.values()).sort((left, right) => left.name.localeCompare(right.name));
+        const options = Array.from(new Set(byKey.values())).sort((left, right) => left.name.localeCompare(right.name));
+        return { customerOptions: options, customerMap: lookup, customerAlias: alias };
     }, [customers, partyCustomers]);
 
-    const customerMap = useMemo(() => new Map(customerOptions.map((customer) => [customer.id, customer])), [customerOptions]);
+    const allocatableInvoices = allocationTarget ? invoicesForReceiptAllocation(invoices, allocationTarget) : [];
+
+    const invoiceAmountLocked = Boolean(editingInvoiceId && editingInvoiceSnapshot && !isSimpleInvoice(editingInvoiceSnapshot));
+
     const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 
     const setProjectScope = (nextProjectId: string) => {
@@ -163,30 +225,9 @@ export default function InvoicesPage() {
         void loadData();
     }, [company?.companyId, selectedProjectId]);
 
-    useEffect(() => {
-        if (!selectedProjectId) {
-            setInvoiceForm((previous) => (previous.projectId ? { ...previous, projectId: '' } : previous));
-            return;
-        }
-
-        if (!invoiceForm.projectId) {
-            setInvoiceForm((previous) => ({ ...previous, projectId: selectedProjectId }));
-        }
-    }, [selectedProjectId, invoiceForm.projectId]);
-
-    useEffect(() => {
-        if (!selectedProjectId) {
-            setReceiptForm((previous) => (previous.projectId ? { ...previous, projectId: '' } : previous));
-            return;
-        }
-
-        if (!receiptForm.projectId) {
-            setReceiptForm((previous) => ({ ...previous, projectId: selectedProjectId }));
-        }
-    }, [selectedProjectId, receiptForm.projectId]);
-
     const totals = useMemo(() => {
-        const issued = invoices.filter((invoice) => String(invoice.status ?? '').trim() !== 'Cancelled');
+        // Same rules as Reports: only issued invoices are billed or owed; drafts and cancelled invoices are not.
+        const issued = invoices.filter((invoice) => String(invoice.status ?? '').trim() === 'Issued');
         const outstanding = issued.reduce((sum, invoice) => {
             const grandTotal = Number(invoice.grand_total ?? 0);
             const paid = Number(invoice.paid_amount ?? invoice.paidAmount ?? 0);
@@ -197,11 +238,13 @@ export default function InvoicesPage() {
         const cashReceived = receipts.filter((receipt) => !receipt.voidedAt && !receipt.voided_at).reduce((sum, receipt) => sum + Number(receipt.amount ?? 0), 0);
         const allocated = receipts.filter((receipt) => !receipt.voidedAt && !receipt.voided_at).reduce((sum, receipt) => sum + Number(receipt.allocatedAmount ?? receipt.allocated_amount ?? 0), 0);
         const unallocated = receipts.filter((receipt) => !receipt.voidedAt && !receipt.voided_at).reduce((sum, receipt) => sum + Number(receipt.unallocatedAmount ?? receipt.unallocated_amount ?? 0), 0);
+        const netOutstanding = netCustomerOutstanding(issued, receipts);
 
         return {
             count: issued.length,
             billed: issued.reduce((sum, invoice) => sum + Number(invoice.grand_total ?? 0), 0),
             outstanding,
+            netOutstanding,
             cashReceived,
             allocated,
             unallocated,
@@ -219,6 +262,8 @@ export default function InvoicesPage() {
             notes: '',
         });
         setEditingInvoiceId(null);
+        setEditingInvoiceSnapshot(null);
+        setPlaceOfSupply('');
     };
 
     const resetReceiptForm = () => {
@@ -226,6 +271,7 @@ export default function InvoicesPage() {
             customerId: '',
             projectId: selectedProjectId || '',
             amount: '',
+            paymentMethod: 'cash',
             receivedDate: getToday(),
             referenceNumber: '',
             notes: '',
@@ -266,11 +312,27 @@ export default function InvoicesPage() {
         return created.id;
     };
 
+    const loadNextInvoiceNumber = () => {
+        setNextInvoiceNumber(null);
+        void apiGet<{ nextNumber?: string | null }>('/api/invoices/next-sequence').then((result) => {
+            setNextInvoiceNumber(result.data?.nextNumber ?? null);
+        });
+    };
+
+    const loadNextReceiptNumber = () => {
+        setNextReceiptNumber(null);
+        void apiGet<{ nextNumber?: string | null }>('/api/receipts/next-number').then((result) => {
+            setNextReceiptNumber(result.data?.nextNumber ?? null);
+        });
+    };
+
     const handleOpenInvoiceForm = (invoice?: any) => {
         if (invoice) {
             setEditingInvoiceId(invoice.id);
+            setEditingInvoiceSnapshot(invoice);
+            setPlaceOfSupply(invoice.place_of_supply_state_code ?? '');
             setInvoiceForm({
-                customerId: invoice.customer_id ?? '',
+                customerId: customerAlias.get(invoice.customer_id) ?? invoice.customer_id ?? '',
                 projectId: invoice.project_id ?? '',
                 invoiceNumber: invoice.invoice_number ?? '',
                 invoiceDate: invoice.invoice_date ?? getToday(),
@@ -280,6 +342,7 @@ export default function InvoicesPage() {
             });
         } else {
             resetInvoiceForm();
+            loadNextInvoiceNumber();
         }
         setShowCreateInvoiceForm(true);
         setShowCreateReceiptForm(false);
@@ -288,16 +351,20 @@ export default function InvoicesPage() {
     const handleOpenReceiptForm = (receipt?: any) => {
         if (receipt) {
             setEditingReceiptId(receipt.id);
+            setEditingReceiptNumber(receipt.receiptNumber ?? receipt.receipt_number ?? '');
             setReceiptForm({
-                customerId: receipt.customerId ?? receipt.customer_id ?? '',
+                customerId: customerAlias.get(receipt.customerId ?? receipt.customer_id) ?? receipt.customerId ?? receipt.customer_id ?? '',
                 projectId: receipt.projectId ?? receipt.project_id ?? '',
                 amount: String(receipt.amount ?? 0),
+                paymentMethod: receipt.paymentMethod ?? receipt.payment_method ?? 'cash',
                 receivedDate: receipt.receivedDate ?? receipt.received_date ?? getToday(),
                 referenceNumber: receipt.referenceNumber ?? receipt.reference_number ?? '',
                 notes: receipt.notes ?? '',
             });
         } else {
             resetReceiptForm();
+            setEditingReceiptNumber('');
+            loadNextReceiptNumber();
         }
         setShowCreateReceiptForm(true);
         setShowCreateInvoiceForm(false);
@@ -401,7 +468,7 @@ export default function InvoicesPage() {
             `Customer: ${customerName}`,
             `Project: ${projectName}`,
             `Date: ${formatDate(receipt.receivedDate ?? receipt.received_date ?? '')}`,
-            `Payment method: ${String(receipt.paymentMethod ?? receipt.payment_method ?? 'Cash')}`,
+            `Payment method: ${paymentMethodLabel(receipt.paymentMethod ?? receipt.payment_method)}`,
             `Reference: ${receipt.referenceNumber ?? receipt.reference_number ?? '—'}`,
         ];
         lines.forEach((line, index) => {
@@ -432,12 +499,15 @@ export default function InvoicesPage() {
 
     const openInvoiceFormForCreate = () => {
         resetInvoiceForm();
+        loadNextInvoiceNumber();
         setShowCreateInvoiceForm(true);
         setShowCreateReceiptForm(false);
     };
 
     const openReceiptFormForCreate = () => {
         resetReceiptForm();
+        setEditingReceiptNumber('');
+        loadNextReceiptNumber();
         setShowCreateReceiptForm(true);
         setShowCreateInvoiceForm(false);
     };
@@ -464,14 +534,59 @@ export default function InvoicesPage() {
             return;
         }
 
-        const result = await apiDelete<{ ok?: boolean; error?: string }>(`/api/receipts/${deleteReceiptId}`);
+        if (!receiptVoidReason.trim()) {
+            push('error', 'Enter a reason before voiding this receipt.');
+            return;
+        }
+
+        const result = await apiDelete<{ ok?: boolean; error?: string }>(`/api/receipts/${deleteReceiptId}`, { reason: receiptVoidReason.trim() });
         if (result.error) {
             push('error', result.error);
             return;
         }
-        push('success', 'Receipt deleted.');
+        push('success', 'Receipt voided. It no longer counts as money received.');
         setDeleteReceiptId(null);
+        setReceiptVoidReason('');
         await loadData();
+    };
+
+    const openAppliedPayments = async (receiptId: string, receiptNumber: string) => {
+        setAppliedTarget({ receiptId, receiptNumber });
+        setAppliedRows([]);
+        setAppliedLoading(true);
+        const result = await apiGet<{ allocations?: any[] }>(`/api/receipts/${receiptId}/allocations`);
+        setAppliedLoading(false);
+        if (result.error) {
+            push('error', result.error);
+            return;
+        }
+        setAppliedRows((result.data?.allocations ?? []).map((row: any) => ({
+            id: row.id,
+            invoiceId: row.invoiceId ?? row.invoice_id,
+            allocatedAmount: Number(row.allocatedAmount ?? row.allocated_amount ?? 0),
+            createdAt: row.createdAt ?? row.created_at ?? null,
+        })));
+    };
+
+    const handleRemoveAllocation = async () => {
+        if (!removeAllocation || !appliedTarget) return;
+        if (!removeReason.trim()) {
+            push('error', 'Enter a reason before removing this payment.');
+            return;
+        }
+        const result = await apiDelete<{ removedAmount?: number }>(
+            `/api/receipts/${appliedTarget.receiptId}/allocations/${removeAllocation.id}`,
+            { reason: removeReason.trim() },
+        );
+        if (result.error) {
+            push('error', result.error);
+            return;
+        }
+        push('success', `${formatCurrency(result.data?.removedAmount ?? removeAllocation.allocatedAmount)} removed from the invoice and returned to ${appliedTarget.receiptNumber}.`);
+        setRemoveAllocation(null);
+        setRemoveReason('');
+        await loadData();
+        await openAppliedPayments(appliedTarget.receiptId, appliedTarget.receiptNumber);
     };
 
     const handleSaveInvoice = async () => {
@@ -490,34 +605,63 @@ export default function InvoicesPage() {
             const resolvedCustomerId = await ensureCustomerSelection(invoiceForm.customerId);
             setInvoiceForm((previous) => ({ ...previous, customerId: resolvedCustomerId }));
 
-            const payload = {
-                invoice: {
-                    customer_id: resolvedCustomerId,
-                    project_id: invoiceForm.projectId || null,
-                    invoice_number: invoiceForm.invoiceNumber || `INV-${Date.now()}`,
-                    invoice_date: invoiceForm.invoiceDate || getToday(),
-                    due_date: invoiceForm.dueDate || null,
-                    status: 'Draft',
-                    notes: invoiceForm.notes || null,
-                    supply_type: 'intra_state',
-                    is_gst_invoice: false,
-                    tax_inclusive: false,
-                    items: [
-                        {
-                            description: 'Professional service / supply item',
-                            quantity: 1,
-                            unit: 'nos',
-                            rate: Number(invoiceForm.amount),
-                            tax_percentage: 0,
-                            total_amount: Number(invoiceForm.amount),
-                        },
-                    ],
-                },
+            const common = {
+                customer_id: resolvedCustomerId,
+                project_id: invoiceForm.projectId || null,
+                invoice_date: invoiceForm.invoiceDate || getToday(),
+                due_date: invoiceForm.dueDate || null,
+                notes: invoiceForm.notes || null,
             };
+            const amount = Number(invoiceForm.amount);
+            if (editingInvoiceSnapshot?.is_gst_invoice) {
+                if (!/^\d{2}$/.test(placeOfSupply.trim())) {
+                    push('error', 'Enter the place of supply as a two-digit GST state code, for example 27.');
+                    return;
+                }
+                Object.assign(common, { place_of_supply_state_code: placeOfSupply.trim() });
+            }
 
-            const result = editingInvoiceId
-                ? await apiPut<{ invoice: any }>(`/api/invoices/${editingInvoiceId}`, payload.invoice)
-                : await apiPost<{ invoice: any }>('/api/invoices', payload);
+            let result;
+            if (editingInvoiceId && editingInvoiceSnapshot) {
+                // An edit sends only what this form can change; saved line items, tax, discount and GST stay as stored.
+                const amountChanged = isSimpleInvoice(editingInvoiceSnapshot)
+                    && Math.round(amount * 100) !== Math.round(Number(editingInvoiceSnapshot.grand_total ?? 0) * 100);
+                const [existingItem] = editingInvoiceSnapshot.items ?? [];
+                const updatePayload = amountChanged
+                    ? {
+                        ...common,
+                        items: [{
+                            description: existingItem?.description || 'Professional service / supply item',
+                            quantity: 1,
+                            unit: existingItem?.unit || 'nos',
+                            rate: amount,
+                            tax_percentage: 0,
+                            total_amount: amount,
+                        }],
+                    }
+                    : common;
+                result = await apiPut<{ invoice: any }>(`/api/invoices/${editingInvoiceId}`, updatePayload);
+            } else {
+                result = await apiPost<{ invoice: any }>('/api/invoices', {
+                    invoice: {
+                        ...common,
+                        status: 'Draft',
+                        supply_type: 'intra_state',
+                        is_gst_invoice: false,
+                        tax_inclusive: false,
+                        items: [
+                            {
+                                description: 'Professional service / supply item',
+                                quantity: 1,
+                                unit: 'nos',
+                                rate: amount,
+                                tax_percentage: 0,
+                                total_amount: amount,
+                            },
+                        ],
+                    },
+                });
+            }
 
             if (result.error) {
                 push('error', result.error);
@@ -556,7 +700,7 @@ export default function InvoicesPage() {
                 projectId: receiptForm.projectId || null,
                 amount: Number(receiptForm.amount),
                 receivedDate: receiptForm.receivedDate || getToday(),
-                paymentMethod: 'cash',
+                paymentMethod: receiptForm.paymentMethod || 'cash',
                 referenceNumber: receiptForm.referenceNumber || null,
                 notes: receiptForm.notes || null,
             };
@@ -601,6 +745,14 @@ export default function InvoicesPage() {
         }
         push('success', 'Invoice cancelled.');
         await loadData();
+    };
+
+    const handleConfirmInvoiceAction = async () => {
+        if (!pendingInvoiceAction) return;
+        const { type, invoice } = pendingInvoiceAction;
+        setPendingInvoiceAction(null);
+        if (type === 'issue') await handleIssueInvoice(invoice.id);
+        else await handleCancelInvoice(invoice.id);
     };
 
     const handleCreateReceipt = async () => {
@@ -663,7 +815,15 @@ export default function InvoicesPage() {
             }));
         }
 
-        push('success', `Allocated to invoice: ${allocationTarget.receiptNumber}`);
+        const appliedAmount = Number(allocationData?.allocatedAmount ?? allocationData?.allocation?.amount);
+        const requestedAmount = Number(allocationAmount);
+        if (Number.isFinite(appliedAmount) && appliedAmount > 0 && appliedAmount < requestedAmount) {
+            push('success', `${formatCurrency(appliedAmount)} applied from ${allocationTarget.receiptNumber}, less than the ${formatCurrency(requestedAmount)} requested, because that is all the receipt or invoice had left.`);
+        } else if (Number.isFinite(appliedAmount) && appliedAmount > 0) {
+            push('success', `${formatCurrency(appliedAmount)} applied from ${allocationTarget.receiptNumber} to the invoice.`);
+        } else {
+            push('success', `Allocated to invoice: ${allocationTarget.receiptNumber}`);
+        }
         setAllocationTarget(null);
         setAllocationInvoiceId('');
         setAllocationAmount('');
@@ -720,7 +880,15 @@ export default function InvoicesPage() {
         {
             key: 'status',
             header: 'Status',
-            cell: (i) => <StatusPill label={String(i.status ?? 'Draft')} tone={i.status === 'Cancelled' ? 'danger' : i.status === 'Issued' ? 'success' : 'info'} />,
+            cell: (i) => {
+                const paymentStatus = invoicePaymentStatus(i, getToday());
+                return (
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                        <StatusPill label={String(i.status ?? 'Draft')} tone={i.status === 'Cancelled' ? 'danger' : i.status === 'Issued' ? 'success' : 'info'} />
+                        {paymentStatus && <StatusPill label={paymentStatus} tone={invoicePaymentStatusTone(paymentStatus)} />}
+                    </span>
+                );
+            },
         },
         {
             key: 'actions',
@@ -742,7 +910,7 @@ export default function InvoicesPage() {
                                 <Download className="h-3.5 w-3.5" />
                                 PDF
                             </AppButton>
-                            <AppButton variant="secondary" className="!min-h-[32px] !px-2.5 !py-1 text-xs" onClick={() => void handleIssueInvoice(i.id)}>
+                            <AppButton variant="secondary" className="!min-h-[32px] !px-2.5 !py-1 text-xs" onClick={() => setPendingInvoiceAction({ type: 'issue', invoice: i })}>
                                 Issue
                             </AppButton>
                         </>
@@ -753,7 +921,7 @@ export default function InvoicesPage() {
                                 <Download className="h-3.5 w-3.5" />
                                 PDF
                             </AppButton>
-                            <AppButton variant="outline" className="!min-h-[32px] !px-2.5 !py-1 text-xs" onClick={() => void handleCancelInvoice(i.id)}>
+                            <AppButton variant="outline" className="!min-h-[32px] !px-2.5 !py-1 text-xs" onClick={() => setPendingInvoiceAction({ type: 'cancel', invoice: i })}>
                                 Cancel
                             </AppButton>
                         </>
@@ -768,7 +936,12 @@ export default function InvoicesPage() {
             key: 'receipt',
             header: 'Receipt',
             sortValue: (r) => r.receiptNumber ?? null,
-            cell: (r) => <span className="font-semibold text-[var(--text)]">{r.receiptNumber ?? '—'}</span>,
+            cell: (r) => (
+                <span className="inline-flex items-center gap-2">
+                    <span className={`font-semibold ${r.voidedAt || r.voided_at ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text)]'}`}>{r.receiptNumber ?? '—'}</span>
+                    {(r.voidedAt || r.voided_at) && <StatusPill label="Voided" tone="danger" />}
+                </span>
+            ),
         },
         {
             key: 'customer',
@@ -790,7 +963,7 @@ export default function InvoicesPage() {
         {
             key: 'method',
             header: 'Method',
-            cell: (r) => <CellText>{String(r.paymentMethod ?? r.payment_method ?? 'Cash')}</CellText>,
+            cell: (r) => <CellText>{paymentMethodLabel(r.paymentMethod ?? r.payment_method)}</CellText>,
         },
         {
             key: 'amount',
@@ -820,7 +993,9 @@ export default function InvoicesPage() {
             cell: (r) => {
                 const allocatedAmount = Number(r.allocatedAmount ?? r.allocated_amount ?? 0);
                 const unallocatedAmount = Number(r.unallocatedAmount ?? r.unallocated_amount ?? 0);
-                const readOnlyReceipt = allocatedAmount > 0;
+                const isVoided = Boolean(r.voidedAt || r.voided_at);
+                const readOnlyReceipt = allocatedAmount > 0 || isVoided;
+                const readOnlyReason = isVoided ? 'Voided receipts are read-only.' : 'Allocated receipts are read-only.';
 
                 return (
                     <RowActions>
@@ -828,7 +1003,7 @@ export default function InvoicesPage() {
                             variant="secondary"
                             className="!min-h-[32px] !px-2 !py-1 text-xs"
                             disabled={readOnlyReceipt}
-                            title={readOnlyReceipt ? 'Allocated receipts are read-only.' : 'Edit this receipt'}
+                            title={readOnlyReceipt ? readOnlyReason : 'Edit this receipt'}
                             onClick={() => handleOpenReceiptForm(r)}
                         >
                             <Pencil className="h-3.5 w-3.5" />
@@ -838,11 +1013,11 @@ export default function InvoicesPage() {
                             variant="secondary"
                             className="!min-h-[32px] !px-2 !py-1 text-xs"
                             disabled={readOnlyReceipt}
-                            title={readOnlyReceipt ? 'Allocated receipts cannot be deleted.' : 'Delete this receipt'}
+                            title={readOnlyReceipt ? (isVoided ? 'This receipt is already voided.' : 'Remove its applied payments (Applied) before voiding.') : 'Void this receipt'}
                             onClick={() => setDeleteReceiptId(r.id)}
                         >
                             <Trash2 className="h-3.5 w-3.5" />
-                            Delete
+                            Void
                         </AppButton>
                         <AppButton variant="secondary" className="!min-h-[32px] !px-2 !py-1 text-xs" onClick={() => void downloadReceiptPdf(r)}>
                             <Download className="h-3.5 w-3.5" />
@@ -851,10 +1026,15 @@ export default function InvoicesPage() {
                         <AppButton
                             variant="secondary"
                             className="!min-h-[32px] !px-2.5 !py-1 text-xs"
-                            disabled={unallocatedAmount <= 0}
-                            title={unallocatedAmount <= 0 ? 'This receipt has no remaining balance to allocate.' : 'Allocate this receipt to an invoice'}
+                            disabled={unallocatedAmount <= 0 || isVoided}
+                            title={isVoided ? 'Voided receipts cannot be allocated.' : unallocatedAmount <= 0 ? 'This receipt has no remaining balance to allocate.' : 'Allocate this receipt to an invoice'}
                             onClick={() => {
-                                setAllocationTarget({ receiptId: r.id, receiptNumber: r.receiptNumber ?? 'Receipt' });
+                                setAllocationTarget({
+                                    receiptId: r.id,
+                                    receiptNumber: r.receiptNumber ?? 'Receipt',
+                                    customerId: r.customerId ?? r.customer_id ?? null,
+                                    projectId: r.projectId ?? r.project_id ?? null,
+                                });
                                 setAllocationInvoiceId('');
                                 setAllocationAmount('');
                             }}
@@ -862,6 +1042,16 @@ export default function InvoicesPage() {
                             <Plus className="h-3.5 w-3.5" />
                             Allocate
                         </AppButton>
+                        {allocatedAmount > 0 && (
+                            <AppButton
+                                variant="secondary"
+                                className="!min-h-[32px] !px-2.5 !py-1 text-xs"
+                                title="See which invoices this receipt paid"
+                                onClick={() => void openAppliedPayments(r.id, r.receiptNumber ?? 'Receipt')}
+                            >
+                                Applied
+                            </AppButton>
+                        )}
                     </RowActions>
                 );
             },
@@ -872,21 +1062,76 @@ export default function InvoicesPage() {
         <div className="space-y-5 p-4 md:p-6">
             <ConfirmDialog
                 open={!!deleteInvoiceId}
-                title="Delete invoice"
-                message="This will remove the draft invoice and its line items. This action cannot be undone."
-                confirmLabel="Delete invoice"
+                title="Delete draft invoice"
+                message="This draft will be removed from your invoice list. It is kept in your records as a cancelled invoice, and its number is not reused."
+                confirmLabel="Delete draft"
                 danger
                 onConfirm={() => void handleDeleteInvoice()}
                 onCancel={() => setDeleteInvoiceId(null)}
             />
             <ConfirmDialog
+                open={pendingInvoiceAction?.type === 'issue'}
+                title={`Issue invoice ${pendingInvoiceAction?.invoice?.invoice_number ?? ''}`.trim()}
+                message={pendingInvoiceAction ? (
+                    <>
+                        <p>
+                            {formatCurrency(pendingInvoiceAction.invoice.grand_total)} will be billed to {customerMap.get(pendingInvoiceAction.invoice.customer_id)?.name ?? 'this customer'}
+                            {' '}and counted in billed totals and outstanding.
+                        </p>
+                        <p className="mt-2">An issued invoice can no longer be edited. It can only be cancelled, and only while no payments are applied to it.</p>
+                    </>
+                ) : null}
+                confirmLabel="Issue invoice"
+                onConfirm={() => void handleConfirmInvoiceAction()}
+                onCancel={() => setPendingInvoiceAction(null)}
+            />
+            <ConfirmDialog
+                open={pendingInvoiceAction?.type === 'cancel'}
+                title={`Cancel invoice ${pendingInvoiceAction?.invoice?.invoice_number ?? ''}`.trim()}
+                message={pendingInvoiceAction ? (
+                    <>
+                        <p>
+                            {formatCurrency(pendingInvoiceAction.invoice.grand_total)} for {customerMap.get(pendingInvoiceAction.invoice.customer_id)?.name ?? 'this customer'} will be removed from billed totals and outstanding.
+                        </p>
+                        <p className="mt-2">The invoice stays in your records as cancelled and cannot be re-issued. If payments are applied to it, remove them first from the receipt's Applied list.</p>
+                    </>
+                ) : null}
+                confirmLabel="Cancel invoice"
+                cancelLabel="Keep invoice"
+                danger
+                onConfirm={() => void handleConfirmInvoiceAction()}
+                onCancel={() => setPendingInvoiceAction(null)}
+            />
+            <ConfirmDialog
                 open={!!deleteReceiptId}
-                title="Delete receipt"
-                message="Delete this receipt only if it has not been allocated to invoice payments."
-                confirmLabel="Delete receipt"
+                title="Void receipt"
+                message={(
+                    <>
+                        <p>The receipt stays in your records, marked voided, and stops counting as money received. A receipt applied to invoices must have those payments removed first.</p>
+                        <VoidReasonField value={receiptVoidReason} onChange={setReceiptVoidReason} />
+                    </>
+                )}
+                confirmLabel="Void receipt"
                 danger
                 onConfirm={() => void handleDeleteReceipt()}
-                onCancel={() => setDeleteReceiptId(null)}
+                onCancel={() => { setDeleteReceiptId(null); setReceiptVoidReason(''); }}
+            />
+            <ConfirmDialog
+                open={!!removeAllocation}
+                title="Remove applied payment"
+                message={removeAllocation ? (
+                    <>
+                        <p>
+                            {formatCurrency(removeAllocation.allocatedAmount)} will be taken off invoice {invoices.find((invoice) => invoice.id === removeAllocation.invoiceId)?.invoice_number ?? ''}.
+                            {' '}The invoice becomes outstanding again by that amount, and the receipt gets the amount back to apply elsewhere. The removal is recorded with your reason.
+                        </p>
+                        <VoidReasonField value={removeReason} onChange={setRemoveReason} placeholder="For example: applied to the wrong invoice" />
+                    </>
+                ) : null}
+                confirmLabel="Remove payment"
+                danger
+                onConfirm={() => void handleRemoveAllocation()}
+                onCancel={() => { setRemoveAllocation(null); setRemoveReason(''); }}
             />
             <PageHeader
                 title={selectedProjectId ? `Finance — ${projects.find((project) => project.id === selectedProjectId)?.name ?? 'Project'}` : 'Finance'}
@@ -950,7 +1195,7 @@ export default function InvoicesPage() {
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
                 <StatCard compact label="Invoices" value={totals.count} sub="Active records" className="min-h-[120px]" />
                 <StatCard compact label="Total Invoiced" value={formatCurrency(totals.billed)} sub="Billed amount" className="min-h-[120px]" />
-                <StatCard compact label="Outstanding" value={formatCurrency(totals.outstanding)} sub="Due from customers" className="min-h-[120px]" />
+                <StatCard compact label="Outstanding" value={formatCurrency(totals.netOutstanding)} sub={totals.netOutstanding < totals.outstanding ? `After advances · gross ${formatCurrency(totals.outstanding)}` : 'Due from customers'} className="min-h-[120px]" />
                 <StatCard compact label="Total Received" value={formatCurrency(totals.cashReceived)} sub="Actual cash in" className="min-h-[120px]" />
                 <StatCard compact label="Allocated" value={formatCurrency(totals.allocated)} sub="Matched to invoices" className="min-h-[120px]" />
                 <StatCard compact label="Unallocated" value={formatCurrency(totals.unallocated)} sub="Not yet matched" className="min-h-[120px]" />
@@ -963,7 +1208,13 @@ export default function InvoicesPage() {
                             <span>Customer</span>
                             <select
                                 value={invoiceForm.customerId}
-                                onChange={(event) => setInvoiceForm((previous) => ({ ...previous, customerId: event.target.value }))}
+                                onChange={(event) => {
+                                    const customerId = event.target.value;
+                                    setInvoiceForm((previous) => {
+                                        const owner = projectCustomerOptionId(projectMap.get(previous.projectId), customerAlias);
+                                        return { ...previous, customerId, projectId: owner && customerId && owner !== customerId ? '' : previous.projectId };
+                                    });
+                                }}
                                 className="input-shell"
                             >
                                 <option value="">Select customer</option>
@@ -977,11 +1228,15 @@ export default function InvoicesPage() {
                             <span>Project</span>
                             <select
                                 value={invoiceForm.projectId}
-                                onChange={(event) => setInvoiceForm((previous) => ({ ...previous, projectId: event.target.value }))}
+                                onChange={(event) => {
+                                    const projectId = event.target.value;
+                                    const owner = projectCustomerOptionId(projectMap.get(projectId), customerAlias);
+                                    setInvoiceForm((previous) => ({ ...previous, projectId, customerId: owner ?? previous.customerId }));
+                                }}
                                 className="input-shell"
                             >
                                 <option value="">Company-wide / general</option>
-                                {projects.map((project) => (
+                                {projectsForCustomer(projects, invoiceForm.customerId, customerAlias, invoiceForm.projectId).map((project) => (
                                     <option key={project.id} value={project.id}>{project.name}</option>
                                 ))}
                             </select>
@@ -990,11 +1245,17 @@ export default function InvoicesPage() {
                         <label className="space-y-2 text-sm text-[var(--text)]">
                             <span>Invoice number</span>
                             <input
-                                value={invoiceForm.invoiceNumber}
-                                onChange={(event) => setInvoiceForm((previous) => ({ ...previous, invoiceNumber: event.target.value }))}
-                                className="input-shell"
-                                placeholder="INV-2026-001"
+                                value={editingInvoiceId ? invoiceForm.invoiceNumber : (nextInvoiceNumber ?? '')}
+                                readOnly
+                                aria-readonly="true"
+                                className="input-shell cursor-not-allowed bg-[var(--surface-soft)] text-[var(--text-muted)]"
+                                placeholder="Assigned automatically when saved"
                             />
+                            <span className="block text-xs text-[var(--text-muted)]">
+                                {editingInvoiceId
+                                    ? 'Invoice numbers cannot be changed.'
+                                    : 'Assigned automatically from your company series when you save. If someone else saves an invoice first, you get the next number.'}
+                            </span>
                         </label>
 
                         <label className="space-y-2 text-sm text-[var(--text)]">
@@ -1006,6 +1267,20 @@ export default function InvoicesPage() {
                                 className="input-shell"
                             />
                         </label>
+
+                        {editingInvoiceSnapshot?.is_gst_invoice && (
+                            <label className="space-y-2 text-sm text-[var(--text)]">
+                                <span>Place of supply (GST state code)</span>
+                                <input
+                                    value={placeOfSupply}
+                                    onChange={(event) => setPlaceOfSupply(event.target.value.replace(/\D/g, '').slice(0, 2))}
+                                    className="input-shell"
+                                    inputMode="numeric"
+                                    placeholder="27"
+                                />
+                                <span className="block text-xs text-[var(--text-muted)]">Required for GST invoices. Two digits, for example 27 for Maharashtra.</span>
+                            </label>
+                        )}
 
                         <label className="space-y-2 text-sm text-[var(--text)]">
                             <span>Due date</span>
@@ -1026,7 +1301,11 @@ export default function InvoicesPage() {
                                 onChange={(event) => setInvoiceForm((previous) => ({ ...previous, amount: event.target.value }))}
                                 className="input-shell"
                                 placeholder="250000"
+                                disabled={invoiceAmountLocked}
                             />
+                            {invoiceAmountLocked && (
+                                <span className="block text-xs text-[var(--text-muted)]">This draft has multiple lines, tax or a discount. Its line items and total are kept as saved.</span>
+                            )}
                         </label>
 
                         <label className="space-y-2 text-sm text-[var(--text)] md:col-span-2">
@@ -1054,11 +1333,33 @@ export default function InvoicesPage() {
             {showCreateReceiptForm && (
                 <Modal eyebrow="Receipt" title={editingReceiptId ? 'Edit receipt' : 'Create receipt'} onClose={() => { setShowCreateReceiptForm(false); resetReceiptForm(); }} size="xl">
                     <div className="grid gap-4 md:grid-cols-2">
+                        <label className="space-y-2 text-sm text-[var(--text)] md:col-span-2">
+                            <span>Receipt number</span>
+                            <input
+                                value={editingReceiptId ? editingReceiptNumber : (nextReceiptNumber ?? '')}
+                                readOnly
+                                aria-readonly="true"
+                                className="input-shell cursor-not-allowed bg-[var(--surface-soft)] text-[var(--text-muted)]"
+                                placeholder="Assigned automatically when saved"
+                            />
+                            <span className="block text-xs text-[var(--text-muted)]">
+                                {editingReceiptId
+                                    ? 'Receipt numbers cannot be changed.'
+                                    : 'Assigned automatically from your company series when you save. If someone else saves a receipt first, you get the next number.'}
+                            </span>
+                        </label>
+
                         <label className="space-y-2 text-sm text-[var(--text)]">
                             <span>Customer</span>
                             <select
                                 value={receiptForm.customerId}
-                                onChange={(event) => setReceiptForm((previous) => ({ ...previous, customerId: event.target.value }))}
+                                onChange={(event) => {
+                                    const customerId = event.target.value;
+                                    setReceiptForm((previous) => {
+                                        const owner = projectCustomerOptionId(projectMap.get(previous.projectId), customerAlias);
+                                        return { ...previous, customerId, projectId: owner && customerId && owner !== customerId ? '' : previous.projectId };
+                                    });
+                                }}
                                 className="input-shell"
                             >
                                 <option value="">Select customer</option>
@@ -1072,11 +1373,15 @@ export default function InvoicesPage() {
                             <span>Project</span>
                             <select
                                 value={receiptForm.projectId}
-                                onChange={(event) => setReceiptForm((previous) => ({ ...previous, projectId: event.target.value }))}
+                                onChange={(event) => {
+                                    const projectId = event.target.value;
+                                    const owner = projectCustomerOptionId(projectMap.get(projectId), customerAlias);
+                                    setReceiptForm((previous) => ({ ...previous, projectId, customerId: owner ?? previous.customerId }));
+                                }}
                                 className="input-shell"
                             >
                                 <option value="">General / company level</option>
-                                {projects.map((project) => (
+                                {projectsForCustomer(projects, receiptForm.customerId, customerAlias, receiptForm.projectId).map((project) => (
                                     <option key={project.id} value={project.id}>{project.name}</option>
                                 ))}
                             </select>
@@ -1104,7 +1409,20 @@ export default function InvoicesPage() {
                             />
                         </label>
 
-                        <label className="space-y-2 text-sm text-[var(--text)] md:col-span-2">
+                        <label className="space-y-2 text-sm text-[var(--text)]">
+                            <span>Payment method</span>
+                            <select
+                                value={receiptForm.paymentMethod}
+                                onChange={(event) => setReceiptForm((previous) => ({ ...previous, paymentMethod: event.target.value }))}
+                                className="input-shell"
+                            >
+                                {RECEIPT_PAYMENT_METHODS.map((method) => (
+                                    <option key={method.value} value={method.value}>{method.label}</option>
+                                ))}
+                            </select>
+                        </label>
+
+                        <label className="space-y-2 text-sm text-[var(--text)]">
                             <span>Reference number</span>
                             <input
                                 value={receiptForm.referenceNumber}
@@ -1189,6 +1507,49 @@ export default function InvoicesPage() {
                             </div>
                         </PremiumCard>
 
+                        {appliedTarget && (
+                            <PremiumCard className="p-4 md:p-5">
+                                <div className="mb-3 flex items-center justify-between gap-2">
+                                    <h2 className="text-lg font-semibold text-[var(--text)]">Payments applied from {appliedTarget.receiptNumber}</h2>
+                                    <AppButton variant="secondary" onClick={() => setAppliedTarget(null)}>Close</AppButton>
+                                </div>
+                                {appliedLoading ? (
+                                    <p className="text-sm text-[var(--text-muted)]">Loading applied payments…</p>
+                                ) : appliedRows.length === 0 ? (
+                                    <p className="text-sm text-[var(--text-muted)]">This receipt is not applied to any invoice.</p>
+                                ) : (
+                                    <ul className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)]">
+                                        {appliedRows.map((row) => {
+                                            const invoice = invoices.find((item) => item.id === row.invoiceId);
+                                            return (
+                                                <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                                                    <div>
+                                                        <p className="font-medium text-[var(--text)]">{invoice?.invoice_number ?? 'Invoice'}</p>
+                                                        <p className="text-xs text-[var(--text-muted)]">Applied {formatDate(row.createdAt ?? '')}</p>
+                                                    </div>
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="font-medium tabular-nums text-[var(--text)]">{formatCurrency(row.allocatedAmount)}</span>
+                                                        {canManageFinance && (
+                                                            <AppButton
+                                                                variant="outline"
+                                                                className="!min-h-[32px] !px-2.5 !py-1 text-xs"
+                                                                onClick={() => setRemoveAllocation({ id: row.id, invoiceId: row.invoiceId, allocatedAmount: row.allocatedAmount })}
+                                                            >
+                                                                Remove
+                                                            </AppButton>
+                                                        )}
+                                                    </div>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                )}
+                                {!canManageFinance && appliedRows.length > 0 && (
+                                    <p className="mt-3 text-xs text-[var(--text-muted)]">Only an owner or admin can remove an applied payment.</p>
+                                )}
+                            </PremiumCard>
+                        )}
+
                         {allocationTarget && (
                             <PremiumCard className="p-4 md:p-5">
                                 <h2 className="mb-4 text-lg font-semibold text-[var(--text)]">Allocate payment: {allocationTarget.receiptNumber}</h2>
@@ -1201,14 +1562,17 @@ export default function InvoicesPage() {
                                             className="input-shell"
                                         >
                                             <option value="">Select invoice</option>
-                                            {invoices
-                                                .filter((invoice) => String(invoice.status ?? '').trim() === 'Issued')
-                                                .map((invoice) => (
-                                                    <option key={invoice.id} value={invoice.id}>
-                                                        {invoice.invoice_number ?? invoice.id}
-                                                    </option>
-                                                ))}
+                                            {allocatableInvoices.map((invoice) => (
+                                                <option key={invoice.id} value={invoice.id}>
+                                                    {invoice.invoice_number ?? invoice.id} · {formatCurrency(invoice.outstanding_amount ?? invoice.grand_total)} outstanding
+                                                </option>
+                                            ))}
                                         </select>
+                                        {allocatableInvoices.length === 0 && (
+                                            <span className="block text-xs text-[var(--text-muted)]">{allocationTarget.customerId
+                                                ? `No issued invoice with an outstanding amount for this receipt's customer${allocationTarget.projectId ? ' and project' : ''}.`
+                                                : 'This receipt has no customer. Edit the receipt and add its customer before applying it.'}</span>
+                                        )}
                                     </label>
                                     <label className="space-y-2 text-sm text-[var(--text)]">
                                         <span>Amount</span>

@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../auth.js';
 import { ensureExternalUserAccount } from './shared.js';
+import { voidAuditFields, type VoidActor } from '../dbConflict.js';
 
 export async function listProjectInvestorsForProject(projectId: string, companyId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
@@ -323,6 +324,7 @@ export async function listInvestorContributionsForInvestor(investorId: string, c
         .from('project_investor_contributions')
         .select('*')
         .eq('project_investor_id', investorId)
+        .is('voided_at', null)
         .order('contribution_date', { ascending: false });
     if (error) throw error;
     return data ?? [];
@@ -409,6 +411,11 @@ export async function updateInvestorContributionRow(id: string, companyId: strin
         error.statusCode = 403;
         throw error;
     }
+    if (existing.voided_at) {
+        const error: any = new Error('A voided contribution cannot be edited.');
+        error.statusCode = 409;
+        throw error;
+    }
 
     const updates: Record<string, unknown> = {};
     if (payload.amount !== undefined) {
@@ -433,7 +440,8 @@ export async function updateInvestorContributionRow(id: string, companyId: strin
     if (error) throw error;
     return data;
 }
-export async function deleteInvestorContributionRow(id: string, companyId: string) {
+// Contributions are voided, not deleted, so the investor's funding history keeps every entry.
+export async function deleteInvestorContributionRow(id: string, companyId: string, actor?: VoidActor) {
     const existing = await getInvestorContributionRowById(id);
     if (!existing) {
         const error: any = new Error('Contribution not found.');
@@ -446,9 +454,12 @@ export async function deleteInvestorContributionRow(id: string, companyId: strin
         throw error;
     }
 
+    if (existing.voided_at) return;
+
     const { error } = await supabaseAdmin
         .from('project_investor_contributions')
-        .delete()
-        .eq('id', id);
+        .update({ voided_at: new Date().toISOString(), ...voidAuditFields(actor) })
+        .eq('id', id)
+        .eq('company_id', companyId);
     if (error) throw error;
 }

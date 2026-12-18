@@ -1,4 +1,5 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
+import CustomerStatementPanel from '@/components/CustomerStatementPanel';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, Modal, PageHeader } from '@/components/ui/DesignSystem';
 import { Field, Select, TextInput } from '@/components/ui/Form';
@@ -12,7 +13,7 @@ import {
   updateParty,
   type PartyRecord,
 } from '@/services/party.service';
-import { Pencil, Plus, Search, Trash2, User } from 'lucide-react';
+import { FileText, Pencil, Plus, Search, Trash2, User } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
@@ -47,6 +48,7 @@ export default function CustomersPage() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [statementFor, setStatementFor] = useState<PartyRecord | null>(null);
   const [page, setPage] = useState(1);
 
   const currentRole: ContactPrimaryRole = 'customer';
@@ -234,6 +236,7 @@ export default function CustomersPage() {
       kind: 'actions',
       cell: (p) => (
         <RowActions>
+          <RowActionButton label="Statement" icon={<FileText className="h-4 w-4" />} onClick={() => setStatementFor(p)} />
           <RowActionButton label="Edit customer" icon={<Pencil className="h-4 w-4" />} onClick={() => openEdit(p)} />
           <RowActionButton label="Delete customer" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteId(p.id)} />
         </RowActions>
@@ -267,6 +270,12 @@ export default function CustomersPage() {
           </label>
         </div>
       </div>
+
+      {statementFor && (
+        <Modal eyebrow="Customer statement" title={statementFor.name} onClose={() => setStatementFor(null)} size="2xl">
+          <CustomerStatementPanel partyId={statementFor.id} />
+        </Modal>
+      )}
 
       {showForm && (
         <Modal eyebrow="Customer" title={editingId ? 'Edit customer' : 'Add customer'} onClose={closeForm} size="xl">

@@ -15,6 +15,7 @@ export function mapExpensePaymentRow(row: any): ProjectExpensePaymentRecord {
         referenceNumber: row.reference_number ?? null,
         notes: row.notes ?? null,
         voidedAt: row.voided_at ?? null,
+        voidReason: row.void_reason ?? null,
         createdAt: row.created_at ?? undefined,
         updatedAt: row.updated_at ?? undefined,
     };
@@ -71,7 +72,8 @@ export async function createProjectExpensePayment(input: {
     const result = await createProjectExpensePaymentResult(input);
     return result.ok ? result.data : null;
 }
-export async function updateProjectExpensePayment(id: string, input: Partial<ProjectExpensePaymentRecord>): Promise<ProjectExpensePaymentRecord | null> {
+/** `reason` is required by the server whenever a recorded payment is changed. */
+export async function updateProjectExpensePayment(id: string, input: Partial<ProjectExpensePaymentRecord>, reason?: string): Promise<ProjectExpensePaymentRecord | null> {
     const { data, error } = await apiPut<{ payment?: any }>(`/api/project-expense-payments/${id}`, {
         payment: {
             amount: input.amount,
@@ -80,6 +82,7 @@ export async function updateProjectExpensePayment(id: string, input: Partial<Pro
             paymentMethod: input.paymentMethod,
             referenceNumber: input.referenceNumber,
             notes: input.notes,
+            reason,
         },
     });
 
@@ -89,11 +92,35 @@ export async function updateProjectExpensePayment(id: string, input: Partial<Pro
     }
     return mapExpensePaymentRow(data.payment);
 }
-export async function deleteProjectExpensePayment(id: string): Promise<boolean> {
-    const { error } = await apiDelete<{ ok: boolean }>(`/api/project-expense-payments/${id}`);
+export async function deleteProjectExpensePayment(id: string, reason?: string): Promise<boolean> {
+    const { error } = await apiDelete<{ ok: boolean }>(`/api/project-expense-payments/${id}`, reason ? { reason } : undefined);
     if (error) {
         console.warn('Failed to delete project expense payment', error);
         return false;
     }
     return true;
+}
+/** Changes a recorded supplier payment. The server requires a reason and refuses voided payments (409). */
+export async function updateProjectExpensePaymentResult(
+    id: string,
+    input: Partial<Pick<ProjectExpensePaymentRecord, 'amount' | 'paymentDate' | 'paymentMethodId' | 'paymentMethod' | 'referenceNumber' | 'notes'>>,
+    reason: string,
+): Promise<ServiceResult<ProjectExpensePaymentRecord>> {
+    const base = toServiceResult(await apiPut<{ payment?: any }>(`/api/project-expense-payments/${id}`, {
+        payment: { ...input, reason },
+    }));
+    if (!base.ok || !base.data?.payment) {
+        return {
+            ok: false,
+            error: base.ok ? 'We could not update this payment right now. Please try again.' : base.error,
+            status: base.status,
+        };
+    }
+    return { ok: true, data: mapExpensePaymentRow(base.data.payment), status: base.status };
+}
+/** Cancels (voids) a supplier payment. A reason is required; the payment stays in the history. */
+export async function deleteProjectExpensePaymentResult(id: string, reason: string): Promise<ServiceResult<true>> {
+    const base = toServiceResult(await apiDelete<{ ok: boolean }>(`/api/project-expense-payments/${id}`, { reason }));
+    if (!base.ok) return { ok: false, error: base.error, status: base.status };
+    return { ok: true, data: true, status: base.status };
 }

@@ -21,6 +21,7 @@ const BillingPage = lazy(() => import('@/pages/BillingPage'));
 const ComponentShowcasePage = lazy(() => import('@/pages/ComponentShowcasePage'));
 const CustomersPage = lazy(() => import('@/pages/CustomersPage'));
 const ExpensesPage = lazy(() => import('@/pages/ExpensesPage'));
+const CompanyExpensesPage = lazy(() => import('@/pages/CompanyExpensesPage'));
 const ExternalDashboardPage = lazy(() => import('@/pages/ExternalDashboardPage'));
 const FlatBillingEditor = lazy(() => import('@/pages/FlatBillingEditor'));
 const FlatBillingPage = lazy(() => import('@/pages/FlatBillingPage'));
@@ -282,6 +283,18 @@ export default function App() {
                     <RequireCompany>
                       <Layout>
                         {withRouteLoader(<ExpensesPage />)}
+                      </Layout>
+                    </RequireCompany>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/company-expenses"
+                element={
+                  <ProtectedRoute>
+                    <RequireCompany>
+                      <Layout>
+                        {withRouteLoader(<CompanyExpensesPage />)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>

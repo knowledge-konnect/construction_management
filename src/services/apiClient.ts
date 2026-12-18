@@ -102,6 +102,11 @@ export async function apiPut<T>(path: string, body: unknown): Promise<ApiResult<
     });
 }
 
-export async function apiDelete<T>(path: string): Promise<ApiResult<T>> {
-    return apiRequest<T>(path, { method: 'DELETE' });
+export async function apiDelete<T>(path: string, body?: unknown): Promise<ApiResult<T>> {
+    if (body === undefined) return apiRequest<T>(path, { method: 'DELETE' });
+    return apiRequest<T>(path, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
 }

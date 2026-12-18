@@ -22,7 +22,6 @@ export function validateQuotationForGeneration(quotation: Quotation): QuotationV
     const issues: QuotationValidationIssue[] = [];
     const add = (step: QuotationValidationStep, message: string) => issues.push({ step, message });
 
-    if (!quotation.quotationNumber.trim()) add('project', 'Quotation number is required.');
     if (!isValidDate(quotation.quotationDate)) add('project', 'Enter a valid quotation date.');
     if (!isValidDate(quotation.validUntil)) {
         add('project', 'Enter a valid “Valid Until” date.');
@@ -115,6 +114,8 @@ export function validateQuotationForGeneration(quotation: Quotation): QuotationV
     }
     if (paymentPercentTotal > 100.0001) {
         add('payment', 'Payment schedule percentages cannot total more than 100%.');
+    } else if (Math.abs(paymentPercentTotal - 100) > 0.01) {
+        add('payment', 'The payment schedule must total 100%. Use “Fill remaining in last stage” on the Payment step.');
     }
 
     return issues;

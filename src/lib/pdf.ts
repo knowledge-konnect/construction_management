@@ -222,7 +222,8 @@ function drawLetterhead(ctx: PdfCtx, q: Quotation, s: CompanySettings): number {
   setFont(doc, theme, 'bold', 18, theme.heading);
   doc.text('QUOTATION', rightX, top + 6, { align: 'right' });
   setFont(doc, theme, 'bold', 10, theme.text);
-  doc.text(fitText(doc, theme, q.quotationNumber, rightW), rightX, top + 13, { align: 'right' });
+  const numberLine = (q.revisionNumber ?? 1) > 1 ? `${q.quotationNumber} - Revision ${q.revisionNumber}` : q.quotationNumber;
+  doc.text(fitText(doc, theme, numberLine, rightW), rightX, top + 13, { align: 'right' });
   setFont(doc, theme, 'normal', 8.5, theme.muted);
   doc.text(`Date: ${formatDate(q.quotationDate)}`, rightX, top + 19, { align: 'right' });
   doc.text(`Valid until: ${formatDate(q.validUntil)}`, rightX, top + 24, { align: 'right' });

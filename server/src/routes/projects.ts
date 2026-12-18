@@ -16,14 +16,16 @@ import {
     createProjectReceiptForProject,
     createProjectUnitForProject,
     deleteProjectUnitRow,
-    generateProjectNumber,
     getProjectCompanyId,
+    countProjectStages,
+    getProjectFinancialCounts,
     getProjectExpenseRowById,
     getProjectReceiptRowById,
     getProjectRowById,
     getProjectUnitRowById,
     listProjectExpensesForCompany,
     listProjectReceiptsForProject,
+    receiptsVisibleToExternalViewer,
     listProjectsForCompany,
     listProjectUnitsForProject,
     updateProjectExpenseRow,
@@ -32,9 +34,12 @@ import {
     updateProjectUnitRow,
     voidProjectExpenseRow,
     voidProjectReceiptRow,
+    withStageProgress,
 } from '../projects.js';
-import { getProjectScopedAccessForRead } from '../routeHelpers.js';
+import { computeStageProgress, describeDeleteBlockers, normalizeProjectBody, stageSetupNotice } from '../projects/projectRules.js';
+import { getProjectScopedAccessForRead, withExpenseAmounts } from '../routeHelpers.js';
 import { validateProjectPayload } from '../validation.js';
+import { readVoidReason } from '../dbConflict.js';
 
 export function registerProjectRoutes(app: FastifyInstance) {
     // ─── List projects ─────────────────────────────────────────────────────────
@@ -43,7 +48,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (membership) {
             try {
                 const paging = parsePageRequest(request.query);
-                const projects = await listProjectsForCompany(membership.companyId, paging);
+                const projects = await withStageProgress(await listProjectsForCompany(membership.companyId, paging));
                 applyTotalCountHeader(reply, paging);
                 return reply.send({ projects });
             } catch (err: any) {
@@ -59,7 +64,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             const projects = await Promise.all(
                 Array.from(projectScope.projectIds).map(async (projectId) => getProjectRowById(projectId)),
             );
-            return reply.send({ projects: projects.filter(Boolean) });
+            return reply.send({ projects: await withStageProgress(projects.filter((row): row is NonNullable<typeof row> => Boolean(row))) });
         } catch (err: any) {
             app.log.error(err, 'Failed to list project-scoped projects');
             return reply.status(500).send({ error: 'Failed to load projects.' });
@@ -81,7 +86,8 @@ export function registerProjectRoutes(app: FastifyInstance) {
             { allowedRoles: QUOTATION_ROLES },
         );
         if (membership) {
-            return reply.send({ project });
+            const [withProgress] = await withStageProgress([project]);
+            return reply.send({ project: withProgress });
         }
 
         const projectScope = await getProjectScopedAccessForRead(request, reply, 'project detail', id);
@@ -91,7 +97,8 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (!project) {
             return reply.status(404).send({ error: 'Project not found.' });
         }
-        return reply.send({ project });
+        const [scopedWithProgress] = await withStageProgress([project]);
+        return reply.send({ project: scopedWithProgress });
     });
 
     // ─── Create project ────────────────────────────────────────────────────────
@@ -123,13 +130,12 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
-            const projectNumber = body.project_number || (await generateProjectNumber(membership.companyId));
             const project = await createProjectForCompany(
                 membership.companyId,
                 {
                     ...body,
                     company_id: membership.companyId,
-                    project_number: projectNumber,
+                    project_number: body.project_number || null,
                     name: body.name,
                     customer_id: body.customer_id ?? body.customerId ?? null,
                     source_document_id: body.source_document_id ?? body.sourceDocumentId ?? null,
@@ -155,17 +161,23 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 membership.userId,
             );
 
-            return reply.status(201).send({ project });
+            // Tell the builder when no stage template matched, so they know to add stages themselves.
+            // The project already exists, so a failed count must not turn the create into an error.
+            const stageNotice = await countProjectStages(project.id).then(stageSetupNotice).catch(() => null);
+            return reply.status(201).send({ project, stageNotice });
         } catch (err: any) {
             app.log.error(err, 'Failed to create project');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             const constraint = String(err?.constraint ?? err?.message ?? '');
             if (err?.code === '23505' && constraint.includes('ux_projects_company_source_document')) {
-                return reply.status(409).send({ error: 'This quotation is already linked to a project.' });
+                return reply.status(409).send({ error: 'This quotation, or another version of it, is already linked to a project.' });
+            }
+            if (err?.code === '23505' && constraint.includes('project_number')) {
+                return reply.status(409).send({ error: 'That project number is already in use. Please try again.' });
             }
             if (statusCode === 400) return reply.status(400).send({ error: err.message });
             if (statusCode === 403) return reply.status(403).send({ error: 'Forbidden.' });
-            if (statusCode === 409) return reply.status(409).send({ error: err.message });
+            if (statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to create project.' });
         }
     });
@@ -174,13 +186,6 @@ export function registerProjectRoutes(app: FastifyInstance) {
     app.put('/api/projects/:id', async (request, reply) => {
         const { id } = request.params as { id: string };
         const body = request.body as any;
-        const validationError = validateProjectPayload({
-            ...body,
-            name: body.name ?? '',
-        });
-        if (validationError) {
-            return reply.status(400).send({ error: validationError });
-        }
 
         const membership = await authorizeOwnedResource(
             request,
@@ -194,30 +199,24 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            const project = await updateProjectRow(id, {
-                ...body,
-                customer_id: body.customer_id ?? body.customerId,
-                source_document_id: body.source_document_id ?? body.sourceDocumentId,
-                project_type_id: body.project_type_id ?? body.projectTypeId,
-                project_type_snapshot: body.project_type_snapshot ?? body.projectTypeSnapshot ?? body.projectType,
-                business_model: body.business_model ?? body.businessModel,
-                projected_sales_value: body.projected_sales_value ?? body.projectedSalesValue,
-                land_cost: body.land_cost ?? body.landCost,
-                site_address: body.site_address ?? body.siteAddress,
-                contract_amount: body.contract_amount ?? body.contractAmount,
-                budget_amount: body.budget_amount ?? body.budgetAmount ?? null,
-                start_date: body.start_date ?? body.startDate,
-                expected_end_date: body.expected_end_date ?? body.expectedEndDate,
-                actual_end_date: body.actual_end_date ?? body.actualEndDate,
+            // Only the fields that were sent are changed (so a status-only update is valid), and an explicit
+            // null clears a field. The merged result is validated inside updateProjectRow.
+            const project = await updateProjectRow(id, normalizeProjectBody(body), {
+                expectedUpdatedAt: (body as any)?.expected_updated_at ?? (body as any)?.expectedUpdatedAt,
+                confirmRemap: (body as any)?.confirm_remap === true || (body as any)?.confirmRemap === true,
             });
-            return reply.send({ project });
+            const [withProgress] = await withStageProgress([project]);
+            return reply.send({ project: withProgress });
         } catch (err: any) {
             app.log.error(err, 'Failed to update project');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (err?.code === '23505') {
-                return reply.status(409).send({ error: 'This quotation is already linked to another project.' });
+                return reply.status(409).send({ error: 'This quotation, or another version of it, is already linked to a project.' });
             }
-            if (statusCode === 400 || statusCode === 404 || statusCode === 409) {
+            if (statusCode === 409 && (err?.code === 'STALE_PROJECT' || err?.code === 'CONFIRM_REMAP')) {
+                return reply.status(409).send({ error: err.message, code: err.code });
+            }
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to update project.' });
@@ -240,11 +239,17 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
+            const blocker = describeDeleteBlockers(await getProjectFinancialCounts(id, membership.companyId));
+            if (blocker) {
+                return reply.status(409).send({ error: blocker });
+            }
+
             const { error } = await supabaseAdmin
                 .from('projects')
                 .update({ deleted_at: new Date().toISOString() })
                 .eq('id', id)
-                .eq('company_id', membership.companyId);
+                .eq('company_id', membership.companyId)
+                .is('deleted_at', null);
             if (error) throw error;
             return reply.send({ ok: true });
         } catch (err: any) {
@@ -287,10 +292,10 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 .then((r) => { if (r.error) throw r.error; return r.data ?? []; }),
             supabaseAdmin
                 .from('project_stages')
-                .select('id, project_id, name, sequence_number, status, completion_percentage, target_date, due_date')
+                .select('id, project_id, name, sequence_number, status, completion_percentage, planned_end_date')
                 .in('project_id', projectIdList)
                 .order('sequence_number', { ascending: true })
-                .then((r) => r.data ?? []),
+                .then((r) => { if (r.error) throw r.error; return r.data ?? []; }),
             supabaseAdmin
                 .from('project_progress_updates')
                 .select('id, project_id, title, description, created_at')
@@ -329,7 +334,8 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 const { data: contribData, error: contribError } = await supabaseAdmin
                     .from('project_investor_contributions')
                     .select('id, project_investor_id, amount, contribution_date, reference_number')
-                    .in('project_investor_id', investorIds);
+                    .in('project_investor_id', investorIds)
+                    .is('voided_at', null);
                 if (contribError) throw contribError;
                 allContributions = contribData ?? [];
             }
@@ -417,9 +423,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                     expectedEndDate: project.expected_end_date ?? null,
                     actualEndDate: project.actual_end_date ?? null,
                     projectTypeSnapshot: project.project_type_snapshot ?? null,
-                    progressPercent: stages.length > 0
-                        ? Math.round(stages.reduce((sum: number, row: any) => sum + Number(row.completion_percentage ?? 0), 0) / stages.length)
-                        : null,
+                    progressPercent: computeStageProgress(stages).percent,
                     milestoneCount: stages.length,
                     updateCount: updates.length,
                     documentCount: attachments.length,
@@ -443,7 +447,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                         id: String(row.id),
                         name: String(row.name ?? 'Milestone'),
                         status: String(row.status ?? 'pending'),
-                        targetDate: row.target_date ?? row.due_date ?? null,
+                        targetDate: row.planned_end_date ?? null,
                         completionPercent: Number(row.completion_percentage ?? 0),
                     })),
                     updates: updates.map((row: any) => ({
@@ -610,7 +614,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 const paging = parsePageRequest(request.query);
                 const expenses = await listProjectExpensesForCompany(membership.companyId, projectId, paging);
                 applyTotalCountHeader(reply, paging);
-                return reply.send({ expenses });
+                return reply.send({ expenses: await withExpenseAmounts(expenses) });
             } catch (err: any) {
                 app.log.error(err, 'Failed to list project expenses');
                 return reply.status(500).send({ error: 'Failed to load supplier bills.' });
@@ -633,7 +637,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                     return listProjectExpensesForCompany(project.company_id, id);
                 }),
             );
-            return reply.send({ expenses: expenses.flat() });
+            return reply.send({ expenses: await withExpenseAmounts(expenses.flat()) });
         } catch (err: any) {
             app.log.error(err, 'Failed to list project-scoped expenses');
             return reply.status(500).send({ error: 'Failed to load supplier bills.' });
@@ -660,7 +664,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to create project expense');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 404 || statusCode === 403) {
+            if (statusCode === 400 || statusCode === 404 || statusCode === 403 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to save supplier bill.' });
@@ -684,12 +688,12 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            const result = await updateProjectExpenseRow(id, membership.companyId, payload ?? {});
+            const result = await updateProjectExpenseRow(id, membership.companyId, payload ?? {}, membership.userId);
             return reply.send({ expense: result });
         } catch (err: any) {
             app.log.error(err, 'Failed to update project expense');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 404 || statusCode === 403) {
+            if (statusCode === 400 || statusCode === 404 || statusCode === 403 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to update supplier bill.' });
@@ -711,12 +715,12 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            await voidProjectExpenseRow(id, membership.companyId);
+            await voidProjectExpenseRow(id, membership.companyId, { userId: membership.userId, reason: readVoidReason(request.body) });
             return reply.send({ ok: true });
         } catch (err: any) {
             app.log.error(err, 'Failed to delete project expense');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 404 || statusCode === 403) {
+            if (statusCode === 400 || statusCode === 404 || statusCode === 403 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to delete supplier bill.' });
@@ -760,7 +764,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             return reply.status(404).send({ error: 'Project not found.' });
         }
 
-        const receipts = await listProjectReceiptsForProject(projectId, project.company_id);
+        const receipts = receiptsVisibleToExternalViewer(await listProjectReceiptsForProject(projectId, project.company_id));
         return reply.send({ receipts });
     });
 
@@ -782,7 +786,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (statusCode === 403) return reply.status(403).send({ error: err.message || 'Forbidden.' });
             if (statusCode === 404) return reply.status(404).send({ error: err.message || 'Resource not found.' });
-            if (statusCode === 409) return reply.status(409).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             const isProduction = process.env.NODE_ENV === 'production';
             return reply.status(500).send({
                 error: isProduction ? 'Failed to save client receipt.' : (err.message || 'Failed to save client receipt.'),
@@ -834,12 +838,12 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            await voidProjectReceiptRow(id, membership.companyId);
+            await voidProjectReceiptRow(id, membership.companyId, { userId: membership.userId, reason: readVoidReason(request.body) });
             return reply.send({ ok: true });
         } catch (err: any) {
             app.log.error(err, 'Failed to delete project receipt');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to delete client receipt.' });

@@ -96,7 +96,7 @@ export function registerAccessRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to create project client access');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to create project client access.' });
         }
     });

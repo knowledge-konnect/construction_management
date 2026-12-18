@@ -9,6 +9,13 @@ export async function ensureExternalUserAccount(email: string, role: 'client' | 
         throw error;
     }
 
+    // One refusal for every case, so the answer does not reveal whether the email is registered, or as what.
+    const refusal = () => {
+        const error: any = new Error(`${normalizedEmail} cannot be added as a ${role}. It must belong to an existing ${role} account that is not a company member. Ask them to register one first.`);
+        error.statusCode = 409;
+        return error;
+    };
+
     const { data: user, error: userError } = await supabaseAdmin
         .from('users')
         .select('id, email, role')
@@ -16,20 +23,16 @@ export async function ensureExternalUserAccount(email: string, role: 'client' | 
         .maybeSingle();
 
     if (userError) throw userError;
-    if (!user) {
-        const error: any = new Error(`No user account exists for ${normalizedEmail}. Invite or create the ${role} account first before granting project access.`);
-        error.statusCode = 409;
-        throw error;
-    }
+    // A user with another role, or who belongs to a company, is never converted: roles and memberships are not changed here.
+    if (!user || user.role !== role) throw refusal();
 
-    if (user.role !== role) {
-        const { error: updateError } = await supabaseAdmin
-            .from('users')
-            .update({ role, updated_at: new Date().toISOString() })
-            .eq('id', user.id);
-
-        if (updateError) throw updateError;
-    }
+    const { data: memberships, error: membershipError } = await supabaseAdmin
+        .from('company_users')
+        .select('id')
+        .eq('user_id', user.id)
+        .limit(1);
+    if (membershipError) throw membershipError;
+    if ((memberships ?? []).length > 0) throw refusal();
 
     return user;
 }
@@ -173,4 +176,36 @@ export async function resolveProjectTypeIdForCreate(companyId: string, payload: 
         });
 
     return byPriority[0]?.row?.id ?? null;
+}
+
+function badRequest(message: string) {
+    const error = new Error(message) as Error & { statusCode?: number };
+    error.statusCode = 400;
+    return error;
+}
+
+/** The customer must be an active customer of this company. A customer of another company is reported as not found. */
+export async function assertCustomerBelongsToCompany(companyId: string, customerId: string) {
+    const { data, error } = await supabaseAdmin
+        .from('customers')
+        .select('id')
+        .eq('id', customerId)
+        .eq('company_id', companyId)
+        .eq('is_deleted', false)
+        .maybeSingle();
+    if (error) throw error;
+    if (!data) throw badRequest('Selected customer was not found for this company.');
+}
+
+/** The project category must be active and either a company category or a built-in one. */
+export async function assertProjectTypeAvailableToCompany(companyId: string, projectTypeId: string) {
+    const { data, error } = await supabaseAdmin
+        .from('project_types')
+        .select('id, company_id, is_active')
+        .eq('id', projectTypeId)
+        .maybeSingle();
+    if (error) throw error;
+    if (!data || !data.is_active || (data.company_id !== null && data.company_id !== companyId)) {
+        throw badRequest('Selected project category is not available for this company.');
+    }
 }

@@ -37,6 +37,8 @@ export function buildSavePayload(
         builtup_area: builtupNum,
         area_unit: q.project?.builtupAreaUnit ?? '',
         floors: q.project?.floors ?? '',
+        project_city: q.project?.city ?? '',
+        project_state: q.project?.state ?? '',
         tax_rate_id: orNull(q.taxRateId ?? q.tax_rate_id),
         tax_name: orNull(q.tax?.name),
         tax_applicable: !!q.tax?.applicable,
@@ -49,6 +51,10 @@ export function buildSavePayload(
             amount: num(c.amount),
         })),
         notes: q.customerNotes ?? '',
+        accepted_at: orNull(q.acceptedAt),
+        status_note: orNull(q.statusNote),
+        number_override: orNull(q.numberOverride),
+        revision_of: orNull(q.revisionOf),
         internal_notes: q.internalNotes ?? '',
         validity: orNull(q.validity),
         questionnaire: q.questionnaire && typeof q.questionnaire === 'object' ? q.questionnaire : null,
@@ -113,7 +119,17 @@ export function toSaveError(error: { code?: string; message?: string; details?: 
         case '42501': err.statusCode = 403; break;                       // another company's document
         case 'P0403': err.statusCode = 403; err.code = 'QUOTATION_LIMIT_REACHED'; break;
         case '40001': err.statusCode = 409; err.code = 'VERSION_CONFLICT'; break;
-        case 'P0409': err.statusCode = 409; break;                       // deleted quotation
+        case '23505':
+            if (/document_number/.test(`${error.message ?? ''} ${error.details ?? ''}`)) {
+                err.statusCode = 409;
+                err.code = 'DUPLICATE_NUMBER';
+                err.message = 'That quotation number is already in use. Enter a different number.';
+                break;
+            }
+            err.message = `save_quotation failed: ${error.message ?? 'unknown error'}`;
+            break;
+        case 'P0409': err.statusCode = 409; break;                       // deleted quotation, or a revision already in progress
+        case 'P0410': err.statusCode = 409; err.code = 'QUOTATION_LOCKED'; break; // accepted quotations are locked
         case '22023': err.statusCode = 400; break;                       // invalid input (discount, >100% payments, ...)
         default:
             err.message = `save_quotation failed: ${error.message ?? 'unknown error'}`;

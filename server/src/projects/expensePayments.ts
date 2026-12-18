@@ -1,7 +1,8 @@
 import { supabaseAdmin } from '../auth.js';
+import type { VoidActor } from '../dbConflict.js';
+import { applyExpenseChange, readReason } from './expenseAudit.js';
 import { getProjectExpenseRowById } from './expenses.js';
 import { normalizeProjectReceiptPaymentMethod } from './normalizers.js';
-import { ProjectExpenseStatus } from './types.js';
 
 export async function validatePaymentMethodForCompany(companyId: string, paymentMethodId: string | null | undefined, paymentMethod: unknown) {
     const normalized = normalizeProjectReceiptPaymentMethod(paymentMethod ?? 'cash');
@@ -38,6 +39,17 @@ export async function validatePaymentMethodForCompany(companyId: string, payment
 
     return normalized;
 }
+/** A payment date as YYYY-MM-DD; today when none is given. The column is NOT NULL, so null is never sent. */
+export function normalizePaymentDate(value: unknown): string {
+    if (value === undefined || value === null || value === '') return new Date().toISOString().slice(0, 10);
+    const text = String(value).trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(text))) {
+        const error: any = new Error('Enter a valid payment date.');
+        error.statusCode = 400;
+        throw error;
+    }
+    return text;
+}
 export async function getProjectExpenseOutstandingAmount(expenseId: string): Promise<number> {
     const expense = await getProjectExpenseRowById(expenseId);
     if (!expense) {
@@ -58,43 +70,6 @@ export async function getProjectExpenseOutstandingAmount(expenseId: string): Pro
         .reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
 
     return Math.max(0, Number(expense.bill_amount ?? 0) - paid);
-}
-export async function recomputeExpenseStatus(expenseId: string): Promise<void> {
-    const { data: expense, error: expenseError } = await supabaseAdmin
-        .from('project_expenses')
-        .select('id, bill_amount, status, voided_at')
-        .eq('id', expenseId)
-        .maybeSingle();
-    if (expenseError) throw expenseError;
-    if (!expense) return;
-    if (expense.voided_at || expense.status === 'void') {
-        const { error: preserveError } = await supabaseAdmin
-            .from('project_expenses')
-            .update({ status: 'void', updated_at: new Date().toISOString() })
-            .eq('id', expenseId);
-        if (preserveError) throw preserveError;
-        return;
-    }
-
-    const { data: payments, error: paymentError } = await supabaseAdmin
-        .from('project_expense_payments')
-        .select('amount, voided_at')
-        .eq('project_expense_id', expenseId);
-    if (paymentError) throw paymentError;
-
-    const paid = (payments ?? [])
-        .filter((row: any) => !row.voided_at)
-        .reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
-    const billAmount = Number(expense.bill_amount ?? 0);
-
-    const nextStatus: ProjectExpenseStatus =
-        paid <= 0 ? 'unpaid' : paid + 0.0001 >= billAmount ? 'paid' : 'partially_paid';
-
-    const { error: updateError } = await supabaseAdmin
-        .from('project_expenses')
-        .update({ status: nextStatus, updated_at: new Date().toISOString() })
-        .eq('id', expenseId);
-    if (updateError) throw updateError;
 }
 export async function listProjectExpensePaymentsForExpense(expenseId: string, companyId: string) {
     const expense = await getProjectExpenseRowById(expenseId);
@@ -139,6 +114,13 @@ export async function createProjectExpensePaymentForExpense(expenseId: string, c
         error.statusCode = 400;
         throw error;
     }
+    if (expense.expense_type !== 'supplier_bill') {
+        const error: any = new Error('Payments can only be recorded against a supplier bill. A direct expense is paid in full when it is recorded.');
+        error.statusCode = 400;
+        throw error;
+    }
+
+    const paymentDate = normalizePaymentDate(payload?.paymentDate);
 
     const amount = Number(payload?.amount ?? 0);
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -157,27 +139,25 @@ export async function createProjectExpensePaymentForExpense(expenseId: string, c
     const paymentMethodId = payload?.paymentMethodId ?? payload?.payment_method_id ?? null;
     const paymentMethod = await validatePaymentMethodForCompany(companyId, paymentMethodId, payload?.paymentMethod ?? 'cash');
 
-    const { data, error } = await supabaseAdmin
-        .from('project_expense_payments')
-        .insert({
+    const { after } = await applyExpenseChange({
+        companyId,
+        actorId: userId,
+        entity: 'project_expense_payment',
+        action: 'create',
+        values: {
             project_expense_id: expenseId,
-            company_id: companyId,
             amount,
-            payment_date: payload?.paymentDate ?? null,
+            payment_date: paymentDate,
             payment_method_id: paymentMethodId,
             payment_method: paymentMethod,
             reference_number: payload?.referenceNumber ?? null,
             notes: payload?.notes ?? null,
             created_by: userId,
-        })
-        .select('*')
-        .single();
-    if (error) throw error;
-
-    await recomputeExpenseStatus(expenseId);
-    return data;
+        },
+    });
+    return after;
 }
-export async function updateProjectExpensePaymentRow(id: string, companyId: string, payload: any) {
+export async function updateProjectExpensePaymentRow(id: string, companyId: string, payload: any, actorId?: string | null) {
     const existing = await getProjectExpensePaymentRowById(id);
     if (!existing) {
         const error: any = new Error('Supplier payment not found.');
@@ -187,6 +167,12 @@ export async function updateProjectExpensePaymentRow(id: string, companyId: stri
     if (existing.project?.company_id !== companyId) {
         const error: any = new Error('This supplier payment belongs to a different company.');
         error.statusCode = 403;
+        throw error;
+    }
+
+    if (existing.voided_at) {
+        const error: any = new Error('A voided supplier payment cannot be changed.');
+        error.statusCode = 409;
         throw error;
     }
 
@@ -220,7 +206,7 @@ export async function updateProjectExpensePaymentRow(id: string, companyId: stri
         }
         updates.amount = amount;
     }
-    if (payload.paymentDate !== undefined) updates.payment_date = payload.paymentDate ?? null;
+    if (payload.paymentDate !== undefined) updates.payment_date = normalizePaymentDate(payload.paymentDate);
     if (payload.paymentMethodId !== undefined || payload.payment_method_id !== undefined) {
         updates.payment_method_id = payload.paymentMethodId ?? payload.payment_method_id ?? null;
     }
@@ -231,18 +217,27 @@ export async function updateProjectExpensePaymentRow(id: string, companyId: stri
     if (payload.referenceNumber !== undefined) updates.reference_number = payload.referenceNumber ?? null;
     if (payload.notes !== undefined) updates.notes = payload.notes ?? null;
 
-    const { data, error } = await supabaseAdmin
-        .from('project_expense_payments')
-        .update(updates)
-        .eq('id', id)
-        .select('*')
-        .single();
-    if (error) throw error;
+    if (Object.keys(updates).length === 0) return existing;
 
-    await recomputeExpenseStatus(existing.project_expense_id);
-    return data;
+    const reason = readReason(payload.reason);
+    if (!reason) {
+        const error: any = new Error('Give a reason for changing this payment.');
+        error.statusCode = 400;
+        throw error;
+    }
+
+    const { after } = await applyExpenseChange({
+        companyId,
+        actorId: actorId ?? null,
+        entity: 'project_expense_payment',
+        action: 'update',
+        entityId: id,
+        values: updates,
+        reason,
+    });
+    return after;
 }
-export async function voidProjectExpensePaymentRow(id: string, companyId: string) {
+export async function voidProjectExpensePaymentRow(id: string, companyId: string, actor?: VoidActor) {
     const existing = await getProjectExpensePaymentRowById(id);
     if (!existing) {
         const error: any = new Error('Supplier payment not found.');
@@ -258,14 +253,19 @@ export async function voidProjectExpensePaymentRow(id: string, companyId: string
         return;
     }
 
-    const { error } = await supabaseAdmin
-        .from('project_expense_payments')
-        .update({
-            voided_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-        })
-        .eq('id', id);
-    if (error) throw error;
+    const reason = readReason(actor?.reason);
+    if (!reason) {
+        const error: any = new Error('Give a reason for cancelling this payment.');
+        error.statusCode = 400;
+        throw error;
+    }
 
-    await recomputeExpenseStatus(existing.project_expense_id);
+    await applyExpenseChange({
+        companyId,
+        actorId: actor?.userId ?? null,
+        entity: 'project_expense_payment',
+        action: 'void',
+        entityId: id,
+        reason,
+    });
 }

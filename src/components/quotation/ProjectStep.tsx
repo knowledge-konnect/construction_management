@@ -8,7 +8,9 @@ import type { Quotation } from '@/lib/models';
 import { quotationRepo } from '@/lib/storage';
 import { calcValidUntil, isValidEmail, isValidMobile, isValidPincode } from '@/lib/utils';
 import { listMasterData, type MasterItem } from '@/services/masterData.service';
-import { listParties, type PartyRecord } from '@/services/party.service';
+import { listParties, updatePartyResult, type PartyRecord } from '@/services/party.service';
+import { contactDifferences } from '@/lib/customerContact';
+import { useToast } from '@/context/ToastContext';
 import { UserCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -16,9 +18,18 @@ export default function ProjectStep() {
   const { quotation, setQuotation, isExisting } = useBuilder();
   const { company } = useCompany();
   const { user } = useAuth();
+  const { push } = useToast();
+  const [updatingContact, setUpdatingContact] = useState(false);
   const [projectTypes, setProjectTypes] = useState<MasterItem[]>([]);
   const [areaUnits, setAreaUnits] = useState<MasterItem[]>([]);
   const [availableCustomerContacts, setAvailableCustomerContacts] = useState<PartyRecord[]>([]);
+  // "Custom" is only a way to reveal the text box; it is never stored as the floors value.
+  const [customFloorsChosen, setCustomFloorsChosen] = useState(false);
+
+  // Only an owner or admin may type a number; the typed number is sent when the field loses focus.
+  const canOverrideNumber = company?.callerRole === 'owner' || company?.callerRole === 'admin';
+  const [numberDraft, setNumberDraft] = useState('');
+  useEffect(() => { setNumberDraft(quotation?.quotationNumber ?? ''); }, [quotation?.quotationNumber]);
 
   const storageScope = { userId: user?.id ?? 'local', companyId: company?.companyId ?? 'local-company' };
 
@@ -30,11 +41,15 @@ export default function ProjectStep() {
   // satisfy the Rules of Hooks, so it defensively handles a null quotation.
   const matchedCustomer = useMemo(() => {
     if (!quotation || isExisting || !isValidMobile(quotation.customer.mobile) || quotation.customer.name) return null;
+    // The company's contacts come from the server, so a repeat customer is found on any device; the
+    // browser's cached quotations are only a fallback.
+    const contact = availableCustomerContacts.find((party) => party.mobile === quotation.customer.mobile);
+    if (contact) return { partyId: contact.id, customer: { ...defaultCustomer(), name: contact.name, email: contact.email ?? '', mobile: contact.mobile, address: contact.address ?? '', city: contact.city ?? '', state: contact.state ?? '', pincode: contact.pincode ?? '' } };
     const match = quotationRepo
       .list(storageScope)
       .find((other) => other.id !== quotation.id && other.customer.mobile === quotation.customer.mobile && other.customer.name);
-    return match ? match.customer : null;
-  }, [quotation?.id, quotation?.customer.mobile, quotation?.customer.name, isExisting]);
+    return match ? { partyId: null, customer: match.customer } : null;
+  }, [quotation?.id, quotation?.customer.mobile, quotation?.customer.name, isExisting, availableCustomerContacts]);
 
   useEffect(() => {
     if (!company) {
@@ -75,7 +90,27 @@ export default function ProjectStep() {
 
   const useMatchedCustomer = () => {
     if (!matchedCustomer) return;
-    updateCustomer({ ...matchedCustomer, mobile: q.customer.mobile });
+    if (matchedCustomer.partyId) { applyCustomerContact(matchedCustomer.partyId); return; }
+    updateCustomer({ ...matchedCustomer.customer, mobile: q.customer.mobile });
+  };
+
+  // When the quotation is linked to a contact and the typed details differ, offer to update the contact record.
+  const linkedContact = q.customerPartyId ? availableCustomerContacts.find((party) => party.id === q.customerPartyId) : undefined;
+  const changedFields = linkedContact ? contactDifferences(linkedContact, q.customer) : [];
+  const updateLinkedContact = async () => {
+    if (!linkedContact || updatingContact) return;
+    setUpdatingContact(true);
+    try {
+      const result = await updatePartyResult(linkedContact.id, {
+        name: q.customer.name, email: q.customer.email || null, mobile: q.customer.mobile || null, address: q.customer.address || null,
+        city: q.customer.city || null, state: q.customer.state || null, pincode: q.customer.pincode || null,
+      });
+      if (!result.ok) { push('error', 'We could not update the contact. Please try again.'); return; }
+      setAvailableCustomerContacts((prev) => prev.map((party) => (party.id === result.data.id ? result.data : party)));
+      push('success', 'Contact updated.');
+    } finally {
+      setUpdatingContact(false);
+    }
   };
 
   const onValidityChange = (validity: string) => update({ validity, validUntil: validity ? calcValidUntil(q.quotationDate, validity) : '' });
@@ -98,6 +133,7 @@ export default function ProjectStep() {
       },
     }));
   };
+  const isCustomFloors = customFloorsChosen || q.project.floors === 'Custom' || (Boolean(q.project.floors) && !FLOOR_OPTIONS.includes(q.project.floors));
   const projectTypeOptions = projectTypes.length > 0 ? projectTypes : PROJECT_TYPES.map((name) => ({ id: name, name, code: name, companyId: null, isActive: true } as MasterItem));
   const areaUnitOptions = areaUnits.length > 0 ? areaUnits : AREA_UNITS.map((name) => ({ id: name, name, code: name, symbol: name, companyId: null, isActive: true } as MasterItem));
 
@@ -128,7 +164,21 @@ export default function ProjectStep() {
       <SectionCard title="Quotation Information">
         <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
           <Field label="Quotation Number" required>
-            <TextInput value={q.quotationNumber} onChange={(e) => update({ quotationNumber: e.target.value })} />
+            {canOverrideNumber ? (
+              <TextInput
+                value={numberDraft}
+                onChange={(e) => setNumberDraft(e.target.value)}
+                onBlur={() => {
+                  const typed = numberDraft.trim();
+                  if (typed && typed !== q.quotationNumber) update({ numberOverride: typed });
+                  else setNumberDraft(q.quotationNumber);
+                }}
+                maxLength={40}
+                placeholder="Assigned when first saved"
+              />
+            ) : (
+              <TextInput value={q.quotationNumber} readOnly placeholder="Assigned when first saved" />
+            )}
           </Field>
           <Field label="Quotation Date" required>
             <TextInput type="date" value={q.quotationDate} onChange={(e) => onDateChange(e.target.value)} />
@@ -182,10 +232,18 @@ export default function ProjectStep() {
                 onClick={useMatchedCustomer}
                 className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--primary)] bg-[var(--primary-soft)] hover:bg-[var(--surface-soft)] px-2 py-1 rounded-md"
               >
-                <UserCheck className="w-3.5 h-3.5" /> Existing customer found: {matchedCustomer.name} — use their details
+                <UserCheck className="w-3.5 h-3.5" /> Existing customer found: {matchedCustomer.customer.name} — use their details
               </button>
             )}
           </Field>
+          {linkedContact && changedFields.length > 0 && (
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+              <span>These details differ from the saved contact ({changedFields.join(', ')}).</span>
+              <button type="button" disabled={updatingContact} onClick={updateLinkedContact} className="font-semibold text-[var(--primary)] underline underline-offset-2 disabled:opacity-50">
+                {updatingContact ? 'Updating…' : 'Update contact'}
+              </button>
+            </div>
+          )}
           <Field label="Email" error={!isValidEmail(q.customer.email) ? 'Invalid email' : ''}>
             <TextInput type="email" value={q.customer.email} onChange={(e) => updateCustomer({ email: e.target.value })} />
           </Field>
@@ -220,14 +278,22 @@ export default function ProjectStep() {
           </Field>
           <Field label="Floors">
             <Select
-              value={FLOOR_OPTIONS.includes(q.project.floors) ? q.project.floors : q.project.floors ? 'Custom' : ''}
-              onChange={(e) => updateProject({ floors: e.target.value })}
+              value={isCustomFloors ? 'Custom' : q.project.floors}
+              onChange={(e) => {
+                if (e.target.value === 'Custom') {
+                  setCustomFloorsChosen(true);
+                  if (FLOOR_OPTIONS.includes(q.project.floors)) updateProject({ floors: '' });
+                  return;
+                }
+                setCustomFloorsChosen(false);
+                updateProject({ floors: e.target.value });
+              }}
             >
               <option value="">Select floors</option>
               {FLOOR_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
             </Select>
           </Field>
-          {(q.project.floors === 'Custom' || (Boolean(q.project.floors) && !FLOOR_OPTIONS.includes(q.project.floors))) && (
+          {isCustomFloors && (
             <Field label="Custom Floors">
               <TextInput value={q.project.floors} onChange={(e) => updateProject({ floors: e.target.value })} placeholder="e.g. G+3 with Basement" />
             </Field>

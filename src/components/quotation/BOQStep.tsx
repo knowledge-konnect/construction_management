@@ -142,12 +142,13 @@ export default function BOQStep() {
     focusItem(newSection.items[0].id);
   };
 
-  const addItem = (sectionId: string, focusNew = false) => {
+  // A note row is text only (an engineer's remark): it has no quantity, rate or amount and is not part of the totals.
+  const addItem = (sectionId: string, focusNew = false, rowType: 'item' | 'note' = 'item') => {
     const newId = uuid();
     setQuotation((prev) => ({
       ...prev,
       boqSections: prev.boqSections.map((s) => s.id === sectionId
-        ? { ...s, items: [...s.items, { id: newId, description: '', quantity: 0, unit: '', rate: 0, amount: 0, displayOrder: s.items.length }] }
+        ? { ...s, items: [...s.items, { id: newId, description: '', quantity: 0, unit: '', rate: 0, amount: 0, displayOrder: s.items.length, rowType }] }
         : s),
     }));
     if (focusNew) focusItem(newId);
@@ -323,15 +324,17 @@ export default function BOQStep() {
                           className={`border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--surface-alt)] ${activeItemId === item.id ? 'bg-[var(--primary-soft)]' : ''}`}
                         >
                           <td className="px-3 py-1.5 text-[var(--text-secondary)]">{iIdx + 1}</td>
-                          <td className="px-3 py-1.5">
+                          <td className="px-3 py-1.5" colSpan={item.rowType === 'note' ? 5 : 1}>
                             <input
                               ref={(el) => { inputRefs.current[item.id] = el; }}
                               value={item.description}
                               onChange={(e) => updateItem(section.id, item.id, { description: e.target.value })}
-                              aria-label={`Description, row ${iIdx + 1}`}
-                              className="input-shell min-h-8 w-full rounded-lg px-2.5 py-1 text-sm"
+                              placeholder={item.rowType === 'note' ? 'Note (printed without quantity or amount)' : undefined}
+                              aria-label={`${item.rowType === 'note' ? 'Note' : 'Description'}, row ${iIdx + 1}`}
+                              className={`input-shell min-h-8 w-full rounded-lg px-2.5 py-1 text-sm ${item.rowType === 'note' ? 'italic' : ''}`}
                             />
                           </td>
+                          {item.rowType !== 'note' && (<>
                           <td className="px-3 py-1.5">
                             <input
                               type="number"
@@ -369,6 +372,7 @@ export default function BOQStep() {
                             />
                           </td>
                           <td className="px-3 py-1.5 text-right font-semibold tabular-nums text-[var(--text)]">{formatINR(calcItemAmount(item))}</td>
+                          </>)}
                           <td className="px-2 py-1.5">
                             <div className="flex items-center justify-center gap-0.5">
                               <button onClick={() => moveItem(section.id, item.id, -1)} disabled={iIdx === 0} tabIndex={-1} className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--surface-soft)] hover:text-[var(--text)] disabled:opacity-30" aria-label={`Move row ${iIdx + 1} up`}><ChevronUp className="w-3.5 h-3.5" /></button>
@@ -410,10 +414,11 @@ export default function BOQStep() {
                         ref={(el) => { inputRefs.current[item.id] = el; }}
                         value={item.description}
                         onChange={(e) => updateItem(section.id, item.id, { description: e.target.value })}
-                        placeholder="Description"
-                        aria-label={`Description, row ${iIdx + 1}`}
+                        placeholder={item.rowType === 'note' ? 'Note (printed without quantity or amount)' : 'Description'}
+                        aria-label={`${item.rowType === 'note' ? 'Note' : 'Description'}, row ${iIdx + 1}`}
                         className="input-shell w-full rounded-lg text-sm"
                       />
+                      {item.rowType !== 'note' && (<>
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                         <div>
                           <label className="text-xs text-[var(--text-muted)]">Qty</label>
@@ -439,6 +444,7 @@ export default function BOQStep() {
                         </div>
                       </div>
                       <div className="flex justify-end mt-2"><span className="text-sm font-semibold text-[var(--primary)]">{formatINR(calcItemAmount(item))}</span></div>
+                      </>)}
                     </div>
                   ))}
                 </div>
@@ -451,9 +457,14 @@ export default function BOQStep() {
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1.5">
+                  <div className="flex items-center gap-1">
                   <button type="button" onClick={() => addItem(section.id, true)} className="inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--primary)] hover:bg-[var(--surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
                     <Plus className="h-3.5 w-3.5" /> Add Item
                   </button>
+                  <button type="button" onClick={() => addItem(section.id, true, 'note')} className="inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
+                    <Plus className="h-3.5 w-3.5" /> Add Note
+                  </button>
+                  </div>
                   <span className="text-xs font-semibold text-[var(--text-secondary)]">Section subtotal <span className="ml-1 text-sm font-bold tabular-nums text-[var(--text)]">{formatINR(calcSectionSubtotal(section))}</span></span>
                 </div>
               )}

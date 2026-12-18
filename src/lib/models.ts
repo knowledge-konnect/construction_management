@@ -171,6 +171,16 @@ export interface Quotation {
   createdAt: string;
   updatedAt: string;
   generatedAt: string | null;
+  /** Date the customer accepted (yyyy-mm-dd); set when the status becomes Accepted. */
+  acceptedAt?: string | null;
+  /** Acceptance note or rejection reason. */
+  statusNote?: string;
+  /** Set on a revision: the accepted quotation it replaces. */
+  revisionOf?: string | null;
+  /** 1 for an original quotation, 2 for its first revision, and so on. */
+  revisionNumber?: number;
+  /** Owner/admin only: a number typed by hand instead of the automatic one. Cleared after a save. */
+  numberOverride?: string;
 }
 
 export interface CompanySettings {

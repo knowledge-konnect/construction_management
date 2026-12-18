@@ -43,6 +43,8 @@ export function mapExpenseRow(row: any): ProjectExpenseRecord {
         createdAt: row.created_at ?? undefined,
         updatedAt: row.updated_at ?? undefined,
         voidedAt: row.voided_at ?? null,
+        paidAmount: row.paid_amount === undefined || row.paid_amount === null ? undefined : Number(row.paid_amount),
+        outstandingAmount: row.outstanding_amount === undefined || row.outstanding_amount === null ? undefined : Number(row.outstanding_amount),
     };
 }
 export async function listProjectExpenses(projectId?: string): Promise<ProjectExpenseRecord[]> {
@@ -150,11 +152,15 @@ export async function updateProjectExpense(id: string, input: Partial<ProjectExp
     const result = await updateProjectExpenseResult(id, input);
     return result.ok ? result.data : null;
 }
-export async function deleteProjectExpense(id: string): Promise<boolean> {
-    const { error } = await apiDelete<{ ok: boolean }>(`/api/project-expenses/${id}`);
-    if (error) {
-        console.warn('Failed to delete project expense', error);
-        return false;
+export async function deleteProjectExpense(id: string, reason?: string): Promise<boolean> {
+    const result = await deleteProjectExpenseResult(id, reason);
+    return result.ok;
+}
+export async function deleteProjectExpenseResult(id: string, reason?: string): Promise<ServiceResult<true>> {
+    const base = toServiceResult(await apiDelete<{ ok: boolean }>(`/api/project-expenses/${id}`, reason ? { reason } : undefined));
+    if (!base.ok) {
+        console.warn('Failed to delete project expense', base.error);
+        return { ok: false, error: base.error, status: base.status };
     }
-    return true;
+    return { ok: true, data: true, status: base.status };
 }

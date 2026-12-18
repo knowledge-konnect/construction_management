@@ -1,3 +1,4 @@
+import CompanyResultPanel from '@/components/CompanyResultPanel';
 import { InlineLoader } from '@/components/loading/Loaders';
 import DataTable, { CellStack, type Column } from '@/components/ui/DataTable';
 import { AppButton, EmptyState, PageHeader, PremiumCard, SkeletonRow, StatCardButton, StatusPill } from '@/components/ui/DesignSystem';
@@ -70,6 +71,7 @@ const kpiIcons: Record<string, ReactNode> = {
     'Amount Collected': <Wallet className="h-5 w-5 text-[var(--primary)]" />,
     'Amount Due': <CalendarClock className="h-5 w-5 text-[var(--primary)]" />,
     'Total Expenses': <WalletCards className="h-5 w-5 text-[var(--primary)]" />,
+    'Project Spend': <WalletCards className="h-5 w-5 text-[var(--primary)]" />,
     'Net Cash Flow': <BarChart3 className="h-5 w-5 text-[var(--primary)]" />,
 };
 
@@ -81,6 +83,7 @@ const kpiIconTones: Record<string, string> = {
     'Amount Collected': 'bg-[color-mix(in_oklab,var(--success)_14%,white)] text-[var(--success-fg)]',
     'Amount Due': 'bg-[color-mix(in_oklab,var(--warning)_16%,white)] text-[var(--warning-fg)]',
     'Total Expenses': 'bg-[color-mix(in_oklab,var(--danger)_15%,white)] text-[var(--danger-fg)]',
+    'Project Spend': 'bg-[color-mix(in_oklab,var(--danger)_15%,white)] text-[var(--danger-fg)]',
     'Net Cash Flow': 'bg-[color-mix(in_oklab,var(--primary)_12%,white)] text-[var(--primary)]',
 };
 
@@ -318,13 +321,14 @@ export default function DashboardPage() {
 
         const lookup = new Map((monthlySeries ?? []).map((entry) => [entry.month, entry]));
         return monthKeys.map((month) => {
-            const entry = lookup.get(month) ?? { month, billed: 0, collected: 0, expenses: 0, netCashFlow: 0 };
+            const entry: MonthlyFinancialEntry = lookup.get(month) ?? { month, billed: 0, collected: 0, expenses: 0, netCashFlow: 0 };
             return {
                 month,
                 billed: Number(entry.billed ?? 0),
                 collected: Number(entry.collected ?? 0),
                 expenses: Number(entry.expenses ?? 0),
-                netCashFlow: Number(entry.netCashFlow ?? 0),
+                // Project net cash flow: also deducts paid direct expenses.
+                netCashFlow: Number(entry.projectNetCashFlow ?? entry.netCashFlow ?? 0),
             };
         });
     }, [monthlySeries]);
@@ -470,20 +474,24 @@ export default function DashboardPage() {
                 activeProjects: (dashboard.projectSummaries ?? []).filter((s) => s.status === 'in_progress').length,
                 totalBilled: dashboard.totalBilled,
                 totalCollected: dashboard.totalCollected,
-                totalOutstanding: dashboard.totalOutstanding,
+                totalOutstanding: dashboard.netOutstanding ?? dashboard.totalOutstanding,
+                grossOutstanding: dashboard.totalOutstanding,
+                unappliedAdvances: dashboard.totalUnappliedAdvances ?? 0,
                 totalExpenses: dashboard.totalExpenses,
-                netCashFlow: dashboard.netCashFlow,
+                netCashFlow: dashboard.projectNetCashFlow ?? dashboard.netCashFlow,
             };
         }
         const s = filteredSummaries[0];
-        if (!s) return { activeProjects: 0, totalBilled: 0, totalCollected: 0, totalOutstanding: 0, totalExpenses: 0, netCashFlow: 0 };
+        if (!s) return { activeProjects: 0, totalBilled: 0, totalCollected: 0, totalOutstanding: 0, grossOutstanding: 0, unappliedAdvances: 0, totalExpenses: 0, netCashFlow: 0 };
         return {
             activeProjects: s.status === 'in_progress' ? 1 : 0,
             totalBilled: s.billed,
             totalCollected: s.collected,
-            totalOutstanding: s.outstanding,
+            totalOutstanding: s.netOutstanding ?? s.outstanding,
+            grossOutstanding: s.outstanding,
+            unappliedAdvances: s.unappliedAdvances ?? 0,
             totalExpenses: s.expenses,
-            netCashFlow: s.netCashFlow,
+            netCashFlow: s.projectNetCashFlow ?? s.netCashFlow,
         };
     }, [dashboard, selectedProjectId, filteredSummaries]);
 
@@ -492,25 +500,29 @@ export default function DashboardPage() {
         // Compact text for the card, exact text for the hover tooltip.
         const compact = (n: number | undefined) => (loadingDashboard ? null : kv ? formatCompactINR(n) : 'N/A');
         const exact = (n: number | undefined) => (loadingDashboard || !kv ? undefined : formatCurrencyValue(n));
+        const dueSub = (fallback: string) => (kv && kv.unappliedAdvances > 0
+            ? `After ${formatCompactINR(kv.unappliedAdvances)} unapplied advances (gross ${formatCompactINR(kv.grossOutstanding)})`
+            : fallback);
+        const dueTooltip = 'Issued invoice amount minus applied receipts, less each customer\'s unapplied advances. Voided receipts are excluded.';
 
         if (selectedProjectId !== 'all') {
             const contractValue = selectedProjectSummary?.contractValue ?? 0;
             return [
                 { label: 'Project Status', value: loadingDashboard ? null : (selectedProjectSummary ? formatStatus(selectedProjectSummary.status) : 'Unknown'), sub: 'Overall project status', tooltip: 'Overall project status; construction stages are shown separately.' },
                 { label: 'Contract Value', value: loadingDashboard ? null : formatCompactINR(contractValue), exact: loadingDashboard ? undefined : formatCurrencyValue(contractValue), sub: 'Approved contract amount', tooltip: 'Approved or accepted project contract value.' },
-                { label: 'Total Invoiced', value: compact(kv?.totalBilled), exact: exact(kv?.totalBilled), sub: 'Issued invoices', tooltip: 'Sum of valid issued invoices.' },
+                { label: 'Total Invoiced', value: compact(kv?.totalBilled), exact: exact(kv?.totalBilled), sub: 'Issued invoices', tooltip: 'Sum of valid issued invoices, including GST.' },
                 { label: 'Amount Collected', value: compact(kv?.totalCollected), exact: exact(kv?.totalCollected), sub: 'Valid customer receipts', tooltip: 'Valid receipts excluding reversed or cancelled receipts.' },
-                { label: 'Amount Due', value: compact(kv?.totalOutstanding), exact: exact(kv?.totalOutstanding), valueTone: kv && kv.totalOutstanding > 0 ? 'warning' : undefined, sub: 'Invoice balance outstanding', tooltip: 'Issued invoice amount minus valid receipt allocations.' },
+                { label: 'Amount Due', value: compact(kv?.totalOutstanding), exact: exact(kv?.totalOutstanding), valueTone: kv && kv.totalOutstanding > 0 ? 'warning' : undefined, sub: dueSub('Invoice balance outstanding'), tooltip: dueTooltip },
                 { label: 'Total Expenses', value: compact(kv?.totalExpenses), exact: exact(kv?.totalExpenses), sub: 'Actual recorded expenses', tooltip: 'Valid project expenses; approved purchase orders are excluded.' },
             ];
         }
         return [
             { label: 'Active Projects', value: loadingDashboard ? null : kv ? String(kv.activeProjects) : 'N/A', sub: 'Projects currently in progress', tooltip: 'Projects with overall status in_progress.' },
-            { label: 'Total Invoiced', value: compact(kv?.totalBilled), exact: exact(kv?.totalBilled), sub: 'Issued invoices', tooltip: 'Sum of valid issued invoices.' },
+            { label: 'Total Invoiced', value: compact(kv?.totalBilled), exact: exact(kv?.totalBilled), sub: 'Issued invoices', tooltip: 'Sum of valid issued invoices, including GST.' },
             { label: 'Amount Collected', value: compact(kv?.totalCollected), exact: exact(kv?.totalCollected), sub: 'Valid customer receipts', tooltip: 'Valid receipts excluding reversed or cancelled receipts.' },
-            { label: 'Amount Due', value: compact(kv?.totalOutstanding), exact: exact(kv?.totalOutstanding), valueTone: kv && kv.totalOutstanding > 0 ? 'warning' : undefined, sub: 'Customer balance outstanding', tooltip: 'Issued invoice amount minus valid receipt allocations.' },
-            { label: 'Total Expenses', value: compact(kv?.totalExpenses), exact: exact(kv?.totalExpenses), sub: 'Actual recorded expenses', tooltip: 'Valid project and company expenses.' },
-            { label: 'Net Cash Flow', value: compact(kv?.netCashFlow), exact: exact(kv?.netCashFlow), valueTone: kv ? (kv.netCashFlow >= 0 ? 'success' : 'danger') : undefined, sub: 'Money received minus paid', tooltip: 'Valid receipts minus actual non-void expense payments.' },
+            { label: 'Amount Due', value: compact(kv?.totalOutstanding), exact: exact(kv?.totalOutstanding), valueTone: kv && kv.totalOutstanding > 0 ? 'warning' : undefined, sub: dueSub('Customer balance outstanding'), tooltip: dueTooltip },
+            { label: 'Project Spend', value: compact(kv?.totalExpenses), exact: exact(kv?.totalExpenses), sub: 'Actual recorded expenses', tooltip: 'Valid project expenses (bill amounts, excluding voided records). Company overhead is shown separately.' },
+            { label: 'Project Net Cash Flow', value: compact(kv?.netCashFlow), exact: exact(kv?.netCashFlow), valueTone: kv ? (kv.netCashFlow >= 0 ? 'success' : 'danger') : undefined, sub: 'Received minus project costs paid', tooltip: 'Valid customer receipts minus supplier payments and paid direct expenses on projects. This is not a bank balance or cash in hand.' },
         ];
     }, [kpiValues, loadingDashboard, selectedProjectId, selectedProjectSummary]);
 
@@ -948,6 +960,11 @@ export default function DashboardPage() {
                         </ol>
                     )}
                 </PremiumCard>
+            )}
+
+            {/* Company overhead: all-projects view only, never for a single project. */}
+            {isAllProjectsView && !loadingDashboard && dashboard && dashboard.companyOverhead !== undefined && (
+                <CompanyResultPanel figures={dashboard} periodLabel="All dates" />
             )}
 
             {/* ── C. Project Financial Summary ── */}

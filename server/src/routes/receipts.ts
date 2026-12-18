@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import {
     authorizeCompany,
     authorizeOwnedResource,
+    COMPANY_MANAGEMENT_ROLES,
     getPrimaryMembership,
     QUOTATION_ROLES,
     requireAuth,
@@ -14,8 +15,11 @@ import {
     getReceiptRowById,
     listPaymentAllocationsForReceipt,
     listReceiptsForCompany,
+    removeReceiptAllocation,
     updateReceiptRow,
 } from '../receipts.js';
+import { readVoidReason } from '../dbConflict.js';
+import { peekNextDocumentNumber } from '../sequence.js';
 
 export function registerReceiptRoutes(app: FastifyInstance) {
     app.get('/api/receipts', async (request, reply) => {
@@ -26,7 +30,8 @@ export function registerReceiptRoutes(app: FastifyInstance) {
         try {
             const paging = parsePageRequest(request.query);
             const receipts = await listReceiptsForCompany(membership.companyId, {
-                projectId: projectId && projectId !== 'null' ? projectId : null,
+                // No projectId = every receipt; the literal 'null' = company-level receipts only.
+                projectId: projectId === 'null' ? null : projectId || undefined,
                 customerId: customerId && customerId !== 'null' ? customerId : null,
             }, paging);
             applyTotalCountHeader(reply, paging);
@@ -34,6 +39,19 @@ export function registerReceiptRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to list receipts');
             return reply.status(500).send({ error: 'Failed to load receipts.' });
+        }
+    });
+
+    // Preview only: the number is assigned when the receipt is saved, so a concurrent save can take it first.
+    app.get('/api/receipts/next-number', async (request, reply) => {
+        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        if (!membership) return;
+        try {
+            const nextNumber = await peekNextDocumentNumber(membership.companyId, 'Receipt');
+            return reply.send({ nextNumber });
+        } catch (err: any) {
+            app.log.error(err, 'Failed to preview receipt number');
+            return reply.status(500).send({ error: 'Failed to get the next receipt number.' });
         }
     });
 
@@ -94,7 +112,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (statusCode === 403) return reply.status(403).send({ error: err.message || 'Forbidden.' });
             if (statusCode === 404) return reply.status(404).send({ error: err.message || 'Resource not found.' });
-            if (statusCode === 409) return reply.status(409).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             const isProduction = process.env.NODE_ENV === 'production';
             return reply.status(500).send({
                 error: isProduction ? 'Failed to save receipt.' : (err.message || 'Failed to save receipt.'),
@@ -145,12 +163,12 @@ export function registerReceiptRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            await deleteReceiptRow(id, membership.companyId);
+            await deleteReceiptRow(id, membership.companyId, { userId: membership.userId, reason: readVoidReason(request.body) });
             return reply.send({ ok: true });
         } catch (err: any) {
             app.log.error(err, 'Failed to delete receipt');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to delete receipt.' });
@@ -216,6 +234,37 @@ export function registerReceiptRoutes(app: FastifyInstance) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to allocate receipt.' });
+        }
+    });
+
+    // Removing an applied payment is a correction, so it is limited to owners and admins and needs a reason.
+    app.delete('/api/receipts/:id/allocations/:allocationId', async (request, reply) => {
+        const { id, allocationId } = request.params as { id: string; allocationId: string };
+
+        const membership = await authorizeOwnedResource(
+            request,
+            reply,
+            async () => {
+                const receipt = await getReceiptRowById(id);
+                return receipt?.companyId ?? null;
+            },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
+        );
+        if (!membership) return;
+
+        try {
+            const result = await removeReceiptAllocation(id, allocationId, membership.companyId, {
+                userId: membership.userId,
+                reason: readVoidReason(request.body),
+            });
+            return reply.send(result);
+        } catch (err: any) {
+            app.log.error(err, 'Failed to remove receipt allocation');
+            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
+                return reply.status(statusCode).send({ error: err.message });
+            }
+            return reply.status(500).send({ error: 'Failed to remove payment allocation.' });
         }
     });
 }

@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '../auth.js';
+import { isHttpUrl } from '../validation.js';
 import { normalizeProjectAttachmentVisibility } from './normalizers.js';
 
 export async function listProjectAttachmentsForProject(projectId: string, companyId: string, externalOnly = false) {
@@ -46,6 +47,12 @@ export async function createProjectAttachmentForProject(projectId: string, compa
     const storagePath = String(payload?.storagePath ?? '').trim();
     if (!storagePath) {
         const error: any = new Error('A document URL or storage path is required.');
+        error.statusCode = 400;
+        throw error;
+    }
+    // The link is opened in other users' browsers, so only web links are accepted.
+    if (!isHttpUrl(storagePath)) {
+        const error: any = new Error('Document link must start with http:// or https://.');
         error.statusCode = 400;
         throw error;
     }

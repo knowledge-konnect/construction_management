@@ -25,6 +25,9 @@ export interface ProjectExpenseRecord {
     createdAt?: string;
     updatedAt?: string;
     voidedAt?: string | null;
+    /** Computed by the server from the shared expense math; present on list responses. */
+    paidAmount?: number;
+    outstandingAmount?: number;
 }
 export interface ProjectReceiptRecord {
     id: string;
@@ -140,6 +143,7 @@ export interface ProjectExpensePaymentRecord {
     referenceNumber?: string | null;
     notes?: string | null;
     voidedAt?: string | null;
+    voidReason?: string | null;
     createdAt?: string;
     updatedAt?: string;
 }

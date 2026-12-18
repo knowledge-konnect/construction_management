@@ -1,7 +1,17 @@
 import { supabaseAdmin } from '../auth.js';
+import type { VoidActor } from '../dbConflict.js';
+import { fetchAllRows } from '../fetchAll.js';
 import { pageBounds, type PageRequest } from '../pagination.js';
 import { normalizeProjectExpenseStatus, normalizeProjectExpenseType, normalizeProjectExpenseVisibility } from './normalizers.js';
 import { ProjectExpenseType } from './types.js';
+import { expenseRuleError } from './projectRules.js';
+import { applyExpenseChange, readReason } from './expenseAudit.js';
+
+function expenseError(message: string, statusCode = 400) {
+    const error: any = new Error(message);
+    error.statusCode = statusCode;
+    return error;
+}
 
 export function inferProjectExpenseType(payload: any): ProjectExpenseType {
     if (payload?.expenseType !== undefined || payload?.expense_type !== undefined) {
@@ -21,8 +31,24 @@ export function inferProjectExpenseType(payload: any): ProjectExpenseType {
 
     return hasSupplierFields ? 'supplier_bill' : 'direct';
 }
+const EXPENSE_LIST_SELECT = '*, projects!project_id(id, project_number, name, company_id)';
+function withExpenseProject(row: any) {
+    return { ...row, project: Array.isArray(row.projects) ? row.projects[0] ?? null : row.projects ?? null };
+}
 export async function listProjectExpensesForCompany(companyId: string, projectId?: string | null, paging?: PageRequest | null) {
     let projectIds: string[] = [];
+
+    if (!projectId && !paging) {
+        // Whole company, unpaged: filter by the expense's own company_id and read every row.
+        const rows = await fetchAllRows((from, to) => supabaseAdmin
+            .from('project_expenses')
+            .select(EXPENSE_LIST_SELECT, { count: 'exact' })
+            .eq('company_id', companyId)
+            .order('bill_date', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to));
+        return rows.map(withExpenseProject);
+    }
 
     if (projectId) {
         const { data, error } = await supabaseAdmin
@@ -35,36 +61,33 @@ export async function listProjectExpensesForCompany(companyId: string, projectId
         if (error) throw error;
         if (!data) return [];
         projectIds = [data.id];
-    } else {
-        const { data, error } = await supabaseAdmin
-            .from('projects')
-            .select('id')
-            .eq('company_id', companyId);
-
-        if (error) throw error;
-        projectIds = (data ?? []).map((row) => row.id);
-        if (projectIds.length === 0) return [];
     }
 
-    let expenseQuery = supabaseAdmin
+    if (!paging) {
+        const rows = await fetchAllRows((from, to) => supabaseAdmin
+            .from('project_expenses')
+            .select(EXPENSE_LIST_SELECT, { count: 'exact' })
+            .eq('company_id', companyId)
+            .in('project_id', projectIds)
+            .order('bill_date', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, to));
+        return rows.map(withExpenseProject);
+    }
+
+    const { from, to } = pageBounds(paging);
+    let pagedQuery = supabaseAdmin
         .from('project_expenses')
-        .select('*, projects!project_id(id, project_number, name, company_id)', paging ? { count: 'exact' } : undefined)
-        .in('project_id', projectIds)
+        .select(EXPENSE_LIST_SELECT, { count: 'exact' })
+        .eq('company_id', companyId);
+    if (projectId) pagedQuery = pagedQuery.in('project_id', projectIds);
+    const { data, error, count } = await pagedQuery
         .order('bill_date', { ascending: false })
-        .order('id', { ascending: true });
-
-    if (paging) {
-        const { from, to } = pageBounds(paging);
-        expenseQuery = expenseQuery.range(from, to);
-    }
-
-    const { data, error, count } = await expenseQuery;
+        .order('id', { ascending: true })
+        .range(from, to);
     if (error) throw error;
-    if (paging) paging.total = count ?? 0;
-    return (data ?? []).map((row) => ({
-        ...row,
-        project: Array.isArray(row.projects) ? row.projects[0] ?? null : row.projects ?? null,
-    }));
+    paging.total = count ?? 0;
+    return (data ?? []).map(withExpenseProject);
 }
 export async function getProjectExpenseRowById(id: string) {
     const { data, error } = await supabaseAdmin
@@ -86,7 +109,7 @@ export async function validateExpenseCategoryForCompany(companyId: string, categ
 
     const { data, error } = await supabaseAdmin
         .from('expense_categories')
-        .select('id, company_id, is_active')
+        .select('*')
         .eq('id', categoryId)
         .maybeSingle();
 
@@ -98,6 +121,11 @@ export async function validateExpenseCategoryForCompany(companyId: string, categ
     }
     if (data.is_active === false) {
         const err: any = new Error('Selected expense category is inactive.');
+        err.statusCode = 400;
+        throw err;
+    }
+    if (data.applies_to === 'company') {
+        const err: any = new Error('Selected category is for company expenses, not project expenses.');
         err.statusCode = 400;
         throw err;
     }
@@ -182,10 +210,14 @@ export async function createProjectExpenseForProject(projectId: string, companyI
     const supplier = supplierParty ? null : await validateSupplierForCompany(companyId, supplierId);
     await validateExpenseCategoryForCompany(companyId, categoryId);
 
+    const expenseType = inferProjectExpenseType(payload);
+    const ruleError = expenseRuleError({ billAmount: payload?.billAmount, status: payload?.status, billDate: payload?.billDate, dueDate: payload?.dueDate, expenseType }, { creating: true });
+    if (ruleError) throw expenseError(ruleError);
+
     const expensePayload = {
         project_id: projectId,
         company_id: companyId,
-        expense_type: inferProjectExpenseType(payload),
+        expense_type: expenseType,
         category_id: categoryId,
         category: String(payload?.category ?? '').trim() || 'General',
         description: String(payload?.description ?? '').trim() || 'Supplier expense',
@@ -196,24 +228,22 @@ export async function createProjectExpenseForProject(projectId: string, companyI
         bill_date: payload?.billDate ?? null,
         due_date: payload?.dueDate ?? null,
         bill_amount: Number(payload?.billAmount ?? 0),
-        status: normalizeProjectExpenseStatus(payload?.status ?? 'unpaid'),
+        // A supplier bill starts unpaid: paid and part-paid come from the payments recorded against it.
+        status: expenseType === 'supplier_bill' ? 'unpaid' : normalizeProjectExpenseStatus(payload?.status ?? 'unpaid'),
         visibility_status: normalizeProjectExpenseVisibility(payload?.visibilityStatus ?? 'internal'),
         created_by: userId,
     };
 
-    const { data, error } = await supabaseAdmin
-        .from('project_expenses')
-        .insert(expensePayload)
-        .select('*, projects!project_id(id, project_number, name, company_id)')
-        .single();
-
-    if (error) throw error;
-    return {
-        ...data,
-        project: Array.isArray(data.projects) ? data.projects[0] ?? null : data.projects ?? null,
-    };
+    const { after } = await applyExpenseChange({
+        companyId,
+        actorId: userId,
+        entity: 'project_expense',
+        action: 'create',
+        values: expensePayload,
+    });
+    return (await getProjectExpenseRowById(after.id as string)) ?? after;
 }
-export async function updateProjectExpenseRow(id: string, companyId: string, payload: any) {
+export async function updateProjectExpenseRow(id: string, companyId: string, payload: any, actorId?: string | null) {
     const existing = await getProjectExpenseRowById(id);
     if (!existing) {
         const error: any = new Error('Expense not found.');
@@ -226,6 +256,49 @@ export async function updateProjectExpenseRow(id: string, companyId: string, pay
         throw error;
     }
 
+    if (existing.status === 'void' || existing.voided_at) {
+        throw expenseError('A voided bill cannot be edited.', 409);
+    }
+    const requestedType = payload.expenseType !== undefined || payload.expense_type !== undefined
+        ? normalizeProjectExpenseType(payload.expenseType ?? payload.expense_type)
+        : null;
+    const typeChanged = requestedType !== null && requestedType !== existing.expense_type;
+    if (typeChanged) {
+        // Any payment record, voided or not, is history that belongs to the current type: do not reinterpret it.
+        const { count, error: paymentCountError } = await supabaseAdmin
+            .from('project_expense_payments')
+            .select('id', { count: 'exact', head: true })
+            .eq('project_expense_id', id);
+        if (paymentCountError) throw paymentCountError;
+        if ((count ?? 0) > 0) {
+            throw expenseError('The type of an expense that has payment records cannot be changed.', 409);
+        }
+    }
+    const effectiveType = requestedType ?? existing.expense_type;
+    const ruleError = expenseRuleError({
+        billAmount: payload.billAmount,
+        // A type change resets the status to unpaid, so a status sent with it is not validated against the old state.
+        status: typeChanged ? undefined : payload.status,
+        billDate: payload.billDate,
+        dueDate: payload.dueDate,
+        currentBillDate: existing.bill_date,
+        currentDueDate: existing.due_date,
+        expenseType: effectiveType,
+        currentStatus: existing.status,
+    }, { creating: false });
+    if (ruleError) throw expenseError(ruleError);
+    if (payload.billAmount !== undefined) {
+        const { data: paidRows, error: paidError } = await supabaseAdmin
+            .from('project_expense_payments')
+            .select('amount, voided_at')
+            .eq('project_expense_id', id);
+        if (paidError) throw paidError;
+        const paid = (paidRows ?? []).filter((row: any) => !row.voided_at).reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
+        if (Number(payload.billAmount) + 0.0001 < paid) {
+            throw expenseError(`Bill amount cannot be less than the ${paid} already paid against it.`);
+        }
+    }
+
     const updates: Record<string, unknown> = {};
     if (payload.category !== undefined) updates.category = String(payload.category ?? '').trim() || 'General';
     if (payload.categoryId !== undefined || payload.category_id !== undefined) {
@@ -234,9 +307,7 @@ export async function updateProjectExpenseRow(id: string, companyId: string, pay
         updates.category_id = nextCategoryId;
     }
     if (payload.description !== undefined) updates.description = String(payload.description ?? '').trim() || 'Supplier expense';
-    if (payload.expenseType !== undefined || payload.expense_type !== undefined) {
-        updates.expense_type = normalizeProjectExpenseType(payload.expenseType ?? payload.expense_type);
-    }
+    if (typeChanged) updates.expense_type = requestedType;
     if (payload.supplierPartyId !== undefined || payload.supplier_party_id !== undefined) {
         const nextSupplierPartyId = payload.supplierPartyId ?? payload.supplier_party_id ?? null;
         const nextSupplierParty = await validateSupplierPartyForCompany(companyId, nextSupplierPartyId);
@@ -254,7 +325,9 @@ export async function updateProjectExpenseRow(id: string, companyId: string, pay
     if (payload.billDate !== undefined) updates.bill_date = payload.billDate ?? null;
     if (payload.dueDate !== undefined) updates.due_date = payload.dueDate ?? null;
     if (payload.billAmount !== undefined) updates.bill_amount = Number(payload.billAmount ?? 0);
-    if (payload.status !== undefined) updates.status = normalizeProjectExpenseStatus(payload.status);
+    // For a supplier bill the status follows its payments (recomputed below), so a manual status is only kept on direct expenses.
+    if (typeChanged) updates.status = 'unpaid';
+    else if (payload.status !== undefined && existing.expense_type !== 'supplier_bill') updates.status = normalizeProjectExpenseStatus(payload.status);
     if (payload.visibilityStatus !== undefined) updates.visibility_status = normalizeProjectExpenseVisibility(payload.visibilityStatus);
     if (payload.projectId !== undefined && payload.projectId) {
         const { data: project } = await supabaseAdmin
@@ -271,20 +344,22 @@ export async function updateProjectExpenseRow(id: string, companyId: string, pay
         updates.project_id = payload.projectId;
     }
 
-    const { data, error } = await supabaseAdmin
-        .from('project_expenses')
-        .update(updates)
-        .eq('id', id)
-        .select('*, projects!project_id(id, project_number, name, company_id)')
-        .single();
+    if (Object.keys(updates).length === 0) return existing;
 
-    if (error) throw error;
-    return {
-        ...data,
-        project: Array.isArray(data.projects) ? data.projects[0] ?? null : data.projects ?? null,
-    };
+    // Edits need no reason (a reason sent with one is kept in the audit row). The status of a supplier bill
+    // is recomputed inside the same database call when its amount changes.
+    await applyExpenseChange({
+        companyId,
+        actorId,
+        entity: 'project_expense',
+        action: 'update',
+        entityId: id,
+        values: updates,
+        reason: readReason(payload.reason),
+    });
+    return (await getProjectExpenseRowById(id)) ?? existing;
 }
-export async function voidProjectExpenseRow(id: string, companyId: string) {
+export async function voidProjectExpenseRow(id: string, companyId: string, actor?: VoidActor) {
     const existing = await getProjectExpenseRowById(id);
     if (!existing) {
         const error: any = new Error('Expense not found.');
@@ -300,14 +375,19 @@ export async function voidProjectExpenseRow(id: string, companyId: string) {
         return;
     }
 
-    const { error } = await supabaseAdmin
-        .from('project_expenses')
-        .update({
-            status: 'void',
-            voided_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-        })
-        .eq('id', id);
+    const reason = readReason(actor?.reason);
+    if (!reason) {
+        const error: any = new Error('Give a reason for cancelling this expense.');
+        error.statusCode = 400;
+        throw error;
+    }
 
-    if (error) throw error;
+    await applyExpenseChange({
+        companyId,
+        actorId: actor?.userId ?? null,
+        entity: 'project_expense',
+        action: 'void',
+        entityId: id,
+        reason,
+    });
 }

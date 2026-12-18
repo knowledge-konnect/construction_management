@@ -28,6 +28,7 @@ export const PROTECTED_ROUTES = new Set<string>([
     '/api/invoices/:id/cancel',
     '/api/project-expenses',
     '/api/project-expense-payments',
+    '/api/company-expenses',
     '/api/investor-contributions',
     '/api/flat-billings',
     '/api/project-purchase-orders',
