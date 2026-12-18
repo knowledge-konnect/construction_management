@@ -17,7 +17,7 @@ const completeQuotation = () => ({
     additionalCharges: [],
     discount: { type: 'None', value: 0 },
     tax: { applicable: false, name: '', rate: 0 },
-    paymentSchedule: [],
+    paymentSchedule: [{ name: 'Full payment', percentage: 100 }],
 });
 
 test('backend allows incomplete draft saves', () => {

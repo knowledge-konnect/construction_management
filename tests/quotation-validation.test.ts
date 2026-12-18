@@ -29,6 +29,7 @@ test('complete quotation is valid for PDF generation', () => {
         items: [{ id: 'item-1', description: 'Foundation', quantity: 1, unit: 'Nos', rate: 100000, amount: 100000, displayOrder: 0 }],
     }];
 
+    quotation.paymentSchedule = [{ id: 'p1', name: 'Full payment', percentage: 100, notes: '', displayOrder: 0 }];
     assert.deepEqual(validateQuotationForGeneration(quotation), []);
 });
 

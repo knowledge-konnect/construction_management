@@ -8,9 +8,11 @@ import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { QUOTATION_STATUSES } from '@/lib/constants';
 import type { Quotation, QuotationStatus } from '@/lib/models';
+import { allowedNextStatuses, isQuotationExpired, todayInIndia } from '@/lib/quotationStatus';
 import { formatDate, formatINR } from '@/lib/utils';
-import { deleteDocument, fetchLatestFromServer, nextSequence, saveDocument } from '@/services/document.service';
-import { Copy, Eye, FileDown, FileText, MessageCircle, Pencil, PenLine, Plus, Search, Send, Settings, Trash2 } from 'lucide-react';
+import { deleteDocumentResult, fetchLatestFromServer, saveDocument } from '@/services/document.service';
+import { listProjects } from '@/services/project.service';
+import { Copy, Eye, FileDown, FileText, FolderOpen, FolderPlus, Loader2, MessageCircle, Pencil, PenLine, Plus, Search, Send, Settings, Trash2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { v4 as uuid } from 'uuid';
@@ -52,8 +54,26 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
   const [sortBy, setSortBy] = useState('updated');
   const [generatingPdfId, setGeneratingPdfId] = useState<string | null>(null);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
+  const [projectBySource, setProjectBySource] = useState<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    let active = true;
+    void listProjects().then((rows) => {
+      if (!active) return;
+      const map = new Map<string, string>();
+      for (const row of rows) if (row.sourceDocumentId) map.set(row.sourceDocumentId, row.id);
+      setProjectBySource(map);
+    });
+    return () => { active = false; };
+  }, []);
   const statusChangesInFlight = useRef(new Set<string>());
   const [deleting, setDeleting] = useState(false);
+  // Accepting asks for a date and an optional note; rejecting asks for a reason.
+  const [statusDialog, setStatusDialog] = useState<{ quotation: Quotation; status: 'ACCEPTED' | 'REJECTED'; date: string; note: string } | null>(null);
+  // Expiry is worked out when the list is drawn (India time); the stored status is not changed.
+  const today = todayInIndia();
+  const effectiveStatus = (q: Quotation): QuotationStatus => (isQuotationExpired(q.status, q.validUntil, today) ? 'EXPIRED' : q.status);
+  const isManager = company?.callerRole === 'owner' || company?.callerRole === 'admin';
   const [page, setPage] = useState(1);
 
   useEffect(() => {
@@ -84,7 +104,7 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
           q.customer.mobile.includes(s),
       );
     }
-    if (statusFilter !== 'All') list = list.filter((q) => q.status === statusFilter);
+    if (statusFilter !== 'All') list = list.filter((q) => effectiveStatus(q) === statusFilter);
     if (typeFilter !== 'All') list = list.filter((q) => q.project.projectType === typeFilter);
     switch (sortBy) {
       case 'updated': list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); break;
@@ -94,16 +114,18 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
       case 'amount-low': list.sort((a, b) => a.grandTotal - b.grandTotal); break;
     }
     return list;
-  }, [quotations, search, statusFilter, typeFilter, sortBy]);
+  }, [quotations, search, statusFilter, typeFilter, sortBy, today]);
 
   const handleDuplicate = async (q: Quotation) => {
     if (!company || !user) return;
-    const seq = await nextSequence(company.companyId);
-    const year = new Date().getFullYear();
     const copy: Quotation = {
       ...q,
       id: uuid(),
-      quotationNumber: `${settings?.prefix ?? 'QTN'}/${year}/${String(seq).padStart(3, '0')}`,
+      quotationNumber: '', // the server allocates the number on save
+      revisionOf: null, // a duplicate is a new quotation, not a revision
+      revisionNumber: 1,
+      acceptedAt: null,
+      statusNote: '',
       status: 'DRAFT',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -147,18 +169,43 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
   const handleDelete = async () => {
     if (!deleteId || deleting) return;
     setDeleting(true);
-    const ok = await deleteDocument(deleteId, company?.companyId);
+    const result = await deleteDocumentResult(deleteId, company?.companyId);
     setDeleteId(null);
     setDeleting(false);
-    if (!ok) {
-      push('error', 'We could not delete this quotation right now. Please try again.');
+    if (!result.ok) {
+      // A quotation that is the source of a project is refused with a specific reason; show it.
+      push('error', result.error || 'We could not delete this quotation right now. Please try again.');
       return;
     }
     push('success', 'Quotation deleted successfully.');
     onRefresh();
   };
 
-  const handleStatusChange = async (q: Quotation, status: QuotationStatus) => {
+  const requestStatusChange = (q: Quotation, status: QuotationStatus) => {
+    if (status === 'ACCEPTED' || status === 'REJECTED') {
+      setStatusDialog({ quotation: q, status, date: today, note: '' });
+      return;
+    }
+    void handleStatusChange(q, status);
+  };
+
+  const confirmStatusDialog = () => {
+    if (!statusDialog) return;
+    const note = statusDialog.note.trim();
+    if (statusDialog.status === 'REJECTED' && !note) {
+      push('error', 'Enter a reason for rejecting the quotation.');
+      return;
+    }
+    if (statusDialog.status === 'ACCEPTED' && isQuotationExpired(statusDialog.quotation.status, statusDialog.quotation.validUntil, today) && !note) {
+      push('error', 'This quotation has expired. Add a note explaining why it is being accepted.');
+      return;
+    }
+    const { quotation, status, date } = statusDialog;
+    setStatusDialog(null);
+    void handleStatusChange(quotation, status, { acceptedAt: status === 'ACCEPTED' ? date : null, statusNote: note });
+  };
+
+  const handleStatusChange = async (q: Quotation, status: QuotationStatus, details?: { acceptedAt: string | null; statusNote: string }) => {
     if (!company || !user) return;
     // Ignore a second change for the same quotation while the first is still being saved.
     if (statusChangesInFlight.current.has(q.id)) return;
@@ -176,7 +223,13 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
         onRefresh();
         return;
       }
-      const updated: Quotation = { ...latest, status, updatedAt: new Date().toISOString() };
+      const updated: Quotation = {
+        ...latest,
+        status,
+        acceptedAt: details?.acceptedAt ?? null,
+        statusNote: details?.statusNote ?? '',
+        updatedAt: new Date().toISOString(),
+      };
       const result = await saveDocument(updated, company.companyId, user.id);
       if (!result.ok) {
         if (result.code === 'VERSION_CONFLICT') {
@@ -198,10 +251,10 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
 
   const statusCounts = useMemo(() => {
     return QUOTATION_STATUSES.reduce((acc, status) => {
-      acc[status.value] = quotations.filter((q) => q.status === status.value).length;
+      acc[status.value] = quotations.filter((q) => effectiveStatus(q) === status.value).length;
       return acc;
     }, {} as Record<string, number>);
-  }, [quotations]);
+  }, [quotations, today]);
 
   const projectTypeOptions = useMemo(() => {
     const values = Array.from(new Set(quotations.map((q) => q.project.projectType).filter(Boolean)));
@@ -213,7 +266,12 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
     {
       key: 'number',
       header: 'Quotation no.',
-      cell: (q) => <span className="font-medium text-[var(--primary)]">{q.quotationNumber}</span>,
+      cell: (q) => (
+        <span className="font-medium text-[var(--primary)]">
+          {q.quotationNumber}
+          {(q.revisionNumber ?? 1) > 1 && <span className="ml-2 rounded-full bg-[var(--surface-muted,#eef)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">Rev {q.revisionNumber}</span>}
+        </span>
+      ),
     },
     { key: 'customer', header: 'Customer', cell: (q) => <CellText>{q.customer.name}</CellText> },
     { key: 'project', header: 'Project', cell: (q) => <CellText>{q.project.name}</CellText> },
@@ -229,17 +287,26 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
       header: 'Status',
       cell: (q) => (
         <div className="relative inline-block">
-          <button type="button" className="focus:outline-none" title="Click to change status" aria-label="Click to change status" tabIndex={-1}>
-            <StatusBadge status={q.status} />
-          </button>
+          {statusUpdatingId === q.id ? (
+            <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              Updating status…
+            </span>
+          ) : (
+            <button type="button" className="focus:outline-none" title="Click to change status" aria-label="Click to change status" tabIndex={-1}>
+              <StatusBadge status={effectiveStatus(q)} />
+            </button>
+          )}
           <select
             value={q.status}
-            onChange={(e) => handleStatusChange(q, e.target.value as QuotationStatus)}
+            onChange={(e) => requestStatusChange(q, e.target.value as QuotationStatus)}
             disabled={statusUpdatingId === q.id}
             className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-wait"
             aria-label={`Change status for ${q.quotationNumber}`}
           >
-            {QUOTATION_STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            {QUOTATION_STATUSES
+              .filter((s) => s.value === q.status || allowedNextStatuses(q.status, isManager).includes(s.value))
+              .map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
         </div>
       ),
@@ -252,6 +319,12 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
       cell: (q) => (
         <RowActions>
           <RowActionButton label="Edit quotation" icon={<Pencil className="h-4 w-4" />} onClick={() => navigate(`/quotations/${q.id}/edit`)} />
+          {q.status === 'ACCEPTED' && projectBySource.has(q.id) && (
+            <RowActionButton label="Open project" icon={<FolderOpen className="h-4 w-4" />} onClick={() => navigate(`/projects/${projectBySource.get(q.id)}`)} />
+          )}
+          {q.status === 'ACCEPTED' && !projectBySource.has(q.id) && (
+            <RowActionButton label="Create project" icon={<FolderPlus className="h-4 w-4" />} onClick={() => navigate(`/projects/new?quotationId=${encodeURIComponent(q.id)}`)} />
+          )}
           <RowActionButton label="Preview PDF" icon={<Eye className="h-4 w-4" />} onClick={() => setPreviewQuotation(q)} />
           <RowActionButton label="Download PDF" icon={<FileDown className="h-4 w-4" />} onClick={() => void handleDownload(q)} />
           <RowActionButton label="Share on WhatsApp" icon={<MessageCircle className="h-4 w-4" />} onClick={() => handleWhatsAppShare(q)} />
@@ -368,6 +441,33 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
         )}
       </div>
 
+      <ConfirmDialog
+        open={!!statusDialog}
+        title={statusDialog?.status === 'ACCEPTED' ? 'Mark quotation as accepted?' : 'Mark quotation as rejected?'}
+        message={statusDialog && (
+          <div className="space-y-3 text-left">
+            {statusDialog.status === 'ACCEPTED' && isQuotationExpired(statusDialog.quotation.status, statusDialog.quotation.validUntil, today) && (
+              <p className="rounded-lg border border-[var(--warning)] p-2 text-sm text-[var(--text)]">
+                This quotation expired on {formatDate(statusDialog.quotation.validUntil)}. A note is required to accept it.
+              </p>
+            )}
+            {statusDialog.status === 'ACCEPTED' && (
+              <label className="block text-sm">
+                <span className="mb-1 block font-medium text-[var(--text)]">Accepted on</span>
+                <input type="date" value={statusDialog.date} onChange={(e) => setStatusDialog({ ...statusDialog, date: e.target.value })} className="input-shell w-full rounded-lg" />
+              </label>
+            )}
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium text-[var(--text)]">{statusDialog.status === 'ACCEPTED' ? (isQuotationExpired(statusDialog.quotation.status, statusDialog.quotation.validUntil, today) ? 'Note (required)' : 'Note (optional)') : 'Reason for rejection'}</span>
+              <textarea rows={3} value={statusDialog.note} onChange={(e) => setStatusDialog({ ...statusDialog, note: e.target.value })} className="input-shell w-full rounded-lg" />
+            </label>
+          </div>
+        )}
+        confirmLabel={statusDialog?.status === 'ACCEPTED' ? 'Mark accepted' : 'Mark rejected'}
+        danger={statusDialog?.status === 'REJECTED'}
+        onConfirm={confirmStatusDialog}
+        onCancel={() => setStatusDialog(null)}
+      />
       <ConfirmDialog
         open={!!deleteId}
         title="Delete quotation?"

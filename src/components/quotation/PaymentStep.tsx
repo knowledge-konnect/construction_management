@@ -27,6 +27,15 @@ export default function PaymentStep() {
 
   const pctTotal = calcPaymentPercentTotal(q.paymentSchedule);
   const pctComplete = Math.abs(pctTotal - 100) < 0.01;
+  // Adds whatever is missing from 100% to the last stage.
+  const fillRemainingInLastStage = () => setQuotation((prev) => {
+    if (prev.paymentSchedule.length === 0) return prev;
+    const missing = Math.round((100 - calcPaymentPercentTotal(prev.paymentSchedule)) * 100) / 100;
+    if (missing <= 0) return prev;
+    const last = prev.paymentSchedule[prev.paymentSchedule.length - 1];
+    const percentage = Math.round(((Number(last.percentage) || 0) + missing) * 100) / 100;
+    return { ...prev, paymentSchedule: prev.paymentSchedule.map((s) => s.id === last.id ? { ...s, percentage } : s) };
+  });
   const totalAmount = q.paymentSchedule.reduce((s, st) => s + calcPaymentAmount(st, commercial.grandTotal), 0);
 
   return (
@@ -125,7 +134,14 @@ export default function PaymentStep() {
 
         {q.paymentSchedule.length > 0 && (
           <div className={`mt-3 rounded-xl border px-3 py-2 text-sm leading-6 ${pctComplete ? 'border-[var(--success-border)] bg-[var(--success-soft)] text-[var(--success-fg)]' : 'border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning-fg)]'}`}>
-            {pctComplete ? 'Total: 100% — Payment schedule is complete.' : `Total: ${formatNumber(pctTotal)}% — Remaining: ${formatNumber(100 - pctTotal)}%. A complete schedule is recommended before generating the PDF.`}
+            {pctComplete ? 'Total: 100% — Payment schedule is complete.' : pctTotal < 100
+              ? `Total: ${formatNumber(pctTotal)}% — Remaining: ${formatNumber(100 - pctTotal)}%. The schedule must total 100% before the quotation can be generated, sent or accepted.`
+              : `Total: ${formatNumber(pctTotal)}% — ${formatNumber(pctTotal - 100)}% over. The schedule cannot exceed 100%.`}
+            {!pctComplete && pctTotal < 100 && (
+              <button type="button" onClick={fillRemainingInLastStage} className="ml-2 font-semibold text-[var(--primary)] underline underline-offset-2 hover:no-underline">
+                Fill remaining {formatNumber(100 - pctTotal)}% in last stage
+              </button>
+            )}
           </div>
         )}
       </SectionCard>

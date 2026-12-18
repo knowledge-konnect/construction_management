@@ -1,14 +1,18 @@
+import CompanyResultPanel from '@/components/CompanyResultPanel';
 import { InlineLoader, SkeletonLoader } from '@/components/loading/Loaders';
 import { AppButton, PageHeader, PremiumCard, StatCard, StatusPill } from '@/components/ui/DesignSystem';
 import { formatDate, formatINR } from '@/lib/utils';
 import { listProjects, type ProjectRecord } from '@/services/project.service';
 import {
     getCollectionsReport,
+    getCompanyExpensesReport,
     getCompanySummary,
     getExpensesReport,
     getProjectsReport,
     getSupplierOutstandingReport,
     type CollectionReportRow,
+    type CompanyExpensesReport,
+    type CompanySummary,
     type ExpenseReportRow,
     type ProjectReportRow,
 } from '@/services/report.service';
@@ -27,7 +31,9 @@ export default function ReportsPage() {
     const [expenses, setExpenses] = useState<ExpenseReportRow[]>([]);
     const [receipts, setReceipts] = useState<CollectionReportRow[]>([]);
     const [outstanding, setOutstanding] = useState<any[]>([]);
-    const [summary, setSummary] = useState<{ projectsTracked: number; quotationRevenue: number; expenseTotal: number; profitEstimate: number } | null>(null);
+    const [summary, setSummary] = useState<CompanySummary | null>(null);
+    const [companyExpenses, setCompanyExpenses] = useState<CompanyExpensesReport | null>(null);
+    const [resultPeriod, setResultPeriod] = useState('All dates');
 
     const [projectId, setProjectId] = useState(searchParams.get('projectId') ?? '');
     const [status, setStatus] = useState('');
@@ -48,13 +54,15 @@ export default function ReportsPage() {
             to: to || undefined,
         };
 
-        const [projectList, projectReport, expenseReport, collectionReport, outstandingReport, companySummary] = await Promise.all([
+        const [projectList, projectReport, expenseReport, collectionReport, outstandingReport, companySummary, companyExpenseReport] = await Promise.all([
             listProjects(),
             getProjectsReport(filters),
             getExpensesReport(filters),
             getCollectionsReport(filters),
             getSupplierOutstandingReport(projectId || undefined),
-            getCompanySummary({ from: filters.from, to: filters.to }),
+            getCompanySummary({ from: filters.from, to: filters.to, projectId: filters.projectId }),
+            // Overhead belongs to no project, so it is loaded only for the all-projects view.
+            projectId ? null : getCompanyExpensesReport({ from: filters.from, to: filters.to }),
         ]);
 
         setProjects(projectList);
@@ -63,8 +71,10 @@ export default function ReportsPage() {
         setReceipts(collectionReport.receipts);
         setOutstanding(outstandingReport.outstanding);
         setSummary(companySummary);
+        setCompanyExpenses(companyExpenseReport);
+        setResultPeriod(from || to ? `${from ? formatDate(from) : 'Start'} to ${to ? formatDate(to) : 'today'}` : 'All dates');
 
-        if (!companySummary) setError('Some report data could not be loaded right now.');
+        if (!companySummary || (!projectId && !companyExpenseReport)) setError('Some report data could not be loaded right now.');
         setLoading(false);
     };
 
@@ -168,6 +178,7 @@ export default function ReportsPage() {
             ...projectRows.map((row) => ['Project', row.project_number ?? row.name ?? '-', row.start_date ?? row.created_at ?? '-', Number(row.contract_amount ?? 0), row.status ?? '-']),
             ...expenses.map((row) => ['Expense', row.supplier_bill_number ?? row.description ?? '-', row.bill_date ?? row.created_at ?? '-', Number(row.bill_amount ?? 0), row.status ?? '-']),
             ...receipts.map((row) => ['Collection', row.receipt_number ?? '-', row.received_date ?? row.created_at ?? '-', Number(row.amount ?? 0), row.voided_at ? 'void' : 'received']),
+            ...(companyExpenses?.expenses ?? []).map((row) => ['Company expense', row.description || row.category, row.expenseDate, row.amount, row.status]),
         ];
 
         const blob = new Blob([toCsv(csvRows)], { type: 'text/csv;charset=utf-8;' });
@@ -236,8 +247,8 @@ export default function ReportsPage() {
             </PremiumCard>
 
             <div className="grid gap-4 md:grid-cols-4">
-                <Metric label="Revenue" value={formatINR(summary?.quotationRevenue ?? 0)} />
-                <Metric label="Expenses" value={formatINR(summary?.expenseTotal ?? totals.expenseTotal)} />
+                <Metric label="Accepted quotations" value={formatINR(summary?.quotationRevenue ?? 0)} />
+                <Metric label="Project spend" value={formatINR(summary?.expenseTotal ?? totals.expenseTotal)} />
                 <Metric label="Collections" value={formatINR(totals.receiptTotal)} />
                 <Metric label="Supplier outstanding" value={formatINR(totals.outstandingTotal)} />
             </div>
@@ -248,6 +259,8 @@ export default function ReportsPage() {
                 <Metric label="Budget overrun" value={formatINR(financialHealth.budgetOverrun)} />
                 <Metric label="Collections pending" value={formatINR(financialHealth.collectionGap)} />
             </div>
+
+            {summary && summary.companyOverhead !== undefined && <CompanyResultPanel figures={summary} periodLabel={resultPeriod} />}
 
             <PremiumCard className="p-5">
                 <div className="flex items-center justify-between gap-2">
@@ -366,6 +379,29 @@ export default function ReportsPage() {
                     )}
                 </PremiumCard>
             </div>
+
+            {companyExpenses && (
+                <PremiumCard className="overflow-hidden">
+                    <div className="border-b border-[var(--border)] px-5 py-4">
+                        <h2 className="text-base font-semibold text-[var(--text)]">Company expenses by category</h2>
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">
+                            {formatINR(companyExpenses.summary.total)} in total, {formatINR(companyExpenses.summary.unpaid)} still to pay.
+                        </p>
+                    </div>
+                    {companyExpenses.byCategory.length === 0 ? (
+                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No company expenses for selected filters.</div>
+                    ) : (
+                        <div className="divide-y divide-[var(--border)]">
+                            {companyExpenses.byCategory.map((row) => (
+                                <div key={row.category} className="flex items-center justify-between px-5 py-3 text-sm">
+                                    <p className="font-semibold text-[var(--text)]">{row.category}</p>
+                                    <p className="font-semibold tabular-nums text-[var(--text)]">{formatINR(row.amount)}</p>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </PremiumCard>
+            )}
         </div>
     );
 }

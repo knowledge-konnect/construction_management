@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../auth.js';
-import { normalizeProjectStageStatus } from './normalizers.js';
+import { todayInIndia } from '../quotationRules.js';
+import { moveInOrder, resolveStageUpdate, sequenceChanges } from './projectRules.js';
 
 export async function listProjectStagesForProject(projectId: string, companyId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
@@ -35,6 +36,54 @@ export async function getProjectStageRowById(id: string) {
         project: Array.isArray(data.projects) ? data.projects[0] ?? null : data.projects ?? null,
     };
 }
+function stageError(message: string, statusCode: number) {
+    const error: any = new Error(message);
+    error.statusCode = statusCode;
+    return error;
+}
+
+/**
+ * Renumbers a project's stages to 1..n in the given order (default: the current order), closing any gap left by a
+ * delete. Rows are first moved out of the way and then numbered, so the unique (project_id, sequence_number) key is
+ * never hit. This is several single-row updates, not one transaction: if one fails the order can be left partly
+ * changed, and the next create, move or delete renumbers it again.
+ */
+export async function resequenceProjectStages(projectId: string, wantedOrder?: (current: string[]) => string[]) {
+    const { data, error } = await supabaseAdmin
+        .from('project_stages')
+        .select('id, sequence_number, created_at')
+        .eq('project_id', projectId)
+        .order('sequence_number', { ascending: true })
+        .order('created_at', { ascending: true });
+    if (error) throw error;
+
+    const rows = data ?? [];
+    const currentIds = rows.map((row) => String(row.id));
+    const order = wantedOrder ? wantedOrder(currentIds) : currentIds;
+    const currentSequence = new Map(rows.map((row) => [String(row.id), Number(row.sequence_number)] as const));
+    const changes = sequenceChanges(order, currentSequence);
+    if (changes.length === 0) return order;
+
+    const highest = rows.reduce((max, row) => Math.max(max, Number(row.sequence_number ?? 0)), 0);
+    const parking = highest + order.length + 1;
+    for (const [index, change] of changes.entries()) {
+        const { error: parkError } = await supabaseAdmin.from('project_stages').update({ sequence_number: parking + index }).eq('id', change.id);
+        if (parkError) throw parkError;
+    }
+    for (const change of changes) {
+        const { error: numberError } = await supabaseAdmin.from('project_stages').update({ sequence_number: change.sequence }).eq('id', change.id);
+        if (numberError) throw numberError;
+    }
+    return order;
+}
+
+function parseRequestedSequence(value: unknown): number | null {
+    if (value === undefined || value === null || value === '') return null;
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed <= 0) throw stageError('Sequence number must be a whole number greater than 0.', 400);
+    return parsed;
+}
+
 export async function createProjectStageForProject(projectId: string, companyId: string, payload: any, userId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
         .from('projects')
@@ -44,59 +93,20 @@ export async function createProjectStageForProject(projectId: string, companyId:
         .maybeSingle();
 
     if (projectError) throw projectError;
-    if (!project) {
-        const error: any = new Error('Project not found for this company.');
-        error.statusCode = 404;
-        throw error;
-    }
+    if (!project) throw stageError('Project not found for this company.', 404);
 
-    const { data: existingStages, error: existingStagesError } = await supabaseAdmin
-        .from('project_stages')
-        .select('id, sequence_number')
-        .eq('project_id', projectId)
-        .order('sequence_number', { ascending: true });
+    const resolved = resolveStageUpdate(null, payload ?? {}, todayInIndia());
+    if (!resolved.ok) throw stageError(resolved.error, 400);
+    const requestedSequence = parseRequestedSequence(payload?.sequenceNumber);
 
-    if (existingStagesError) throw existingStagesError;
-
-    const stageRows = existingStages ?? [];
-    const maxSequence = stageRows.length > 0
-        ? stageRows.reduce((maxValue: number, row: any) => Math.max(maxValue, Number(row.sequence_number ?? 0)), 0)
-        : 0;
-    const requestedSequence = Number(payload?.sequenceNumber);
-    const hasRequestedSequence = Number.isFinite(requestedSequence) && requestedSequence > 0;
-    const nextSequence = hasRequestedSequence
-        ? Math.min(Math.floor(requestedSequence), maxSequence + 1)
-        : maxSequence + 1;
-
-    if (stageRows.length > 0 && nextSequence <= maxSequence) {
-        const { data: toShift, error: fetchShiftError } = await supabaseAdmin
-            .from('project_stages')
-            .select('id, sequence_number')
-            .eq('project_id', projectId)
-            .gte('sequence_number', nextSequence)
-            .order('sequence_number', { ascending: false });
-
-        if (fetchShiftError) throw fetchShiftError;
-
-        for (const row of toShift ?? []) {
-            const { error: shiftError } = await supabaseAdmin
-                .from('project_stages')
-                .update({ sequence_number: Number(row.sequence_number ?? 0) + 1 })
-                .eq('id', row.id);
-            if (shiftError) throw shiftError;
-        }
-    }
-
+    // Close any gap first, then add the stage at the end and move it to the requested place.
+    const orderedIds = await resequenceProjectStages(projectId);
     const stagePayload = {
+        status: 'pending',
+        completion_percentage: 0,
+        ...resolved.updates,
         project_id: projectId,
-        name: String(payload?.name ?? '').trim() || 'New stage',
-        sequence_number: nextSequence,
-        planned_start_date: payload?.plannedStartDate ?? null,
-        planned_end_date: payload?.plannedEndDate ?? null,
-        actual_start_date: payload?.actualStartDate ?? null,
-        actual_end_date: payload?.actualEndDate ?? null,
-        completion_percentage: Number(payload?.completionPercentage ?? 0),
-        status: normalizeProjectStageStatus(payload?.status ?? 'pending'),
+        sequence_number: orderedIds.length + 1,
         created_by: userId,
     };
 
@@ -107,124 +117,40 @@ export async function createProjectStageForProject(projectId: string, companyId:
         .single();
 
     if (error) throw error;
+    if (requestedSequence !== null && requestedSequence <= orderedIds.length) {
+        await resequenceProjectStages(projectId, (ids) => moveInOrder(ids, String(data.id), requestedSequence));
+    }
     await synchronizeProjectStatusAfterStageChange(projectId, companyId);
-    return data;
+    const { data: saved, error: savedError } = await supabaseAdmin.from('project_stages').select('*').eq('id', data.id).single();
+    if (savedError) throw savedError;
+    return saved;
 }
 export async function updateProjectStageRow(id: string, companyId: string, payload: any) {
     const existing = await getProjectStageRowById(id);
-    if (!existing) {
-        const error: any = new Error('Stage not found.');
-        error.statusCode = 404;
-        throw error;
-    }
-    if (existing.project?.company_id !== companyId) {
-        const error: any = new Error('This stage belongs to a different company.');
-        error.statusCode = 403;
-        throw error;
-    }
+    if (!existing) throw stageError('Stage not found.', 404);
+    if (existing.project?.company_id !== companyId) throw stageError('This stage belongs to a different company.', 403);
 
-    const updates: Record<string, unknown> = {};
+    const resolved = resolveStageUpdate(existing, payload ?? {}, todayInIndia());
+    if (!resolved.ok) throw stageError(resolved.error, 400);
+    const requestedSequence = parseRequestedSequence(payload?.sequenceNumber);
 
-    if (payload.sequenceNumber !== undefined) {
-        const { data: projectStages, error: projectStagesError } = await supabaseAdmin
-            .from('project_stages')
-            .select('id, sequence_number')
-            .eq('project_id', existing.project_id)
-            .order('sequence_number', { ascending: true });
-
-        if (projectStagesError) throw projectStagesError;
-
-        const orderedStages = projectStages ?? [];
-        const maxSequence = orderedStages.length;
-        const currentSequence = Number(existing.sequence_number ?? 1);
-        const requestedSequence = Number(payload.sequenceNumber ?? currentSequence);
-        if (!Number.isFinite(requestedSequence) || requestedSequence <= 0) {
-            const error: any = new Error('Sequence number must be greater than 0.');
-            error.statusCode = 400;
-            throw error;
-        }
-
-        const targetSequence = Math.min(Math.max(1, Math.floor(requestedSequence)), Math.max(maxSequence, 1));
-
-        if (targetSequence !== currentSequence) {
-            const temporarySequence = maxSequence + 1;
-            const { error: tempMoveError } = await supabaseAdmin
-                .from('project_stages')
-                .update({ sequence_number: temporarySequence })
-                .eq('id', id);
-            if (tempMoveError) throw tempMoveError;
-
-            if (targetSequence < currentSequence) {
-                const { data: toShift, error: fetchShiftError } = await supabaseAdmin
-                    .from('project_stages')
-                    .select('id, sequence_number')
-                    .eq('project_id', existing.project_id)
-                    .gte('sequence_number', targetSequence)
-                    .lt('sequence_number', currentSequence)
-                    .order('sequence_number', { ascending: false });
-                if (fetchShiftError) throw fetchShiftError;
-
-                for (const row of toShift ?? []) {
-                    const { error: shiftError } = await supabaseAdmin
-                        .from('project_stages')
-                        .update({ sequence_number: Number(row.sequence_number ?? 0) + 1 })
-                        .eq('id', row.id);
-                    if (shiftError) throw shiftError;
-                }
-            } else {
-                const { data: toShift, error: fetchShiftError } = await supabaseAdmin
-                    .from('project_stages')
-                    .select('id, sequence_number')
-                    .eq('project_id', existing.project_id)
-                    .gt('sequence_number', currentSequence)
-                    .lte('sequence_number', targetSequence)
-                    .order('sequence_number', { ascending: true });
-                if (fetchShiftError) throw fetchShiftError;
-
-                for (const row of toShift ?? []) {
-                    const { error: shiftError } = await supabaseAdmin
-                        .from('project_stages')
-                        .update({ sequence_number: Number(row.sequence_number ?? 0) - 1 })
-                        .eq('id', row.id);
-                    if (shiftError) throw shiftError;
-                }
-            }
-
-            updates.sequence_number = targetSequence;
-        }
+    if (requestedSequence !== null && requestedSequence !== Number(existing.sequence_number)) {
+        await resequenceProjectStages(existing.project_id, (ids) => moveInOrder(ids, id, requestedSequence));
     }
 
-    if (payload.name !== undefined) updates.name = String(payload.name ?? '').trim() || 'New stage';
-    if (payload.plannedStartDate !== undefined) updates.planned_start_date = payload.plannedStartDate ?? null;
-    if (payload.plannedEndDate !== undefined) updates.planned_end_date = payload.plannedEndDate ?? null;
-    if (payload.actualStartDate !== undefined) updates.actual_start_date = payload.actualStartDate ?? null;
-    if (payload.actualEndDate !== undefined) updates.actual_end_date = payload.actualEndDate ?? null;
-    if (payload.completionPercentage !== undefined) updates.completion_percentage = Number(payload.completionPercentage ?? 0);
-    if (payload.status !== undefined) updates.status = normalizeProjectStageStatus(payload.status);
-
-    const { data, error } = await supabaseAdmin
-        .from('project_stages')
-        .update(updates)
-        .eq('id', id)
-        .select('*')
-        .single();
-
-    if (error) throw error;
+    if (Object.keys(resolved.updates).length > 0) {
+        const { error } = await supabaseAdmin.from('project_stages').update(resolved.updates).eq('id', id);
+        if (error) throw error;
+    }
     const suggestion = await synchronizeProjectStatusAfterStageChange(existing.project_id, companyId);
+    const { data, error } = await supabaseAdmin.from('project_stages').select('*').eq('id', id).single();
+    if (error) throw error;
     return { ...data, projectStatusSuggestion: suggestion };
 }
 export async function deleteProjectStageRow(id: string, companyId: string) {
     const existing = await getProjectStageRowById(id);
-    if (!existing) {
-        const error: any = new Error('Stage not found.');
-        error.statusCode = 404;
-        throw error;
-    }
-    if (existing.project?.company_id !== companyId) {
-        const error: any = new Error('This stage belongs to a different company.');
-        error.statusCode = 403;
-        throw error;
-    }
+    if (!existing) throw stageError('Stage not found.', 404);
+    if (existing.project?.company_id !== companyId) throw stageError('This stage belongs to a different company.', 403);
 
     const hasProgressHistory = Number(existing.completion_percentage ?? 0) > 0
         || existing.actual_start_date !== null
@@ -233,9 +159,7 @@ export async function deleteProjectStageRow(id: string, companyId: string) {
         || existing.status === 'completed';
 
     if (hasProgressHistory) {
-        const error: any = new Error('This stage has progress history or active/completed work and cannot be deleted. Mark it as skipped instead.');
-        error.statusCode = 409;
-        throw error;
+        throw stageError('This stage has progress history or active/completed work and cannot be deleted. Mark it as skipped instead.', 409);
     }
 
     const { data: stageUpdate, error: stageUpdateError } = await supabaseAdmin
@@ -248,13 +172,13 @@ export async function deleteProjectStageRow(id: string, companyId: string) {
 
     if (stageUpdateError) throw stageUpdateError;
     if (stageUpdate) {
-        const error: any = new Error('This stage has linked site updates and cannot be deleted. Mark it as skipped instead.');
-        error.statusCode = 409;
-        throw error;
+        throw stageError('This stage has linked site updates and cannot be deleted. Mark it as skipped instead.', 409);
     }
 
     const { error } = await supabaseAdmin.from('project_stages').delete().eq('id', id);
     if (error) throw error;
+    // Close the gap so the remaining stages stay numbered 1..n and can be reordered.
+    await resequenceProjectStages(existing.project_id);
     await synchronizeProjectStatusAfterStageChange(existing.project_id, companyId);
 }
 

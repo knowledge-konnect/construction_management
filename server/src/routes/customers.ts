@@ -12,6 +12,7 @@ import {
     updateCustomerRow,
 } from '../customers.js';
 import { isNonEmptyString, validateCustomerPayload } from '../validation.js';
+import { buildCustomerStatement, parseStatementDate } from '../customerStatement.js';
 
 export function registerCustomerRoutes(app: FastifyInstance) {
     app.get('/api/customers', async (request, reply) => {
@@ -24,6 +25,30 @@ export function registerCustomerRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to list customers');
             return reply.status(500).send({ error: 'Failed to load customers.' });
+        }
+    });
+
+    // Statement for a contact (partyId) or a finance customer record (customerId), always inside the caller's company.
+    app.get('/api/customer-statement', async (request, reply) => {
+        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        if (!membership) return;
+
+        const query = (request.query ?? {}) as { partyId?: string; customerId?: string; from?: string; to?: string };
+        try {
+            const from = parseStatementDate(query.from, 'From date');
+            const to = parseStatementDate(query.to, 'To date');
+            const statement = await buildCustomerStatement(
+                membership.companyId,
+                { partyId: query.partyId || null, customerId: query.customerId || null },
+                from,
+                to,
+            );
+            return reply.send({ statement });
+        } catch (err: any) {
+            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            if (statusCode === 400 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            app.log.error(err, 'Failed to build customer statement');
+            return reply.status(500).send({ error: 'Failed to load the customer statement.' });
         }
     });
 

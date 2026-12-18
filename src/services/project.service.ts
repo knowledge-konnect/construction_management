@@ -35,6 +35,12 @@ export interface ProjectRecord {
     updatedAt: string;
     isDeleted?: boolean;
     deletedAt?: string | null;
+    /** From the project's stages (completed = 100%, skipped left out). Null when it has no countable stages. */
+    progressPercent?: number | null;
+    /** Set only on a just-created project: a note when no stages were added automatically. */
+    stageNotice?: string | null;
+    stageCount?: number;
+    completedStageCount?: number;
     customer?: {
         id: string;
         name: string;
@@ -94,6 +100,9 @@ function mapProjectRow(row: any): ProjectRecord {
         updatedAt: row.updated_at ?? '',
         isDeleted: Boolean(row.is_deleted ?? false),
         deletedAt: row.deleted_at ?? null,
+        progressPercent: row.progress_percent == null ? null : Number(row.progress_percent),
+        stageCount: Number(row.stage_count ?? 0),
+        completedStageCount: Number(row.completed_stage_count ?? 0),
         customer: row.customers
             ? {
                 id: row.customers.id,
@@ -188,7 +197,7 @@ export async function createProjectResult(payload: {
         plannedEndDate?: string | null;
     }>;
 }): Promise<ServiceResult<ProjectRecord>> {
-    const base = toServiceResult(await apiPost<{ project: any }>('/api/projects', {
+    const base = toServiceResult(await apiPost<{ project: any; stageNotice?: string | null }>('/api/projects', {
         name: payload.name,
         customer_id: payload.customerId ?? null,
         source_document_id: payload.sourceDocumentId ?? null,
@@ -230,7 +239,7 @@ export async function createProjectResult(payload: {
             status: base.status,
         };
     }
-    return { ok: true, data: mapProjectRow(base.data.project), status: base.status };
+    return { ok: true, data: { ...mapProjectRow(base.data.project), stageNotice: base.data.stageNotice ?? null }, status: base.status };
 }
 
 export async function updateProject(id: string, updates: Partial<ProjectRecord>): Promise<ProjectRecord | null> {
@@ -238,8 +247,14 @@ export async function updateProject(id: string, updates: Partial<ProjectRecord>)
     return result.ok ? result.data : null;
 }
 
-export async function updateProjectResult(id: string, updates: Partial<ProjectRecord>): Promise<ServiceResult<ProjectRecord>> {
+export async function updateProjectResult(
+    id: string,
+    updates: Partial<ProjectRecord>,
+    options: { expectedUpdatedAt?: string | null; confirmRemap?: boolean } = {},
+): Promise<ServiceResult<ProjectRecord>> {
     const payload: Record<string, unknown> = {};
+    if (options.expectedUpdatedAt) payload.expected_updated_at = options.expectedUpdatedAt;
+    if (options.confirmRemap) payload.confirm_remap = true;
     if (updates.name !== undefined) payload.name = updates.name;
     if (updates.customerId !== undefined) payload.customer_id = updates.customerId ?? null;
     if (updates.sourceDocumentId !== undefined) payload.source_document_id = updates.sourceDocumentId ?? null;
@@ -271,6 +286,7 @@ export async function updateProjectResult(id: string, updates: Partial<ProjectRe
             ok: false,
             error: base.ok ? 'Could not update this project right now. Please try again.' : base.error,
             status: base.status,
+            code: base.ok ? undefined : base.code,
         };
     }
     return { ok: true, data: mapProjectRow(base.data.project), status: base.status };

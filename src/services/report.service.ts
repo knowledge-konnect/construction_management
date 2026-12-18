@@ -1,4 +1,25 @@
 import { apiGet } from '@/services/apiClient';
+import { mapCompanyExpenseRow, type CompanyExpenseRecord, type CompanyExpenseSummary } from '@/services/companyExpense.service';
+
+/**
+ * Company-wide figures after overhead. Sent only for the all-projects view, so `companyOverhead` is undefined in a
+ * project-scoped report. null = overhead could not be read (not the same as zero).
+ */
+export interface CompanyResultFigures {
+    projectSpend?: number;
+    /** Issued invoices excluding GST. Total Invoiced (totalBilled) includes GST. */
+    projectRevenue?: number;
+    /** projectRevenue minus projectSpend. */
+    projectResult?: number;
+    projectNetCashFlow?: number;
+    companyOverhead?: number | null;
+    companyOverheadPaid?: number | null;
+    companyOverheadUnpaid?: number | null;
+    totalSpend?: number | null;
+    /** projectResult minus companyOverhead. A management figure, not statutory net profit. */
+    profitAfterOverhead?: number | null;
+    companyNetCashFlowAfterOverhead?: number | null;
+}
 
 export interface ReportMonthSnapshot {
     label: string;
@@ -18,13 +39,15 @@ export interface ReportSummary {
     months: ReportMonthSnapshot[];
 }
 
-export interface DashboardReport {
+export interface DashboardReport extends CompanyResultFigures {
     projectsCount: number;
     activeProjects: number;
     projectsAtRisk: number;
     totalContract: number;
     totalBilled: number;
     totalOutstanding: number;
+    totalUnappliedAdvances?: number;
+    netOutstanding?: number;
     totalCollected: number;
     totalExpenses: number;
     netCashFlow: number;
@@ -32,6 +55,13 @@ export interface DashboardReport {
     totalCost: number;
     totalCollections: number;
     supplierOutstanding: number;
+    /** Supplier bills only. Unpaid direct expenses are reported separately. */
+    unpaidDirectExpenses?: number;
+    totalProjectExpenseOutstanding?: number;
+    directExpensesPaid?: number;
+    projectCashOut?: number;
+    /** Collections minus supplier bill payments and paid direct expenses. Not a bank balance. */
+    projectNetCashFlow?: number;
     projectSummaries: DashboardProjectSummary[];
 }
 
@@ -48,8 +78,11 @@ export interface DashboardProjectSummary {
     billed: number;
     collected: number;
     outstanding: number;
+    unappliedAdvances?: number;
+    netOutstanding?: number;
     expenses: number;
     netCashFlow: number;
+    projectNetCashFlow?: number;
     budgetUtilization: number | null;
 }
 
@@ -91,7 +124,17 @@ export interface MonthlyFinancialEntry {
     billed: number;
     collected: number;
     expenses: number;
+    paid?: number;
     netCashFlow: number;
+    projectPaid?: number;
+    projectNetCashFlow?: number;
+    /** All-projects view only. Overhead fields are null when overhead is not available. */
+    projectRevenue?: number;
+    projectResult?: number;
+    overhead?: number | null;
+    overheadPaid?: number | null;
+    profitAfterOverhead?: number | null;
+    companyNetCashFlowAfterOverhead?: number | null;
 }
 
 export interface MonthlyFinancialReport {
@@ -101,6 +144,7 @@ export interface MonthlyFinancialReport {
         totalExpenses: number;
         totalOutstanding: number;
         netCashFlow: number;
+        projectNetCashFlow?: number;
     };
     monthly: MonthlyFinancialEntry[];
 }
@@ -109,6 +153,8 @@ export interface DefaulterReportRow {
     customerId: string;
     customerName: string;
     outstanding: number;
+    unappliedAdvances?: number;
+    netOutstanding?: number;
     invoices: number;
     dueInvoices: number;
 }
@@ -432,7 +478,7 @@ export async function getSupplierOutstandingReport(projectId?: string): Promise<
     return { outstanding: data.outstanding ?? [], totalOutstanding: Number(data.totalOutstanding ?? 0) };
 }
 
-export async function getProjectFinancials(projectId: string): Promise<{ contractValue: number; projectBudget: number; actualCost: number; customerCollections: number; projectReceiptCollections: number; bookingReceiptCollections: number; bookingReceiptOutstanding: number; supplierPayments: number; supplierOutstanding: number; investorContributions: number; expectedProjectMargin: number | null; cashBasedProfitLoss: number; budgetRemaining: number; budgetUtilization: number; netCashFlow: number } | null> {
+export async function getProjectFinancials(projectId: string): Promise<{ contractValue: number; projectBudget: number; actualCost: number; customerCollections: number; projectReceiptCollections: number; bookingReceiptCollections: number; bookingReceiptOutstanding: number; billed: number; appliedPayments: number; invoiceOutstanding: number; unappliedAdvances: number; netOutstanding: number; supplierPayments: number; supplierOutstanding: number; investorContributions: number; expectedProjectMargin: number | null; cashBasedProfitLoss: number; budgetRemaining: number; budgetUtilization: number; netCashFlow: number; directExpensesPaid?: number; projectCashOut?: number; projectNetCashFlow?: number; unpaidDirectExpenses?: number; totalProjectExpenseOutstanding?: number } | null> {
     const { data, error } = await apiGet<{ summary?: any }>(`/api/reports/project-financials?projectId=${encodeURIComponent(projectId)}`);
     if (error || !data?.summary) {
         console.warn('Failed to load project financial report', error);
@@ -446,6 +492,11 @@ export async function getProjectFinancials(projectId: string): Promise<{ contrac
         projectReceiptCollections: Number(data.summary.projectReceiptCollections ?? 0),
         bookingReceiptCollections: Number(data.summary.bookingReceiptCollections ?? 0),
         bookingReceiptOutstanding: Number(data.summary.bookingReceiptOutstanding ?? 0),
+        billed: Number(data.summary.billed ?? 0),
+        appliedPayments: Number(data.summary.appliedPayments ?? 0),
+        invoiceOutstanding: Number(data.summary.invoiceOutstanding ?? 0),
+        unappliedAdvances: Number(data.summary.unappliedAdvances ?? 0),
+        netOutstanding: Number(data.summary.netOutstanding ?? data.summary.invoiceOutstanding ?? 0),
         supplierPayments: Number(data.summary.supplierPayments ?? 0),
         supplierOutstanding: Number(data.summary.supplierOutstanding ?? 0),
         investorContributions: Number(data.summary.investorContributions ?? 0),
@@ -457,18 +508,42 @@ export async function getProjectFinancials(projectId: string): Promise<{ contrac
     };
 }
 
-export async function getCompanySummary(filters?: ReportFilters): Promise<{ projectsTracked: number; quotationRevenue: number; expenseTotal: number; profitEstimate: number } | null> {
+export interface CompanySummary extends CompanyResultFigures {
+    projectsTracked: number;
+    quotationRevenue: number;
+    expenseTotal: number;
+    profitEstimate: number;
+}
+
+export async function getCompanySummary(filters?: ReportFilters): Promise<CompanySummary | null> {
     const { data, error } = await apiGet<{ summary?: any }>(`/api/reports/company-summary${buildQuery(filters)}`);
     if (error || !data?.summary) {
         console.warn('Failed to load company summary report', error);
         return null;
     }
     return {
+        ...data.summary,
         projectsTracked: Number(data.summary.projectsTracked ?? 0),
         quotationRevenue: Number(data.summary.quotationRevenue ?? 0),
         expenseTotal: Number(data.summary.expenseTotal ?? 0),
         profitEstimate: Number(data.summary.profitEstimate ?? 0),
     };
+}
+
+export interface CompanyExpensesReport {
+    expenses: CompanyExpenseRecord[];
+    summary: CompanyExpenseSummary;
+    byCategory: Array<{ category: string; amount: number }>;
+}
+
+/** Company overhead report (owner/admin only). null when it could not be loaded. */
+export async function getCompanyExpensesReport(filters?: { from?: string; to?: string }): Promise<CompanyExpensesReport | null> {
+    const { data, error } = await apiGet<{ expenses?: any[]; summary?: CompanyExpenseSummary; byCategory?: CompanyExpensesReport['byCategory'] }>(`/api/reports/company-expenses${buildQuery({ from: filters?.from, to: filters?.to })}`);
+    if (error || !data?.expenses || !data.summary) {
+        console.warn('Failed to load company expenses report', error);
+        return null;
+    }
+    return { expenses: data.expenses.map(mapCompanyExpenseRow), summary: data.summary, byCategory: data.byCategory ?? [] };
 }
 
 export async function getCompanyReceipts(filters?: { projectId?: string | null; customerId?: string | null }): Promise<CompanyReceiptRow[]> {

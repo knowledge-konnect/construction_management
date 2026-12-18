@@ -1,4 +1,5 @@
 import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
+import { toServiceResult, type ServiceResult } from '@/services/serviceResult';
 
 export type ProjectUnitShareType = 'builder' | 'landowner';
 export type ProjectUnitStatus = 'available' | 'allocated' | 'booked';
@@ -66,43 +67,54 @@ export async function listProjectUnits(projectId: string): Promise<{ units: Proj
     return { units, summary };
 }
 
-export async function createProjectUnit(projectId: string, payload: {
+export async function createProjectUnitResult(projectId: string, payload: {
     flatNo: string;
     floor?: number | string | null;
     blockTower?: string | null;
     shareType: ProjectUnitShareType;
     status?: ProjectUnitStatus;
-}): Promise<ProjectUnitRecord | null> {
-    const { data, error } = await apiPost<{ unit?: any }>(`/api/projects/${projectId}/units`, {
+}): Promise<ServiceResult<ProjectUnitRecord>> {
+    const result = toServiceResult(await apiPost<{ unit?: any }>(`/api/projects/${projectId}/units`, {
         flat_no: payload.flatNo,
         floor: payload.floor == null || payload.floor === '' ? null : Number(payload.floor),
         block_tower: payload.blockTower ?? null,
         share_type: payload.shareType,
         status: payload.status ?? 'available',
-    });
-    if (error || !data?.unit) return null;
-    return mapProjectUnitRow(data.unit);
+    }));
+    if (!result.ok || !result.data?.unit) return { ok: false, error: result.ok ? 'Could not add this unit right now. Please try again.' : result.error, status: result.status };
+    return { ok: true, data: mapProjectUnitRow(result.data.unit), status: result.status };
+}
+export async function createProjectUnit(projectId: string, payload: Parameters<typeof createProjectUnitResult>[1]): Promise<ProjectUnitRecord | null> {
+    const result = await createProjectUnitResult(projectId, payload);
+    return result.ok ? result.data : null;
 }
 
-export async function updateProjectUnit(projectId: string, id: string, payload: {
+export async function updateProjectUnitResult(projectId: string, id: string, payload: {
     flatNo?: string;
     floor?: number | string | null;
     blockTower?: string | null;
     shareType?: ProjectUnitShareType;
     status?: ProjectUnitStatus;
-}): Promise<ProjectUnitRecord | null> {
-    const { data, error } = await apiPut<{ unit?: any }>(`/api/projects/${projectId}/units/${id}`, {
+}): Promise<ServiceResult<ProjectUnitRecord>> {
+    const result = toServiceResult(await apiPut<{ unit?: any }>(`/api/projects/${projectId}/units/${id}`, {
         ...(payload.flatNo !== undefined ? { flat_no: payload.flatNo } : {}),
         ...(payload.floor !== undefined ? { floor: payload.floor == null || payload.floor === '' ? null : Number(payload.floor) } : {}),
         ...(payload.blockTower !== undefined ? { block_tower: payload.blockTower ?? null } : {}),
         ...(payload.shareType !== undefined ? { share_type: payload.shareType } : {}),
         ...(payload.status !== undefined ? { status: payload.status } : {}),
-    });
-    if (error || !data?.unit) return null;
-    return mapProjectUnitRow(data.unit);
+    }));
+    if (!result.ok || !result.data?.unit) return { ok: false, error: result.ok ? 'Could not update this unit right now. Please try again.' : result.error, status: result.status };
+    return { ok: true, data: mapProjectUnitRow(result.data.unit), status: result.status };
+}
+export async function updateProjectUnit(projectId: string, id: string, payload: Parameters<typeof updateProjectUnitResult>[2]): Promise<ProjectUnitRecord | null> {
+    const result = await updateProjectUnitResult(projectId, id, payload);
+    return result.ok ? result.data : null;
 }
 
+export async function deleteProjectUnitResult(projectId: string, id: string): Promise<ServiceResult<true>> {
+    const { error, status } = await apiDelete<{ ok?: boolean }>(`/api/projects/${projectId}/units/${id}`);
+    return error ? { ok: false, error, status } : { ok: true, data: true, status };
+}
 export async function deleteProjectUnit(projectId: string, id: string): Promise<boolean> {
-    const { error } = await apiDelete<{ ok?: boolean }>(`/api/projects/${projectId}/units/${id}`);
-    return !error;
+    return (await deleteProjectUnitResult(projectId, id)).ok;
 }

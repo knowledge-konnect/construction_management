@@ -1,4 +1,5 @@
 import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
+import { toServiceResult, type ServiceResult } from '@/services/serviceResult';
 import { ProjectStageRecord, ProjectStageStatus } from './types';
 
 export function normalizeStageStatus(value: unknown): ProjectStageStatus {
@@ -31,7 +32,7 @@ export async function listProjectStages(projectId: string): Promise<ProjectStage
     }
     return data.stages.map(mapStageRow);
 }
-export async function createProjectStage(input: {
+type StageCreateInput = {
     projectId: string;
     name?: string;
     sequenceNumber?: number;
@@ -41,29 +42,36 @@ export async function createProjectStage(input: {
     actualEndDate?: string | null;
     completionPercentage?: number;
     status?: ProjectStageStatus;
-}): Promise<ProjectStageRecord | null> {
-    const { data, error } = await apiPost<{ stage?: any }>('/api/project-stages', {
+};
+
+/** Like createProjectStage, but returns the server's message when the stage is refused. */
+export async function createProjectStageResult(input: StageCreateInput): Promise<ServiceResult<ProjectStageRecord>> {
+    const base = toServiceResult(await apiPost<{ stage?: any }>('/api/project-stages', {
         stage: {
             projectId: input.projectId,
             name: input.name ?? 'New stage',
             sequenceNumber: input.sequenceNumber,
             plannedStartDate: input.plannedStartDate ?? null,
             plannedEndDate: input.plannedEndDate ?? null,
-            actualStartDate: input.actualStartDate ?? null,
-            actualEndDate: input.actualEndDate ?? null,
+            actualStartDate: input.actualStartDate,
+            actualEndDate: input.actualEndDate,
             completionPercentage: input.completionPercentage ?? 0,
             status: input.status ?? 'pending',
         },
-    });
-
-    if (error || !data?.stage) {
-        console.warn('Failed to create project stage', error);
-        return null;
+    }));
+    if (!base.ok || !base.data?.stage) {
+        console.warn('Failed to create project stage', base.ok ? undefined : base.error);
+        return { ok: false, error: base.ok ? 'Could not create this stage right now. Please try again.' : base.error, status: base.status };
     }
-    return mapStageRow(data.stage);
+    return { ok: true, data: mapStageRow(base.data.stage), status: base.status };
 }
-export async function updateProjectStage(id: string, input: Partial<ProjectStageRecord> & { projectId?: string }): Promise<ProjectStageRecord | null> {
-    const { data, error } = await apiPut<{ stage?: any }>(`/api/project-stages/${id}`, {
+export async function createProjectStage(input: StageCreateInput): Promise<ProjectStageRecord | null> {
+    const result = await createProjectStageResult(input);
+    return result.ok ? result.data : null;
+}
+/** Like updateProjectStage, but returns the server's message when the change is refused. */
+export async function updateProjectStageResult(id: string, input: Partial<ProjectStageRecord> & { projectId?: string }): Promise<ServiceResult<ProjectStageRecord>> {
+    const base = toServiceResult(await apiPut<{ stage?: any }>(`/api/project-stages/${id}`, {
         stage: {
             projectId: input.projectId,
             name: input.name,
@@ -75,19 +83,26 @@ export async function updateProjectStage(id: string, input: Partial<ProjectStage
             completionPercentage: input.completionPercentage,
             status: input.status,
         },
-    });
-
-    if (error || !data?.stage) {
-        console.warn('Failed to update project stage', error);
-        return null;
+    }));
+    if (!base.ok || !base.data?.stage) {
+        console.warn('Failed to update project stage', base.ok ? undefined : base.error);
+        return { ok: false, error: base.ok ? 'Could not update this stage right now. Please try again.' : base.error, status: base.status };
     }
-    return mapStageRow(data.stage);
+    return { ok: true, data: mapStageRow(base.data.stage), status: base.status };
+}
+export async function updateProjectStage(id: string, input: Partial<ProjectStageRecord> & { projectId?: string }): Promise<ProjectStageRecord | null> {
+    const result = await updateProjectStageResult(id, input);
+    return result.ok ? result.data : null;
+}
+/** Like deleteProjectStage, but returns the server's reason when the stage cannot be deleted. */
+export async function deleteProjectStageResult(id: string): Promise<ServiceResult<true>> {
+    const base = toServiceResult(await apiDelete<{ ok: boolean }>(`/api/project-stages/${id}`));
+    if (!base.ok) {
+        console.warn('Failed to delete project stage', base.error);
+        return { ok: false, error: base.error, status: base.status };
+    }
+    return { ok: true, data: true, status: base.status };
 }
 export async function deleteProjectStage(id: string): Promise<boolean> {
-    const { error } = await apiDelete<{ ok: boolean }>(`/api/project-stages/${id}`);
-    if (error) {
-        console.warn('Failed to delete project stage', error);
-        return false;
-    }
-    return true;
+    return (await deleteProjectStageResult(id)).ok;
 }

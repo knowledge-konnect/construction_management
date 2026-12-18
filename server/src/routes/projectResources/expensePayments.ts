@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { authorizeCompany, authorizeOwnedResource, COMPANY_MANAGEMENT_ROLES } from '../../authz.js';
 import { createProjectExpensePaymentForExpense, getProjectExpensePaymentRowById, listProjectExpensePaymentsForExpense, updateProjectExpensePaymentRow, voidProjectExpensePaymentRow } from '../../projects.js';
+import { readVoidReason } from '../../dbConflict.js';
 
 export function registerExpensePaymentsRoutes(app: FastifyInstance) {
     // ─── Expense payments ──────────────────────────────────────────────────────
@@ -33,7 +34,7 @@ export function registerExpensePaymentsRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to create supplier payment');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to save supplier payment.' });
         }
     });
@@ -54,12 +55,12 @@ export function registerExpensePaymentsRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            const payment = await updateProjectExpensePaymentRow(id, membership.companyId, payload ?? {});
+            const payment = await updateProjectExpensePaymentRow(id, membership.companyId, payload ?? {}, membership.userId);
             return reply.send({ payment });
         } catch (err: any) {
             app.log.error(err, 'Failed to update supplier payment');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to update supplier payment.' });
         }
     });
@@ -78,12 +79,12 @@ export function registerExpensePaymentsRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            await voidProjectExpensePaymentRow(id, membership.companyId);
+            await voidProjectExpensePaymentRow(id, membership.companyId, { userId: membership.userId, reason: readVoidReason(request.body) });
             return reply.send({ ok: true });
         } catch (err: any) {
             app.log.error(err, 'Failed to delete supplier payment');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to delete supplier payment.' });
         }
     });

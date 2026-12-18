@@ -26,14 +26,11 @@ export default function PreviewStep() {
   const blockers: string[] = [];
   if (!q.customer.name) blockers.push('Customer name is required');
   if (!q.project.name) blockers.push('Project name is required');
-  if (!q.quotationNumber) blockers.push('Quotation number is required');
   if (q.boqSections.length === 0 || q.boqSections.every((s) => s.items.length === 0)) blockers.push('BOQ is empty');
   if (!settings.companyName) blockers.push('Company name is required in Settings');
   if (!q.customer.mobile) warnings.push('Customer mobile is missing');
-  if (q.paymentSchedule.length > 0) {
-    const total = calcPaymentPercentTotal(q.paymentSchedule);
-    if (Math.abs(total - 100) > 0.01) warnings.push(`Payment schedule totals ${formatNumber(total)}% (should be 100%)`);
-  }
+  const paymentTotal = calcPaymentPercentTotal(q.paymentSchedule);
+  if (Math.abs(paymentTotal - 100) > 0.01) blockers.push(`Payment schedule totals ${formatNumber(paymentTotal)}% and must total 100%`);
   if (q.terms.length === 0) warnings.push('No terms and conditions added');
 
   return (
@@ -72,7 +69,7 @@ export default function PreviewStep() {
             </div>
             <div className="text-right">
               <div className="text-white font-bold text-lg">QUOTATION</div>
-              <div className="text-slate-300 text-sm">{q.quotationNumber}</div>
+              <div className="text-slate-300 text-sm">{q.quotationNumber || 'Number assigned on first save'}</div>
             </div>
           </div>
           <div className="absolute bottom-0 left-0 right-0 h-1 bg-[#8C6B38]" />
@@ -83,7 +80,7 @@ export default function PreviewStep() {
             <div>
               <h3 className="text-xs font-bold text-slate-500 uppercase border-b-2 border-[#8C6B38] inline-block pr-8 mb-3">Quotation Details</h3>
               <dl className="text-sm space-y-1">
-                <div className="flex gap-2"><dt className="text-slate-500 w-28">Quotation No:</dt><dd className="font-medium text-slate-800">{q.quotationNumber}</dd></div>
+                <div className="flex gap-2"><dt className="text-slate-500 w-28">Quotation No:</dt><dd className="font-medium text-slate-800">{q.quotationNumber || 'Assigned on first save'}</dd></div>
                 <div className="flex gap-2"><dt className="text-slate-500 w-28">Date:</dt><dd className="font-medium text-slate-800">{formatDate(q.quotationDate)}</dd></div>
                 <div className="flex gap-2"><dt className="text-slate-500 w-28">Valid Until:</dt><dd className="font-medium text-slate-800">{formatDate(q.validUntil)}</dd></div>
               </dl>

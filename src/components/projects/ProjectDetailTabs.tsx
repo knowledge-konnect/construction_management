@@ -1,4 +1,5 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
+import SourceQuotationCard from '@/components/projects/SourceQuotationCard';
 import { ProjectInvestorsPanel } from '@/components/projects/tabs/ProjectInvestorsPanel';
 import DataTable, { CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, EmptyState, Modal, PremiumCard, SkeletonRow, StatusPill } from '@/components/ui/DesignSystem';
@@ -7,6 +8,8 @@ import { useToast } from '@/context/ToastContext';
 import { BUSINESS_MODEL_OPTIONS, calculateProjectedMargin } from '@/lib/businessModels';
 import { type FlatBilling } from '@/lib/flatBilling';
 import { type Quotation } from '@/lib/models';
+import { safeHttpUrl } from '@/lib/safeUrl';
+import { computeStageProgress } from '@/lib/stageProgress';
 import { formatDate, formatINR } from '@/lib/utils';
 import { getDocument } from '@/services/document.service';
 import { listFlatBillings } from '@/services/flatBilling.service';
@@ -15,19 +18,17 @@ import { getProject, updateProject, type ProjectRecord } from '@/services/projec
 import {
     cancelPurchaseOrder,
     createMaterialReceipt,
-    createProjectAttachment,
+    createProjectAttachmentResult,
     createProjectClientAccessResult,
-    createProjectExpense,
     createProjectProgressUpdate,
     createProjectReceipt,
-    createProjectStage,
+    createProjectStageResult,
     createPurchaseOrder,
     deleteMaterialReceipt,
     deleteProjectAttachment,
-    deleteProjectExpense,
     deleteProjectProgressUpdate,
     deleteProjectReceipt,
-    deleteProjectStage,
+    deleteProjectStageResult,
     listMaterialReceipts,
     listProjectAttachments,
     listProjectClientAccess,
@@ -37,16 +38,14 @@ import {
     listProjectStages,
     listPurchaseOrdersForProject,
     revokeProjectClientAccessResult,
-    updateProjectExpense,
     updateProjectProgressUpdate,
     updateProjectReceipt,
-    updateProjectStage,
+    updateProjectStageResult,
     updatePurchaseOrderStatus,
     type MaterialReceiptRecord,
     type ProjectAttachmentRecord,
     type ProjectClientAccessRecord,
     type ProjectExpenseRecord,
-    type ProjectExpenseStatus,
     type ProjectProgressUpdateRecord,
     type ProjectProgressVisibility,
     type ProjectReceiptPaymentMethod,
@@ -56,24 +55,22 @@ import {
     type PurchaseOrderRecord
 } from '@/services/projectCost.service';
 import {
-    createProjectUnit,
-    deleteProjectUnit,
+    createProjectUnitResult,
+    deleteProjectUnitResult,
     listProjectUnits,
-    updateProjectUnit,
+    updateProjectUnitResult,
     type ProjectUnitRecord,
     type ProjectUnitShareType,
     type ProjectUnitStatus,
     type ProjectUnitSummary,
 } from '@/services/projectUnit.service';
 import { getProjectFinancials } from '@/services/report.service';
-import { ArrowUpRight, CalendarClock, Eye, FileText, FolderKanban, Link2, MessageCircle, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-
-const PdfPreviewModal = lazy(() => import('@/components/quotation/PdfPreviewModal'));
+import { activeReceiptTotal } from '@/lib/financeDisplay';
+import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Link2, MessageCircle, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 
 const stageStatuses: ProjectStageStatus[] = ['pending', 'in_progress', 'completed', 'on_hold', 'skipped'];
 const progressVisibilityStatuses: ProjectProgressVisibility[] = ['draft', 'published'];
-const expenseStatuses: ProjectExpenseStatus[] = ['unpaid', 'partially_paid', 'paid', 'void'];
 const receiptMethods: ProjectReceiptPaymentMethod[] = ['cash', 'upi', 'bank_transfer', 'cheque', 'other'];
 
 const inputClass = 'w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]';
@@ -154,12 +151,14 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
     const [projectProgress, setProjectProgress] = useState<{
         overallCompletion: number | null;
         completedStages: number;
+        countedStages: number;
         currentStage: string | null;
         upcomingStages: string[];
         expectedCompletionDate: string | null;
     }>({
         overallCompletion: null,
         completedStages: 0,
+        countedStages: 0,
         currentStage: null,
         upcomingStages: [],
         expectedCompletionDate: null,
@@ -214,7 +213,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                         0,
                     );
 
-                    const totalAcceptedQuantity = materialReceipts.reduce(
+                    const totalAcceptedQuantity = materialReceipts.filter((receipt) => receipt.status === 'accepted').reduce(
                         (sum, receipt) => sum + receipt.lineItems.reduce((lineSum, line) => lineSum + Number(line.acceptedQuantity ?? 0), 0),
                         0,
                     );
@@ -250,9 +249,9 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                     .filter((row) => row.status !== 'completed' && row.status !== 'skipped')
                     .slice(0, 2)
                     .map((row) => row.name);
-                const overallCompletion = orderedStages.length > 0
-                    ? Math.round(orderedStages.reduce((sum, row) => sum + Number(row.completionPercentage ?? 0), 0) / orderedStages.length)
-                    : null;
+                // Same rule as the Projects list and the Execution tab: completed = 100%, skipped stages left out.
+                const stageProgress = computeStageProgress(orderedStages);
+                const overallCompletion = stageProgress.percent;
                 const plannedCompletionStages = orderedStages
                     .filter((row) => row.plannedEndDate)
                     .sort((left, right) => new Date(left.plannedEndDate ?? 0).getTime() - new Date(right.plannedEndDate ?? 0).getTime());
@@ -296,7 +295,8 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                 setMaterialSupplySnapshot(nextMaterialSupplySnapshot);
                 setProjectProgress({
                     overallCompletion: overallCompletion,
-                    completedStages: orderedStages.filter((row) => row.status === 'completed' || row.status === 'skipped').length,
+                    completedStages: stageProgress.completedStages,
+                    countedStages: stageProgress.countedStages,
                     currentStage: currentStage ? currentStage.name : null,
                     upcomingStages,
                     expectedCompletionDate,
@@ -361,9 +361,9 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                 ];
             case 'material_supply':
                 return [
-                    { label: 'Order Value', value: materialSupplySnapshot.orderValue == null ? 'N/A' : formatCurrencyValue(materialSupplySnapshot.orderValue), tone: 'Order summary' },
-                    { label: 'Delivery Status', value: materialSupplySnapshot.deliveryStatus ?? 'N/A', tone: 'Execution' },
-                    { label: 'Pending Delivery', value: materialSupplySnapshot.pendingDeliveryQuantity == null ? 'N/A' : `${materialSupplySnapshot.pendingDeliveryQuantity} units`, tone: 'Execution' },
+                    { label: 'Procurement Value', value: materialSupplySnapshot.orderValue == null ? 'N/A' : formatCurrencyValue(materialSupplySnapshot.orderValue), tone: 'Purchase orders' },
+                    { label: 'Procurement Status', value: materialSupplySnapshot.deliveryStatus ?? 'N/A', tone: 'Purchase orders' },
+                    { label: 'Pending Receipt', value: materialSupplySnapshot.pendingDeliveryQuantity == null ? 'N/A' : `${materialSupplySnapshot.pendingDeliveryQuantity} units`, tone: 'Purchase orders' },
                 ];
             case 'contract_construction':
             default:
@@ -375,15 +375,21 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
         }
     }, [materialSupplySnapshot.deliveryStatus, materialSupplySnapshot.orderValue, materialSupplySnapshot.pendingDeliveryQuantity, project.budgetAmount, project.builderShareUnits, project.businessModel, project.contractAmount, project.developmentArrangement, project.landCost, project.landownerShareUnits, project.projectedSalesValue, project.totalProjectFlats, projectedProfit]);
 
-    const overviewFields = [
-        { label: 'Project number', value: project.projectNumber || 'Pending' },
-        { label: 'Project category', value: project.projectTypeSnapshot || 'Not selected' },
-        { label: 'Business type', value: businessTypeLabel },
-        { label: 'Development type', value: developmentTypeLabel },
-        { label: 'Project address', value: project.siteAddress || 'Address pending' },
-        { label: 'Status', value: statusLabelMap[project.status] ?? project.status },
+    const customer = project.customer ?? null;
+    const customerContact = [customer?.mobile, customer?.email].filter(Boolean).join(' • ');
+    const customerPlace = [customer?.city, customer?.state].filter(Boolean).join(', ');
+    const overviewFields: Array<{ label: string; value: string; detail?: string | null; wide?: boolean }> = [
+        { label: 'Customer', value: customer?.name || 'No customer linked', detail: customerContact || customerPlace || null },
+        { label: 'Site address', value: project.siteAddress || 'Address pending', detail: project.siteAddress ? null : (customer?.address ? `Customer address: ${customer.address}` : null) },
         { label: 'Start date', value: project.startDate ? formatDate(project.startDate) : 'Pending' },
         { label: 'Expected completion', value: project.expectedEndDate ? formatDate(project.expectedEndDate) : 'Pending' },
+        { label: 'Project category', value: project.projectTypeSnapshot || 'Not selected' },
+        { label: 'Business type', value: businessTypeLabel, detail: project.businessModel === 'property_development' ? developmentTypeLabel : null },
+        ...(project.businessModel === 'property_development'
+            ? [{ label: 'Projected sales value', value: formatCurrencyValue(project.projectedSalesValue) }]
+            : [{ label: 'Contract amount', value: formatCurrencyValue(project.contractAmount), detail: project.sourceDocumentId ? 'From the source quotation total' : null }]),
+        ...(landownerParty ? [{ label: 'Landowner', value: landownerParty.name, detail: project.jdaAgreementReference ? `JDA ${project.jdaAgreementReference}` : null }] : []),
+        { label: 'Project notes', value: project.description?.trim() || 'No notes added', wide: true },
     ];
 
     const quickNavigation = [
@@ -411,6 +417,19 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                 ))}
             </div>
 
+            <PremiumCard className="p-5">
+                <p className="text-base font-semibold text-[var(--text)]">Project information</p>
+                <dl className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {overviewFields.map((field) => (
+                        <div key={field.label} className={`min-w-0 ${field.wide ? 'sm:col-span-2 lg:col-span-4' : ''}`}>
+                            <dt className="text-xs font-medium text-[var(--text-muted)]">{field.label}</dt>
+                            <dd className="mt-1 whitespace-pre-line break-words text-sm font-semibold text-[var(--text)]">{field.value}</dd>
+                            {field.detail ? <dd className="mt-0.5 break-words text-xs text-[var(--text-muted)]">{field.detail}</dd> : null}
+                        </div>
+                    ))}
+                </dl>
+            </PremiumCard>
+
             <div className="grid gap-4 xl:grid-cols-[1.5fr_0.9fr]">
                 <PremiumCard className="p-5">
                     <div className="flex items-center justify-between gap-3">
@@ -421,8 +440,8 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                     </div>
                     <div className="mt-4 grid gap-3 sm:grid-cols-3">
                         <div>
-                            <p className="text-xs text-[var(--text-muted)]">Completed</p>
-                            <p className="mt-1 text-xl font-semibold text-[var(--text)]">{projectProgress.completedStages}</p>
+                            <p className="text-xs text-[var(--text-muted)]">Stages completed</p>
+                            <p className="mt-1 text-xl font-semibold text-[var(--text)]">{projectProgress.completedStages}<span className="text-sm font-medium text-[var(--text-muted)]"> of {projectProgress.countedStages}</span></p>
                         </div>
                         <div>
                             <p className="text-xs text-[var(--text-muted)]">Current stage</p>
@@ -447,6 +466,8 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                     </div>
                 </PremiumCard>
             </div>
+
+            <SourceQuotationCard sourceDocumentId={project.sourceDocumentId} contractAmount={Number(project.contractAmount ?? 0)} />
         </div>
     );
 }
@@ -495,8 +516,14 @@ export function ProjectFinancePanel({
         projectReceiptCollections: 0,
         bookingReceiptCollections: 0,
         bookingReceiptOutstanding: 0,
+        billed: 0,
+        appliedPayments: 0,
+        invoiceOutstanding: 0,
+        unappliedAdvances: 0,
+        netOutstanding: 0,
         supplierPayments: 0,
         supplierOutstanding: 0,
+        unpaidDirectExpenses: 0,
         investorFunding: 0,
         expectedProjectMargin: null as number | null,
         budgetRemaining: 0,
@@ -519,7 +546,9 @@ export function ProjectFinancePanel({
             const hasProjectBudget = projectRow?.budgetAmount !== null && projectRow?.budgetAmount !== undefined && budget > 0;
             setSummary({
                 businessModel,
-                contractValue: Number(projectRow?.contractAmount ?? contractValue ?? financial.contractValue ?? 0),
+                contractValue: businessModel === 'property_development'
+                    ? Number(projectRow?.projectedSalesValue ?? 0)
+                    : Number(projectRow?.contractAmount ?? contractValue ?? financial.contractValue ?? 0),
                 projectBudget: budget,
                 hasProjectBudget,
                 actualCost: financial.actualCost,
@@ -527,13 +556,19 @@ export function ProjectFinancePanel({
                 projectReceiptCollections: financial.projectReceiptCollections,
                 bookingReceiptCollections: financial.bookingReceiptCollections,
                 bookingReceiptOutstanding: financial.bookingReceiptOutstanding,
+                billed: financial.billed,
+                appliedPayments: financial.appliedPayments,
+                invoiceOutstanding: financial.invoiceOutstanding,
+                unappliedAdvances: financial.unappliedAdvances,
+                netOutstanding: financial.netOutstanding,
                 supplierPayments: financial.supplierPayments,
                 supplierOutstanding: financial.supplierOutstanding,
+                unpaidDirectExpenses: financial.unpaidDirectExpenses ?? 0,
                 investorFunding: financial.investorContributions,
                 expectedProjectMargin: financial.expectedProjectMargin,
                 budgetRemaining: hasProjectBudget ? budget - financial.actualCost : 0,
                 budgetUtilization: hasProjectBudget ? (financial.actualCost / budget) * 100 : 0,
-                netCashFlow: financial.netCashFlow,
+                netCashFlow: financial.projectNetCashFlow ?? financial.netCashFlow,
             });
         } catch (loadError) {
             console.error('Could not load project financial summary.', loadError);
@@ -551,14 +586,17 @@ export function ProjectFinancePanel({
     const showInvestorFunding = summary.investorFunding > 0 || summary.businessModel === 'property_development';
 
     const financialSummaryCards = [
-        { label: 'Project value', value: formatINR(summary.contractValue), helper: summary.businessModel === 'property_development' ? 'Contract or sales value' : 'Commercial project value' },
+        summary.businessModel === 'property_development'
+            ? { label: 'Projected sales value', value: formatINR(summary.contractValue), helper: 'Expected sale value of the units' }
+            : { label: 'Project value', value: formatINR(summary.contractValue), helper: 'Commercial project value' },
         ...(showBudget ? [{ label: 'Project budget', value: formatINR(summary.projectBudget), helper: 'Approved estimated cost' }] : []),
         { label: 'Expense bills', value: formatINR(summary.actualCost), helper: 'Valid supplier and internal bills' },
-        { label: 'Customer received', value: formatINR(summary.customerCollections), helper: 'Receipts plus paid booking schedules' },
+        { label: 'Customer received', value: formatINR(summary.customerCollections), helper: summary.businessModel === 'property_development' ? 'Project receipts plus paid booking schedules' : 'Non-voided project receipts' },
         { label: 'Supplier paid', value: formatINR(summary.supplierPayments), helper: 'Recorded non-voided payments' },
-        { label: 'Supplier outstanding', value: formatINR(summary.supplierOutstanding), helper: 'Bills less recorded payments' },
+        { label: 'Supplier outstanding', value: formatINR(summary.supplierOutstanding), helper: 'Supplier bills less recorded payments' },
+        { label: 'Unpaid direct expenses', value: formatINR(summary.unpaidDirectExpenses), helper: 'Direct expenses not yet marked paid' },
         ...(showInvestorFunding ? [{ label: 'Investor funding', value: formatINR(summary.investorFunding), helper: 'Contributions linked to this project' }] : []),
-        { label: 'Cash balance', value: formatINR(summary.netCashFlow), helper: 'Customer received minus supplier paid' },
+        { label: 'Project Net Cash Flow', value: formatINR(summary.netCashFlow), helper: 'Customer received minus project costs paid. Not a bank balance.' },
     ];
 
     return (
@@ -592,6 +630,25 @@ export function ProjectFinancePanel({
                     ))}
                 </div>
 
+                <div className="mt-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">Invoices and receipts</p>
+                    <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+                        {[
+                            { label: 'Billed', value: summary.billed, helper: 'Issued invoices' },
+                            { label: 'Payments applied', value: summary.appliedPayments, helper: 'Receipts applied to these invoices' },
+                            { label: 'Outstanding', value: summary.invoiceOutstanding, helper: 'Billed less payments applied' },
+                            { label: 'Unapplied advances', value: summary.unappliedAdvances, helper: 'Project receipts not yet applied to an invoice' },
+                            { label: 'Net outstanding', value: summary.netOutstanding, helper: "Outstanding less each customer's advances" },
+                        ].map((item) => (
+                            <div key={item.label} className="rounded-xl border border-[var(--border)] p-3">
+                                <p className="text-xs font-semibold text-[var(--text-muted)]">{item.label}</p>
+                                <p className="mt-1 text-base font-semibold tabular-nums text-[var(--text)]">{loading ? '…' : formatINR(item.value)}</p>
+                                <p className="mt-1 text-xs text-[var(--text-muted)]">{item.helper}</p>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+
                 {summary.businessModel === 'property_development' && (
                     <div className="mt-4 grid gap-3 sm:grid-cols-3">
                         <div className="rounded-xl border border-[var(--border)] p-3">
@@ -599,7 +656,7 @@ export function ProjectFinancePanel({
                             <p className="mt-1 text-base font-semibold text-[var(--text)]">{loading ? '…' : formatINR(summary.projectReceiptCollections)}</p>
                         </div>
                         <div className="rounded-xl border border-[var(--border)] p-3">
-                            <p className="text-xs font-semibold text-[var(--text-muted)]">Booking receipt paid</p>
+                            <p className="text-xs font-semibold text-[var(--text-muted)]">Booking schedules paid (separate from receipts)</p>
                             <p className="mt-1 text-base font-semibold text-[var(--text)]">{loading ? '…' : formatINR(summary.bookingReceiptCollections)}</p>
                         </div>
                         <div className="rounded-xl border border-[var(--border)] p-3">
@@ -646,12 +703,12 @@ export function ProjectFinancePanel({
             <PremiumCard className="p-4 sm:p-5">
                 <div className="mb-3 flex items-center justify-between gap-3">
                     <div>
-                        <p className="text-sm font-semibold text-[var(--text)]">Supplier expenses</p>
-                        <p className="mt-1 text-xs text-[var(--text-muted)]">Read-only view of project bills and supplier costs.</p>
+                        <p className="text-sm font-semibold text-[var(--text)]">Project expenses</p>
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">Summary and latest entries. Add, pay or void expenses on the Expenses page.</p>
                     </div>
                     <AppButton variant="secondary" onClick={onManageExpenses}><ArrowUpRight className="h-4 w-4" /> Open Expenses</AppButton>
                 </div>
-                <ProjectExpensePanel projectId={projectId} readOnly />
+                <ProjectExpensePanel projectId={projectId} />
             </PremiumCard>
 
             <PremiumCard className="p-4 sm:p-5">
@@ -777,12 +834,12 @@ function ProjectUnitInventoryPanel({ projectId }: { projectId: string }) {
         };
 
         const result = editing
-            ? await updateProjectUnit(projectId, editing.id, payload)
-            : await createProjectUnit(projectId, payload);
+            ? await updateProjectUnitResult(projectId, editing.id, payload)
+            : await createProjectUnitResult(projectId, payload);
         setSaving(false);
 
-        if (!result) {
-            push('error', editing ? 'Could not update this unit right now. Please try again.' : 'Could not add this unit right now. Please try again.');
+        if (!result.ok) {
+            push('error', result.error || (editing ? 'Could not update this unit right now. Please try again.' : 'Could not add this unit right now. Please try again.'));
             return;
         }
 
@@ -794,10 +851,10 @@ function ProjectUnitInventoryPanel({ projectId }: { projectId: string }) {
     const handleDelete = async () => {
         if (!deleteId) return;
 
-        const ok = await deleteProjectUnit(projectId, deleteId);
+        const deleted = await deleteProjectUnitResult(projectId, deleteId);
         setDeleteId(null);
-        if (!ok) {
-            push('error', 'Could not delete this unit right now. Please try again.');
+        if (!deleted.ok) {
+            push('error', deleted.error || 'Could not delete this unit right now. Please try again.');
             return;
         }
 
@@ -1313,7 +1370,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                         <div className="space-y-3">
                             <p className="text-sm font-semibold text-[var(--text)]">Line acceptance</p>
                             {selectedPo.lineItems.map((line) => {
-                                const previousAccepted = selectedPoReceipts.reduce((sum, receipt) => {
+                                const previousAccepted = selectedPoReceipts.filter((receipt) => receipt.status === 'accepted').reduce((sum, receipt) => {
                                     const matching = receipt.lineItems.find((item) => item.purchaseOrderLineId === line.id);
                                     return sum + Number(matching?.acceptedQuantity ?? 0);
                                 }, 0);
@@ -1468,6 +1525,7 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
         plannedStartDate: '',
         plannedEndDate: '',
     });
+    const [completePromptOpen, setCompletePromptOpen] = useState(false);
     const { push } = useToast();
 
     const loadStages = async () => {
@@ -1526,33 +1584,46 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
             plannedEndDate: form.plannedEndDate || null,
         };
 
-        const result = editing
-            ? await updateProjectStage(editing.id, payload)
-            : await createProjectStage({ projectId, ...payload });
+        const saved = editing
+            ? await updateProjectStageResult(editing.id, payload)
+            : await createProjectStageResult({ projectId, ...payload });
         setSaving(false);
 
-        if (!result) {
-            push('error', editing ? 'Could not update this stage right now. Please try again.' : 'Could not create this stage right now. Please try again.');
+        if (!saved.ok) {
+            push('error', saved.error || (editing ? 'Could not update this stage right now. Please try again.' : 'Could not create this stage right now. Please try again.'));
             return;
         }
+        const result = saved.data;
 
         push('success', editing ? 'Project stage updated successfully.' : 'Project stage created successfully.');
         setModalOpen(false);
         await loadStages();
-        if (editing && result.projectStatusSuggestion === 'completed' && window.confirm('All construction stages are completed or skipped and at least one is completed. Mark the project as Completed?')) {
-            const updatedProject = await updateProject(projectId, { status: 'completed' });
-            if (updatedProject) push('success', 'Project marked as completed.');
-            else push('error', 'Stages are complete, but the project status could not be updated.');
+        if (editing && result.projectStatusSuggestion === 'completed') {
+            setCompletePromptOpen(true);
+            return;
         }
+        await onProjectUpdated?.();
+    };
+
+    const handleMarkProjectCompleted = async () => {
+        setCompletePromptOpen(false);
+        const updatedProject = await updateProject(projectId, { status: 'completed' });
+        if (updatedProject) push('success', 'Project marked as completed.');
+        else push('error', 'Stages are complete, but the project status could not be updated.');
+        await onProjectUpdated?.();
+    };
+
+    const handleKeepProjectOpen = async () => {
+        setCompletePromptOpen(false);
         await onProjectUpdated?.();
     };
 
     const handleDelete = async () => {
         if (!deleteId) return;
-        const ok = await deleteProjectStage(deleteId);
+        const deleted = await deleteProjectStageResult(deleteId);
         setDeleteId(null);
-        if (!ok) {
-            push('error', 'Could not delete this stage right now. Please try again.');
+        if (!deleted.ok) {
+            push('error', deleted.error || 'Could not delete this stage right now. Please try again.');
             return;
         }
         push('success', 'Project stage deleted successfully.');
@@ -1561,12 +1632,13 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
 
     if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading project stages...</div>;
 
+    const stageProgress = computeStageProgress(stages);
     const stagesColumns: Column<(typeof stages)[number]>[] = [
         { key: 'stage', header: 'Stage', cell: (stage) => <span className="font-medium text-[var(--text)]">{stage.name}</span> },
         { key: 'startdate', header: 'Start date', cell: (stage) => <CellText>{stage.plannedStartDate ? formatDate(stage.plannedStartDate) : '-'}</CellText> },
         { key: 'expectedcompletion', header: 'Expected completion', cell: (stage) => <CellText>{stage.plannedEndDate ? formatDate(stage.plannedEndDate) : '-'}</CellText> },
         { key: 'status', header: 'Status', cell: (stage) => <StatusPill label={stageStatusLabelMap[stage.status] ?? stage.status} tone={stage.status === 'completed' ? 'success' : stage.status === 'skipped' ? 'warning' : stage.status === 'in_progress' ? 'info' : stage.status === 'on_hold' ? 'warning' : 'neutral'} /> },
-        { key: 'completion', header: 'Completion', cell: (stage) => <CellText>{stage.completionPercentage}%</CellText> },
+        { key: 'completion', header: 'Completion', cell: (stage) => <CellText>{stage.status === 'skipped' ? '—' : `${stage.completionPercentage}%`}</CellText> },
         {
             key: 'actions',
             header: 'Actions',
@@ -1587,12 +1659,21 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
                     <div>
                         <p className="text-base font-semibold text-[var(--text)]">Project stages</p>
                         <p className="mt-1 text-sm text-[var(--text-muted)]">Track the project lifecycle across physical milestones.</p>
+                        {stageProgress.percent !== null ? (
+                            <p className="mt-1 text-sm font-medium text-[var(--text)]">
+                                Overall progress: {stageProgress.percent}%
+                                <span className="font-normal text-[var(--text-muted)]">
+                                    {' '}· {stageProgress.completedStages} of {stageProgress.countedStages} stages completed
+                                    {stageProgress.totalStages > stageProgress.countedStages ? ` (${stageProgress.totalStages - stageProgress.countedStages} skipped)` : ''}
+                                </span>
+                            </p>
+                        ) : null}
                     </div>
                     <AppButton variant="primary" onClick={openCreate}><Plus className="h-4 w-4" /> Add stage</AppButton>
                 </div>
 
                 {stages.length === 0 ? (
-                    <div className="mt-4"><EmptyState icon={<FolderKanban className="h-5 w-5" />} title="No stages created yet" description="Add project milestones as the work sequence is defined." /></div>
+                    <div className="mt-4"><EmptyState icon={<FolderKanban className="h-5 w-5" />} title="No stages created yet" description="This project has no stages, so its progress shows as not started everywhere. Stages are created automatically only for project types that have a template; add your own stages here to track progress." /></div>
                 ) : (
                     <DataTable className="mt-4" caption="Stages" columns={stagesColumns} rows={stages} rowKey={(stage) => String(stage.id)} />
                 )}
@@ -1609,12 +1690,28 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
                                 <input type="number" min="1" className={inputClass} value={form.sequenceNumber} onChange={(event) => setForm((prev) => ({ ...prev, sequenceNumber: event.target.value }))} />
                             </Field>
                             <Field label="Status">
-                                <select className={inputClass} value={form.status} onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as ProjectStageStatus }))}>
+                                <select className={inputClass} value={form.status} onChange={(event) => setForm((prev) => {
+                                    const status = event.target.value as ProjectStageStatus;
+                                    // Completed means 100%, and a pending stage has no progress.
+                                    const completionPercentage = status === 'completed' ? '100' : status === 'pending' ? '0' : prev.completionPercentage;
+                                    return { ...prev, status, completionPercentage };
+                                })}>
                                     {stageStatuses.map((status) => <option key={status} value={status}>{stageStatusLabelMap[status]}</option>)}
                                 </select>
                             </Field>
                             <Field label="Completion %" required>
-                                <input type="number" min="0" max="100" className={inputClass} value={form.completionPercentage} onChange={(event) => setForm((prev) => ({ ...prev, completionPercentage: event.target.value }))} />
+                                <input type="number" min="0" max="100" className={inputClass} value={form.completionPercentage} onChange={(event) => setForm((prev) => {
+                                    const completionPercentage = event.target.value;
+                                    const percent = Number(completionPercentage);
+                                    // The percentage moves the status along, unless the stage is on hold or skipped.
+                                    let status = prev.status;
+                                    if (completionPercentage.trim() !== '' && Number.isFinite(percent) && status !== 'on_hold' && status !== 'skipped') {
+                                        if (percent >= 100) status = 'completed';
+                                        else if (percent > 0 && (status === 'pending' || status === 'completed')) status = 'in_progress';
+                                        else if (percent === 0 && status === 'completed') status = 'in_progress';
+                                    }
+                                    return { ...prev, completionPercentage, status };
+                                })} />
                             </Field>
                             <Field label="Planned start">
                                 <input type="date" className={inputClass} value={form.plannedStartDate} onChange={(event) => setForm((prev) => ({ ...prev, plannedStartDate: event.target.value }))} />
@@ -1633,9 +1730,18 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
             )}
 
             <ConfirmDialog
+                open={completePromptOpen}
+                title="Mark the project as completed?"
+                message="Every stage is now completed or skipped, and at least one is completed. Completing the project closes it to further status changes. Make sure site work, final billing and receipts are done before you continue."
+                confirmLabel="Mark project completed"
+                cancelLabel="Keep project open"
+                onConfirm={handleMarkProjectCompleted}
+                onCancel={handleKeepProjectOpen}
+            />
+            <ConfirmDialog
                 open={!!deleteId}
                 title="Delete stage?"
-                message="This removes the selected stage from the project timeline."
+                message="This removes the selected stage from the project timeline. A stage that has progress or site updates cannot be deleted; mark it as Skipped instead."
                 danger
                 confirmLabel="Delete stage"
                 onConfirm={handleDelete}
@@ -1658,8 +1764,16 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
         progressPercentage: '',
         visibilityStatus: 'draft' as ProjectProgressVisibility,
         updateDate: '',
+        stageId: '',
     });
+    const [stageOptions, setStageOptions] = useState<ProjectStageRecord[]>([]);
     const { push } = useToast();
+
+    useEffect(() => {
+        let active = true;
+        void listProjectStages(projectId).then((rows) => { if (active) setStageOptions(rows); });
+        return () => { active = false; };
+    }, [projectId]);
 
     const loadUpdates = async () => {
         setLoading(true);
@@ -1693,7 +1807,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
 
     const openCreate = () => {
         setEditing(null);
-        setForm({ title: '', description: '', progressPercentage: '', visibilityStatus: 'draft', updateDate: '' });
+        setForm({ title: '', description: '', progressPercentage: '', visibilityStatus: 'draft', updateDate: '', stageId: '' });
         setModalOpen(true);
     };
 
@@ -1705,6 +1819,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
             progressPercentage: update.progressPercentage !== null && update.progressPercentage !== undefined ? String(update.progressPercentage) : '',
             visibilityStatus: update.visibilityStatus,
             updateDate: asInputDate(update.updateDate),
+            stageId: update.stageId ?? '',
         });
         setModalOpen(true);
     };
@@ -1728,6 +1843,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
             progressPercentage,
             visibilityStatus: form.visibilityStatus,
             updateDate: form.updateDate || null,
+            stageId: form.stageId || null,
         };
 
         try {
@@ -1786,6 +1902,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                                 </div>
                                 <p className="mt-2 text-sm text-[var(--text-muted)]">{update.description || 'No notes for this update.'}</p>
                                 <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
+                                    {update.stageName ? <span>Stage: {update.stageName}</span> : null}
                                     <span>{update.updateDate ? formatDate(update.updateDate) : 'Date pending'}</span>
                                     <span>{update.progressPercentage !== null && update.progressPercentage !== undefined ? `${update.progressPercentage}% progress` : 'Progress pending'}</span>
                                 </div>
@@ -1802,7 +1919,13 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                             <Field label="Title" required>
                                 <input className={inputClass} value={form.title} onChange={(event) => setForm((prev) => ({ ...prev, title: event.target.value }))} />
                             </Field>
-                            <Field label="Progress %">
+                            <Field label="Stage">
+                                <select className={inputClass} value={form.stageId} onChange={(event) => setForm((prev) => ({ ...prev, stageId: event.target.value }))}>
+                                    <option value="">Whole project (no specific stage)</option>
+                                    {stageOptions.map((stage) => <option key={stage.id} value={stage.id}>{stage.sequenceNumber}. {stage.name}</option>)}
+                                </select>
+                            </Field>
+                            <Field label="Progress % (note for this update)">
                                 <input type="number" min="0" max="100" className={inputClass} value={form.progressPercentage} onChange={(event) => setForm((prev) => ({ ...prev, progressPercentage: event.target.value }))} />
                             </Field>
                             <Field label="Visibility">
@@ -1817,7 +1940,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                                 <textarea className={`${inputClass} min-h-[96px]`} value={form.description} onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} />
                             </Field>
                         </div>
-                        <p className="-mt-2 text-xs text-[var(--text-muted)]">Draft updates stay internal. Published updates are visible to project viewers. Project status changes when stage work starts.</p>
+                        <p className="-mt-2 text-xs text-[var(--text-muted)]">Draft updates stay internal. Published updates are visible to project viewers. Project progress is calculated from the stages, not from this percentage.</p>
 
                         <div className="flex justify-end gap-2 pt-1">
                             <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>
@@ -1840,178 +1963,83 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
     );
 }
 
-export function ProjectExpensePanel({ projectId, readOnly = false }: { projectId: string; readOnly?: boolean }) {
+/**
+ * Read-only expense summary for the project Finance tab: totals and the latest expenses. Expenses are added,
+ * paid, edited and voided on the Expenses page, which this panel links to.
+ */
+export function ProjectExpensePanel({ projectId, limit = 8 }: { projectId: string; limit?: number }) {
     const [expenses, setExpenses] = useState<ProjectExpenseRecord[]>([]);
     const [loading, setLoading] = useState(true);
-    const [modalOpen, setModalOpen] = useState(false);
-    const [editing, setEditing] = useState<ProjectExpenseRecord | null>(null);
-    const [deleteId, setDeleteId] = useState<string | null>(null);
-    const [saving, setSaving] = useState(false);
-    const [form, setForm] = useState({
-        supplierName: '',
-        category: 'General',
-        description: 'Supplier expense',
-        billAmount: '',
-        status: 'unpaid' as ProjectExpenseStatus,
-    });
-    const { push } = useToast();
-
-    const loadExpenses = async () => {
-        setLoading(true);
-        setExpenses(await listProjectExpenses(projectId));
-        setLoading(false);
-    };
 
     useEffect(() => {
-        void loadExpenses();
-    }, [projectId]);
-
-    const openCreate = () => {
-        setEditing(null);
-        setForm({ supplierName: '', category: 'General', description: 'Supplier expense', billAmount: '', status: 'unpaid' });
-        setModalOpen(true);
-    };
-
-    const openEdit = (expense: ProjectExpenseRecord) => {
-        setEditing(expense);
-        setForm({
-            supplierName: expense.supplierName || '',
-            category: expense.category || 'General',
-            description: expense.description || '',
-            billAmount: String(expense.billAmount ?? ''),
-            status: expense.status,
+        let active = true;
+        setLoading(true);
+        void listProjectExpenses(projectId).then((rows) => {
+            if (!active) return;
+            setExpenses(rows);
+            setLoading(false);
         });
-        setModalOpen(true);
-    };
-
-    const handleSave = async (event: React.FormEvent) => {
-        event.preventDefault();
-        const billAmount = parseNumber(form.billAmount);
-        if (billAmount === null || billAmount <= 0) {
-            push('error', 'Bill amount must be greater than 0.');
-            return;
-        }
-        if (!form.category.trim()) {
-            push('error', 'Category is required.');
-            return;
-        }
-
-        setSaving(true);
-        const payload = {
-            supplierName: form.supplierName.trim() || null,
-            category: form.category.trim(),
-            description: form.description.trim() || 'Supplier expense',
-            billAmount,
-            status: form.status,
-        };
-
-        const result = editing
-            ? await updateProjectExpense(editing.id, payload)
-            : await createProjectExpense({ projectId, ...payload });
-        setSaving(false);
-
-        if (!result) {
-            push('error', editing ? 'Could not update this expense right now. Please try again.' : 'Could not create this expense right now. Please try again.');
-            return;
-        }
-        push('success', editing ? 'Expense updated successfully.' : 'Expense created successfully.');
-        setModalOpen(false);
-        await loadExpenses();
-    };
-
-    const handleDelete = async () => {
-        if (!deleteId) return;
-        const ok = await deleteProjectExpense(deleteId);
-        setDeleteId(null);
-        if (!ok) {
-            push('error', 'Could not delete this expense right now. Please try again.');
-            return;
-        }
-        push('success', 'Expense deleted successfully.');
-        await loadExpenses();
-    };
+        return () => { active = false; };
+    }, [projectId]);
 
     if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading expenses...</div>;
 
-    const expenseActionsColumn: Column<ProjectExpenseRecord> = {
-        key: 'actions',
-        header: 'Actions',
-        kind: 'actions',
-        cell: (expense) => (
-            <RowActions>
-                <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openEdit(expense)} />
-                <RowActionButton label="Delete" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteId(expense.id)} />
-            </RowActions>
-        ),
-    };
+    const active = expenses.filter((expense) => expense.status !== 'void');
+    // Paid and balance come from the server (same rules as the reports); a direct expense is paid in full or not at all.
+    const paidOf = (expense: ProjectExpenseRecord) => expense.paidAmount ?? (expense.expenseType === 'direct' && expense.status === 'paid' ? Number(expense.billAmount ?? 0) : 0);
+    const dueOf = (expense: ProjectExpenseRecord) => expense.outstandingAmount ?? Math.max(0, Number(expense.billAmount ?? 0) - paidOf(expense));
+    const totals = active.reduce(
+        (acc, expense) => ({ spent: acc.spent + Number(expense.billAmount ?? 0), paid: acc.paid + paidOf(expense), due: acc.due + dueOf(expense) }),
+        { spent: 0, paid: 0, due: 0 },
+    );
+    const dateOf = (expense: ProjectExpenseRecord) => Date.parse(expense.billDate || expense.createdAt || '') || 0;
+    const latest = [...active].sort((a, b) => dateOf(b) - dateOf(a)).slice(0, limit);
 
-    const expensesColumns: Column<ProjectExpenseRecord>[] = [
-        { key: 'supplier', header: 'Supplier', cell: (expense) => <span className="font-medium text-[var(--text)]">{expense.supplierName || 'Unassigned'}</span> },
-        { key: 'category', header: 'Category', cell: (expense) => <CellText>{expense.category || 'General'}</CellText> },
+    const columns: Column<ProjectExpenseRecord>[] = [
+        { key: 'date', header: 'Date', cell: (expense) => <CellText>{expense.billDate || (expense.createdAt ? expense.createdAt.slice(0, 10) : '')}</CellText> },
+        { key: 'type', header: 'Type', cell: (expense) => <StatusPill label={expense.expenseType === 'supplier_bill' ? 'Supplier bill' : 'Direct'} tone={expense.expenseType === 'supplier_bill' ? 'warning' : 'info'} /> },
+        { key: 'what', header: 'Description', cell: (expense) => <CellText>{expense.supplierName ? `${expense.supplierName} · ${expense.description}` : expense.description}</CellText> },
         { key: 'amount', header: 'Amount', align: 'right', cell: (expense) => <>{formatINR(Number(expense.billAmount ?? 0))}</> },
-        { key: 'status', header: 'Status', cell: (expense) => <StatusPill label={expense.status} tone={expense.status === 'paid' ? 'success' : expense.status === 'partially_paid' ? 'info' : expense.status === 'void' ? 'warning' : 'neutral'} /> },
-        ...(!readOnly ? [expenseActionsColumn] : []),
+        { key: 'due', header: 'Balance due', align: 'right', cell: (expense) => <>{formatINR(dueOf(expense))}</> },
+        {
+            key: 'status',
+            header: 'Status',
+            cell: (expense) => (
+                <StatusPill
+                    label={expense.status === 'paid' ? 'Paid' : expense.status === 'partially_paid' && expense.expenseType === 'supplier_bill' ? 'Partially paid' : 'Unpaid'}
+                    tone={expense.status === 'paid' ? 'success' : expense.status === 'partially_paid' && expense.expenseType === 'supplier_bill' ? 'warning' : 'neutral'}
+                />
+            ),
+        },
     ];
 
+    if (active.length === 0) {
+        return <EmptyState icon={<FileText className="h-5 w-5" />} title="No expenses logged" description="Expenses and supplier bills recorded on the Expenses page appear here." />;
+    }
+
     return (
-        <>
-            <PremiumCard className="p-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Expenses</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">{readOnly ? 'Read-only view.' : 'Supplier bills and internal costs.'}</p>
-                    </div>
-                    {!readOnly && <AppButton variant="primary" onClick={openCreate}><Plus className="h-4 w-4" /> Add expense</AppButton>}
+        <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-[var(--border)] p-3">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Spent</p>
+                    <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--text)]">{formatINR(totals.spent)}</p>
                 </div>
-
-                {expenses.length === 0 ? (
-                    <div className="mt-4"><EmptyState icon={<FileText className="h-5 w-5" />} title="No expenses logged" description="Keep the supplier bills and site expenses tracked against this project." /></div>
-                ) : (
-                    <DataTable className="mt-4" caption="Expenses" columns={expensesColumns} rows={expenses} rowKey={(expense) => String(expense.id)} />
-                )}
-            </PremiumCard>
-
-            {!readOnly && modalOpen && (
-                <Modal eyebrow="Expense" title={editing ? 'Edit expense' : 'Add expense'} onClose={() => setModalOpen(false)} size="lg">
-                    <form onSubmit={handleSave} className="space-y-4">
-                        <div className="grid gap-3 md:grid-cols-2">
-                            <Field label="Supplier">
-                                <input className={inputClass} value={form.supplierName} onChange={(event) => setForm((prev) => ({ ...prev, supplierName: event.target.value }))} />
-                            </Field>
-                            <Field label="Category" required>
-                                <input className={inputClass} value={form.category} onChange={(event) => setForm((prev) => ({ ...prev, category: event.target.value }))} />
-                            </Field>
-                            <Field label="Amount" required>
-                                <input type="number" min="0" step="0.01" className={inputClass} value={form.billAmount} onChange={(event) => setForm((prev) => ({ ...prev, billAmount: event.target.value }))} />
-                            </Field>
-                            <Field label="Status">
-                                <select className={inputClass} value={form.status} onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as ProjectExpenseStatus }))}>
-                                    {expenseStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
-                                </select>
-                            </Field>
-                            <Field label="Description">
-                                <textarea className={`${inputClass} min-h-[96px]`} value={form.description} onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} />
-                            </Field>
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={saving}>{saving ? 'Saving...' : editing ? 'Save changes' : 'Add expense'}</AppButton>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
-            <ConfirmDialog
-                open={!!deleteId}
-                title="Delete expense?"
-                message="This will remove the selected expense record from this project."
-                danger
-                confirmLabel="Delete expense"
-                onConfirm={handleDelete}
-                onCancel={() => setDeleteId(null)}
-            />
-        </>
+                <div className="rounded-xl border border-[var(--border)] p-3">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Paid</p>
+                    <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--success-fg)]">{formatINR(totals.paid)}</p>
+                </div>
+                <div className="rounded-xl border border-[var(--border)] p-3">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Still to pay</p>
+                    <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--text)]">{formatINR(totals.due)}</p>
+                </div>
+            </div>
+            <div>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                    Latest expenses{active.length > latest.length ? ` (${latest.length} of ${active.length})` : ''}
+                </p>
+                <DataTable caption="Latest expenses" columns={columns} rows={latest} rowKey={(expense) => String(expense.id)} />
+            </div>
+        </div>
     );
 }
 
@@ -2116,7 +2144,7 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
         key: 'actions',
         header: 'Actions',
         kind: 'actions',
-        cell: (receipt) => (
+        cell: (receipt) => receipt.voidedAt ? <CellText>—</CellText> : (
             <RowActions>
                 <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openEdit(receipt)} />
                 <RowActionButton label="Delete" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteId(receipt.id)} />
@@ -2125,10 +2153,19 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
     };
 
     const receiptsColumns: Column<ProjectReceiptRecord>[] = [
-        { key: 'receipt', header: 'Receipt', cell: (receipt) => <span className="font-medium text-[var(--text)]">{receipt.receiptNumber}</span> },
+        {
+            key: 'receipt',
+            header: 'Receipt',
+            cell: (receipt) => (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <span className={receipt.voidedAt ? 'font-medium text-[var(--text-muted)] line-through' : 'font-medium text-[var(--text)]'}>{receipt.receiptNumber}</span>
+                    {receipt.voidedAt && <StatusPill label="Voided" tone="danger" />}
+                </span>
+            ),
+        },
         { key: 'date', header: 'Date', cell: (receipt) => <CellText>{receipt.receivedDate ? formatDate(receipt.receivedDate) : '-'}</CellText> },
         { key: 'method', header: 'Method', cell: (receipt) => <CellText>{receipt.paymentMethod}</CellText> },
-        { key: 'amount', header: 'Amount', align: 'right', cell: (receipt) => <span className="font-medium text-[var(--text)]">{formatINR(Number(receipt.amount ?? 0))}</span> },
+        { key: 'amount', header: 'Amount', align: 'right', cell: (receipt) => <span className={receipt.voidedAt ? 'font-medium text-[var(--text-muted)] line-through' : 'font-medium text-[var(--text)]'}>{formatINR(Number(receipt.amount ?? 0))}</span> },
         ...(!readOnly ? [receiptActionsColumn] : []),
     ];
 
@@ -2143,7 +2180,7 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
                     <div className="flex items-center gap-2">
                         {!readOnly && <AppButton variant="primary" onClick={openCreate}><Plus className="h-4 w-4" /> Add receipt</AppButton>}
                         {!readOnly && customerMobile ? (
-                            <a href={`https://wa.me/${customerMobile}?text=${encodeURIComponent(`Project: ${projectName || 'Project'}\nPayment received summary\nTotal collected: ${formatINR(receipts.reduce((sum, item) => sum + Number(item.amount ?? 0), 0))}`)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-3 py-2 text-sm font-medium text-[var(--success-fg)]">
+                            <a href={`https://wa.me/${customerMobile}?text=${encodeURIComponent(`Project: ${projectName || 'Project'}\nPayment received summary\nTotal collected: ${formatINR(activeReceiptTotal(receipts))}`)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-3 py-2 text-sm font-medium text-[var(--success-fg)]">
                                 <MessageCircle className="h-4 w-4" /> Share summary
                             </a>
                         ) : null}
@@ -2153,7 +2190,13 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
                 {receipts.length === 0 ? (
                     <div className="mt-4"><EmptyState icon={<CalendarClock className="h-5 w-5" />} title="No payments recorded" description="Add customer receipts for this project." /></div>
                 ) : (
-                    <DataTable className="mt-4" caption="Receipts" columns={receiptsColumns} rows={receipts} rowKey={(receipt) => String(receipt.id)} />
+                    <>
+                        <DataTable className="mt-4" caption="Receipts" columns={receiptsColumns} rows={receipts} rowKey={(receipt) => String(receipt.id)} />
+                        <p className="mt-3 text-right text-sm text-[var(--text-muted)]">
+                            Total received <span className="font-semibold tabular-nums text-[var(--text)]">{formatINR(activeReceiptTotal(receipts))}</span>
+                            {receipts.some((receipt) => receipt.voidedAt) ? ' · voided receipts are not counted' : ''}
+                        </p>
+                    </>
                 )}
             </PremiumCard>
 
@@ -2207,13 +2250,12 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
 export function ProjectAttachmentsPanel({ projectId, canManage, project }: { projectId: string; canManage: boolean; project: ProjectRecord }) {
     const [items, setItems] = useState<ProjectAttachmentRecord[]>([]);
     const [sourceQuotation, setSourceQuotation] = useState<Quotation | null>(null);
-    const [previewQuotation, setPreviewQuotation] = useState<Quotation | null>(null);
     const [bookingReceipts, setBookingReceipts] = useState<FlatBilling[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
-    const [form, setForm] = useState({ storagePath: '', originalFilename: '', mimeType: '' });
+    const [form, setForm] = useState<{ storagePath: string; originalFilename: string; mimeType: string; visibility: 'internal' | 'published' }>({ storagePath: '', originalFilename: '', mimeType: '', visibility: 'internal' });
     const { company } = useCompany();
     const { push } = useToast();
 
@@ -2237,28 +2279,32 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
     const handleCreate = async (event: React.FormEvent) => {
         event.preventDefault();
         if (!form.storagePath.trim()) {
-            push('error', 'Document path is required.');
+            push('error', 'Document link is required.');
+            return;
+        }
+        if (!safeHttpUrl(form.storagePath)) {
+            push('error', 'Document link must start with http:// or https://.');
             return;
         }
 
         setSaving(true);
-        const created = await createProjectAttachment({
+        const created = await createProjectAttachmentResult({
             projectId,
             storagePath: form.storagePath.trim(),
             originalFilename: form.originalFilename.trim() || 'Document',
             mimeType: form.mimeType.trim() || null,
-            visibilityStatus: 'internal',
+            visibilityStatus: form.visibility,
         });
         setSaving(false);
 
-        if (!created) {
-            push('error', 'Could not add this document right now. Please try again.');
+        if (!created.ok) {
+            push('error', created.error || 'Could not add this document right now. Check the link and try again.');
             return;
         }
 
         push('success', 'Document added successfully.');
         setModalOpen(false);
-        setForm({ storagePath: '', originalFilename: '', mimeType: '' });
+        setForm({ storagePath: '', originalFilename: '', mimeType: '', visibility: 'internal' });
         await loadAttachments();
     };
 
@@ -2307,13 +2353,19 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                 {rows.map((item) => (
                     <div key={item.id} className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border)] p-3">
                         <div>
-                            <p className="font-medium text-[var(--text)]">{item.originalFilename || 'Document'}</p>
+                            <p className="font-medium text-[var(--text)]">{item.originalFilename || 'Document'} <span className="ml-1 align-middle"><StatusPill label={item.visibilityStatus === 'published' ? 'Client-visible' : 'Internal'} tone={item.visibilityStatus === 'published' ? 'success' : 'neutral'} /></span></p>
                             <p className="mt-1 text-xs text-[var(--text-muted)]">{item.mimeType || 'file'} - {item.createdAt ? formatDate(item.createdAt) : 'Recent'}</p>
                         </div>
                         <div className="flex items-center gap-2">
-                            <a href={item.storagePath} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] p-2 text-[var(--text-secondary)] hover:bg-[var(--surface-soft)]">
-                                <Link2 className="h-4 w-4" /> Open
-                            </a>
+                            {safeHttpUrl(item.storagePath) ? (
+                                <a href={safeHttpUrl(item.storagePath) ?? undefined} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] p-2 text-[var(--text-secondary)] hover:bg-[var(--surface-soft)]">
+                                    <Link2 className="h-4 w-4" /> Open
+                                </a>
+                            ) : (
+                                <span title="This stored link is not a web address, so it is not opened from here." className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] p-2 text-xs text-[var(--text-muted)]">
+                                    <Link2 className="h-4 w-4" /> Link not openable
+                                </span>
+                            )}
                             {canManage ? <AppButton variant="danger" className={tableDeleteButtonClass} onClick={() => setDeleteId(item.id)}><Trash2 className="h-4 w-4" /></AppButton> : null}
                         </div>
                     </div>
@@ -2344,26 +2396,9 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                     </a>
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-                    <p className="font-medium">Source quotation</p>
-                    {sourceQuotation ? (
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-white px-3 py-3">
-                            <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-                                <p><span className="text-[var(--text-muted)]">Quotation:</span> <span className="font-medium text-[var(--text)]">{sourceQuotation.quotationNumber || 'Quotation'}</span></p>
-                                <p><span className="text-[var(--text-muted)]">Date:</span> <span className="text-[var(--text)]">{sourceQuotation.quotationDate ? formatDate(sourceQuotation.quotationDate) : '—'}</span></p>
-                                <p><span className="text-[var(--text-muted)]">Amount:</span> <span className="font-medium text-[var(--text)]">{formatINR(sourceQuotation.grandTotal)}</span></p>
-                                <p><span className="text-[var(--text-muted)]">Status:</span> <span className="font-medium uppercase text-[var(--text)]">{sourceQuotation.status}</span></p>
-                            </div>
-                            <AppButton variant="secondary" onClick={() => setPreviewQuotation(sourceQuotation)}>
-                                <Eye className="h-4 w-4" /> View PDF
-                            </AppButton>
-                        </div>
-                    ) : project.sourceDocumentId ? (
-                        <p className="mt-2 text-sm text-[var(--text-muted)]">The linked quotation could not be loaded.</p>
-                    ) : (
-                        <p className="mt-2 text-sm text-[var(--text-muted)]">No source quotation linked to this project.</p>
-                    )}
-                </div>
+                <p className="mt-5 text-sm text-[var(--text-muted)]">
+                    {project.sourceDocumentId ? 'The source quotation, its BOQ and payment schedule are shown on the Overview tab.' : 'No source quotation is linked to this project.'}
+                </p>
 
                 <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
                     <p className="font-medium">Recent booking receipts</p>
@@ -2398,8 +2433,8 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                             </div>
                             <div className="rounded-xl border border-[var(--surface-soft)] px-3 py-2.5 md:col-span-2">
                                 <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">JDA document</p>
-                                {project.jdaAgreementDocumentUrl ? (
-                                    <a href={project.jdaAgreementDocumentUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-[var(--primary)] hover:underline">
+                                {safeHttpUrl(project.jdaAgreementDocumentUrl) ? (
+                                    <a href={safeHttpUrl(project.jdaAgreementDocumentUrl) ?? undefined} target="_blank" rel="noreferrer noopener" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-[var(--primary)] hover:underline">
                                         Open JDA document
                                         <Link2 className="h-3.5 w-3.5" />
                                     </a>
@@ -2427,14 +2462,20 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                 <Modal eyebrow="Document" title="Add document" onClose={() => setModalOpen(false)} size="lg">
                     <form onSubmit={handleCreate} className="space-y-4">
                         <div className="grid gap-3">
-                            <Field label="Document URL or storage path" required>
-                                <input className={inputClass} value={form.storagePath} onChange={(event) => setForm((prev) => ({ ...prev, storagePath: event.target.value }))} />
+                            <Field label="Document link (https://…)" required>
+                                <input className={inputClass} placeholder="https://" value={form.storagePath} onChange={(event) => setForm((prev) => ({ ...prev, storagePath: event.target.value }))} />
                             </Field>
                             <Field label="File name">
                                 <input className={inputClass} value={form.originalFilename} onChange={(event) => setForm((prev) => ({ ...prev, originalFilename: event.target.value }))} />
                             </Field>
                             <Field label="Mime type">
                                 <input className={inputClass} value={form.mimeType} onChange={(event) => setForm((prev) => ({ ...prev, mimeType: event.target.value }))} />
+                            </Field>
+                            <Field label="Who can see this">
+                                <select className={inputClass} value={form.visibility} onChange={(event) => setForm((prev) => ({ ...prev, visibility: event.target.value as 'internal' | 'published' }))}>
+                                    <option value="internal">Internal only — your team</option>
+                                    <option value="published">Shared with the client and investors who have portal access to this project</option>
+                                </select>
                             </Field>
                         </div>
 
@@ -2445,12 +2486,6 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                     </form>
                 </Modal>
             )}
-
-            {previewQuotation && company?.settings ? (
-                <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 text-sm text-white">Loading PDF preview…</div>}>
-                    <PdfPreviewModal quotation={previewQuotation} settings={company.settings} onClose={() => setPreviewQuotation(null)} />
-                </Suspense>
-            ) : null}
 
             <ConfirmDialog
                 open={!!deleteId}
@@ -2515,11 +2550,7 @@ export function ProjectClientAccessPanel({ projectId }: { projectId: string }) {
         setSaving(false);
 
         if (!created.ok) {
-            if (created.status === 404) {
-                push('error', 'No user account exists for that client. Invite or create the account first, then grant project access.');
-            } else {
-                push('error', created.error || 'Could not grant customer access right now. Please try again.');
-            }
+            push('error', created.error || 'Could not grant customer access right now. Please try again.');
             return;
         }
 

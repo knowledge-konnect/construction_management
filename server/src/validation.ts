@@ -236,7 +236,6 @@ export function validateQuotationPayload(quotation: any): string | null {
     // Drafts may be saved incrementally, but any customer-facing status must meet
     // the same minimum completeness rules enforced by the quotation editor.
     if (String(quotation.status ?? 'DRAFT').trim().toUpperCase() !== 'DRAFT') {
-        if (!isNonEmptyString(quotation.quotationNumber)) return 'Quotation number is required before generating the PDF.';
         if (!isValidCalendarDate(quotation.quotationDate)) return 'A valid quotation date is required before generating the PDF.';
         if (!isValidCalendarDate(quotation.validUntil)) return 'A valid-until date is required before generating the PDF.';
         if (quotation.validUntil < quotation.quotationDate) {
@@ -291,11 +290,38 @@ export function validateQuotationPayload(quotation: any): string | null {
         const paymentSchedule = Array.isArray(quotation.paymentSchedule) ? quotation.paymentSchedule : [];
         const paymentPercentTotal = paymentSchedule.reduce((sum: number, stage: any) => sum + Number(stage?.percentage ?? 0), 0);
         if (paymentPercentTotal > 100.0001) return 'Payment schedule percentages cannot total more than 100%.';
+        // Generated, Sent and Accepted quotations are customer-facing, so their schedule must be complete.
+        if (['GENERATED', 'SENT', 'ACCEPTED'].includes(String(quotation.status).trim().toUpperCase()) && Math.abs(paymentPercentTotal - 100) > 0.01) {
+            return 'The payment schedule must total 100% before the quotation is generated, sent or accepted.';
+        }
         for (const stage of paymentSchedule) {
             if (Number(stage?.percentage ?? 0) > 0 && !isNonEmptyString(stage?.name)) return 'Every payment stage with a percentage needs a name.';
         }
     }
 
+    return null;
+}
+
+/** True only for an absolute http or https URL. Other schemes (javascript:, data:, file:) are refused. */
+export function isHttpUrl(value: unknown): boolean {
+    if (typeof value !== 'string') return false;
+    try {
+        const parsed = new URL(value.trim());
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+const PROJECT_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}/;
+
+/** The expected completion date may not be earlier than the start date. Blank dates are fine. */
+export function validateProjectDates(startDate: unknown, expectedEndDate: unknown): string | null {
+    const start = startDate === undefined || startDate === null || startDate === '' ? null : String(startDate);
+    const end = expectedEndDate === undefined || expectedEndDate === null || expectedEndDate === '' ? null : String(expectedEndDate);
+    if (start !== null && (!PROJECT_DATE_PATTERN.test(start) || Number.isNaN(Date.parse(start.slice(0, 10))))) return 'Start date must be a valid date.';
+    if (end !== null && (!PROJECT_DATE_PATTERN.test(end) || Number.isNaN(Date.parse(end.slice(0, 10))))) return 'Expected completion date must be a valid date.';
+    if (start !== null && end !== null && end.slice(0, 10) < start.slice(0, 10)) return 'Expected completion date cannot be earlier than the start date.';
     return null;
 }
 
@@ -333,6 +359,9 @@ export function validateProjectPayload(body: any): string | null {
     if (normalizedBusinessModel === 'property_development' && normalizedDevelopmentArrangement === null) {
         return 'Property development projects require an explicit development arrangement: self or joint_development.';
     }
+
+    const dateError = validateProjectDates(body.start_date ?? body.startDate, body.expected_end_date ?? body.expectedEndDate);
+    if (dateError) return dateError;
 
     const contractValue = body.contract_amount ?? body.contractAmount;
     if (contractValue !== undefined && contractValue !== null && contractValue !== '' && (!isFiniteNumber(Number(contractValue)) || Number(contractValue) < 0)) {
@@ -416,6 +445,10 @@ export function validateProjectPayload(body: any): string | null {
     }
     if (body.jda_agreement_reference !== undefined && body.jda_agreement_reference !== null && typeof body.jda_agreement_reference !== 'string') {
         return 'Joint development agreement reference must be a text value.';
+    }
+    const jdaDocumentUrl = body.jda_agreement_document_url ?? body.jdaAgreementDocumentUrl;
+    if (typeof jdaDocumentUrl === 'string' && jdaDocumentUrl.trim() !== '' && !isHttpUrl(jdaDocumentUrl)) {
+        return 'JDA document link must start with http:// or https://.';
     }
     if (body.jda_agreement_document_url !== undefined && body.jda_agreement_document_url !== null && typeof body.jda_agreement_document_url !== 'string') {
         return 'Joint development agreement document URL must be a text value.';

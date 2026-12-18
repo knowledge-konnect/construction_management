@@ -110,11 +110,15 @@ export async function updateInvestorContribution(id: string, updates: Partial<In
     }
     return mapContributionRow(data.contribution);
 }
-export async function deleteInvestorContribution(id: string): Promise<boolean> {
-    const { error } = await apiDelete<{ ok: boolean }>(`/api/investor-contributions/${id}`);
-    if (error) {
-        console.warn('Failed to delete investor contribution', error);
-        return false;
+export async function deleteInvestorContribution(id: string, reason?: string): Promise<boolean> {
+    const result = await deleteInvestorContributionResult(id, reason);
+    return result.ok;
+}
+export async function deleteInvestorContributionResult(id: string, reason?: string): Promise<ServiceResult<true>> {
+    const base = toServiceResult(await apiDelete<{ ok: boolean }>(`/api/investor-contributions/${id}`, reason ? { reason } : undefined));
+    if (!base.ok) {
+        console.warn('Failed to void investor contribution', base.error);
+        return { ok: false, error: base.error, status: base.status };
     }
-    return true;
+    return { ok: true, data: true, status: base.status };
 }

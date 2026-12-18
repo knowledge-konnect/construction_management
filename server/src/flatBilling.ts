@@ -1,5 +1,6 @@
 import { supabaseAdmin } from './auth.js';
-import { createCustomerForCompany, getCustomerRow, updateCustomerRow } from './customers.js';
+import { fetchAllRows } from './fetchAll.js';
+import { createCustomerForCompany, findCustomerByMobile, getCustomerRow, normalizeCustomerMobile, updateCustomerRow } from './customers.js';
 import { allocateDocumentNumber } from './sequence.js';
 
 export interface FlatBillingPaymentPayload {
@@ -35,24 +36,20 @@ export interface FlatBillingPayload {
     terms?: string[];
 }
 
-const SELECT_FLAT_BILLING = `*, customers(name,mobile,email,address), projects!project_id(name), booking_receipt_details(*), payment_schedules(*), document_terms(*)`;
+const SELECT_FLAT_BILLING = `*, customers(name,mobile,email,address), projects!fk_documents_project_company(name), booking_receipt_details(*), payment_schedules(*), document_terms(*)`;
 
 export async function listFlatBillingsForCompany(companyId: string, projectId?: string | null) {
-    let query = supabaseAdmin
-        .from('documents')
-        .select(SELECT_FLAT_BILLING)
-        .eq('company_id', companyId)
-        .eq('document_type', 'BookingReceipt')
-        .eq('is_deleted', false);
-
-    if (projectId) {
-        query = query.eq('project_id', projectId);
-    }
-
-    const { data, error } = await query.order('updated_at', { ascending: false });
-
-    if (error) throw error;
-    return data ?? [];
+    // Reports sum booking schedules, so read every booking, never a silently capped first response.
+    return fetchAllRows((from, to) => {
+        let query = supabaseAdmin
+            .from('documents')
+            .select(SELECT_FLAT_BILLING, { count: 'exact' })
+            .eq('company_id', companyId)
+            .eq('document_type', 'BookingReceipt')
+            .eq('is_deleted', false);
+        if (projectId) query = query.eq('project_id', projectId);
+        return query.order('updated_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+    });
 }
 
 export async function getFlatBillingRow(id: string) {
@@ -224,6 +221,81 @@ async function cancelBookingUnitAssignment(documentId: string): Promise<void> {
     }
 }
 
+function filledText(value: unknown): string | null {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return text || null;
+}
+
+/**
+ * The customer fields to write from a booking. The booking form only has the buyer's name, phone and address,
+ * so email, city, state, pincode and GST details are never touched, and a blank value never clears a saved one.
+ * A customer reused from another record is only filled in where it has no value yet.
+ */
+export function customerUpdatesFromBuyer(
+    existing: Record<string, any>,
+    buyer: { name: string | null; mobile: string | null; address: string | null },
+    mode: 'sync' | 'fill',
+): Record<string, string> {
+    const updates: Record<string, string> = {};
+    for (const field of ['name', 'mobile', 'address'] as const) {
+        const value = buyer[field];
+        if (!value) continue;
+        const current = filledText(existing?.[field]);
+        if (mode === 'fill' && current) continue;
+        if (current !== value) updates[field] = value;
+    }
+    return updates;
+}
+
+/**
+ * The customer a booking belongs to. A booking keeps the customer it is already linked to; a new booking reuses
+ * the company's customer with the buyer's mobile number, and only creates one when there is none.
+ */
+export async function resolveBookingCustomer(companyId: string, linkedCustomerId: string | null, billing: Pick<FlatBillingPayload, 'buyerName' | 'buyerPhone' | 'buyerAddress'>): Promise<string | null> {
+    const buyer = {
+        name: filledText(billing.buyerName),
+        mobile: normalizeCustomerMobile(billing.buyerPhone),
+        address: filledText(billing.buyerAddress),
+    };
+    if (!buyer.name) return linkedCustomerId;
+
+    if (linkedCustomerId) {
+        const linked = await getCustomerRow(linkedCustomerId);
+        if (linked && linked.company_id === companyId) {
+            const updates = customerUpdatesFromBuyer(linked, buyer, 'sync');
+            if (updates.mobile) {
+                const holder = await findCustomerByMobile(companyId, updates.mobile);
+                if (holder && holder.id !== linked.id) {
+                    const err: any = new Error('Another customer already has this buyer phone number. Use that customer, or correct the phone number.');
+                    err.statusCode = 409;
+                    throw err;
+                }
+            }
+            if (Object.keys(updates).length > 0) await updateCustomerRow(linked.id, updates);
+            return linked.id;
+        }
+    }
+
+    const existing = await findCustomerByMobile(companyId, buyer.mobile);
+    if (existing) {
+        const updates = customerUpdatesFromBuyer(existing, buyer, 'fill');
+        if (Object.keys(updates).length > 0) await updateCustomerRow(existing.id, updates);
+        return existing.id;
+    }
+
+    try {
+        const created = await createCustomerForCompany(companyId, { name: buyer.name, mobile: buyer.mobile, address: buyer.address });
+        return created.id;
+    } catch (err: any) {
+        // Another save created this buyer a moment ago: use that record instead of failing.
+        if (err?.statusCode === 409) {
+            const raced = await findCustomerByMobile(companyId, buyer.mobile);
+            if (raced) return raced.id;
+        }
+        throw err;
+    }
+}
+
 export async function saveFlatBillingToDatabase(billing: FlatBillingPayload, companyId: string) {
     // Same cross-company-hijack guard as saveQuotationToDatabase: load the
     // existing row (if any) first, reject if it belongs to a different
@@ -251,35 +323,8 @@ export async function saveFlatBillingToDatabase(billing: FlatBillingPayload, com
         ? existingDoc.document_number
         : await allocateDocumentNumber(companyId, 'BookingReceipt');
 
-    // Resolve/keep-in-sync a customers-table row for the buyer — identical
-    // pattern to saveQuotationToDatabase's customer linking: created once,
-    // then kept stable and synced on later saves, always scoped to companyId.
-    let customerId: string | null = existingDoc?.customer_id ?? null;
-    const buyerName = String(billing.buyerName ?? '').trim();
-    if (buyerName) {
-        const customerFields = {
-            name: buyerName,
-            email: null,
-            mobile: billing.buyerPhone ?? null,
-            address: billing.buyerAddress ?? null,
-            city: null,
-            state: null,
-            pincode: null,
-        };
-
-        if (customerId) {
-            const linkedCustomer = await getCustomerRow(customerId);
-            if (linkedCustomer && linkedCustomer.company_id === companyId) {
-                await updateCustomerRow(customerId, customerFields);
-            } else {
-                const created = await createCustomerForCompany(companyId, customerFields);
-                customerId = created.id;
-            }
-        } else {
-            const created = await createCustomerForCompany(companyId, customerFields);
-            customerId = created.id;
-        }
-    }
+    // Each booking is linked to its own buyer, so one apartment project can have many buyers.
+    const customerId = await resolveBookingCustomer(companyId, existingDoc?.customer_id ?? null, billing);
 
     const areaSqft = toNullableNumber(billing.areaSqft);
     const ratePerSqft = toNullableNumber(billing.ratePerSqft);
@@ -347,7 +392,6 @@ export async function saveFlatBillingToDatabase(billing: FlatBillingPayload, com
                     booking_id: billing.bookingId || null,
                     project_unit_id: billing.projectUnitId || null,
                     booking_status: normalizedBookingStatus,
-                    prior_unit_status: null,
                     flat_no: billing.flatNo || null,
                     floor: billing.floor || null,
                     block_tower: billing.blockTower || null,
@@ -368,7 +412,6 @@ export async function saveFlatBillingToDatabase(billing: FlatBillingPayload, com
         booking_id: billing.bookingId || null,
         project_unit_id: billing.projectUnitId || null,
         booking_status: normalizedBookingStatus,
-        prior_unit_status: null,
         flat_no: billing.flatNo || null,
         floor: billing.floor || null,
         block_tower: billing.blockTower || null,

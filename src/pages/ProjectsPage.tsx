@@ -13,13 +13,15 @@ import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { BUSINESS_MODEL_OPTIONS, calculateProjectedMargin, getBusinessModelFormConfig, type BusinessModel } from '@/lib/businessModels';
 import type { Quotation } from '@/lib/models';
-import { getAvailableSourceQuotations } from '@/lib/projectQuotationLinking';
+import { safeHttpUrl } from '@/lib/safeUrl';
+import { buildProjectPrefillFromQuotation, getAvailableSourceQuotations, hasPrefillEdits } from '@/lib/projectQuotationLinking';
 import { formatDate, formatINR } from '@/lib/utils';
 import { listCustomers, type CustomerRecord } from '@/services/customer.service';
 import { listDocumentsWithSource } from '@/services/document.service';
 import { listMasterData, type MasterItem } from '@/services/masterData.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
-import { createProjectResult, deleteProject, getProject, listProjects, updateProject, type ProjectRecord } from '@/services/project.service';
+import { listProjectStages } from '@/services/projectCost.service';
+import { createProjectResult, deleteProjectResult, getProject, listProjects, updateProjectResult, type ProjectRecord } from '@/services/project.service';
 import { Activity, CalendarClock, CheckCircle2, ChevronDown, Eye, FolderKanban, Info, MapPin, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -64,12 +66,13 @@ type ProjectFormState = {
     expectedEndDate: string;
     projectTypeId: string;
     projectTypeSnapshot: string;
-    businessModel: BusinessModel;
+    /** Empty until chosen. A project made from a quotation must pick one explicitly (a quotation has no business type). */
+    businessModel: BusinessModel | '';
     customerId: string;
     sourceQuotationId: string;
 };
 
-const getDefaultProjectFormState = (): ProjectFormState => ({
+const getDefaultProjectFormState = (enabledModels: BusinessModel[] = []): ProjectFormState => ({
     name: '',
     description: '',
     siteAddress: '',
@@ -89,7 +92,7 @@ const getDefaultProjectFormState = (): ProjectFormState => ({
     expectedEndDate: '',
     projectTypeId: '',
     projectTypeSnapshot: '',
-    businessModel: BUSINESS_MODEL_OPTIONS[0]?.value ?? 'contract_construction',
+    businessModel: enabledModels[0] ?? BUSINESS_MODEL_OPTIONS[0]?.value ?? 'contract_construction',
     customerId: '',
     sourceQuotationId: '',
 });
@@ -126,6 +129,18 @@ const getProjectFormErrorMessage = (form: ProjectFormState): string | null => {
 
     if (!form.projectTypeId.trim()) {
         return 'Project category is required. Select a project type.';
+    }
+
+    if (!form.businessModel) {
+        return 'Select a business type for this project.';
+    }
+
+    if (form.jdaAgreementDocumentUrl.trim() && !safeHttpUrl(form.jdaAgreementDocumentUrl)) {
+        return 'JDA document link must start with http:// or https://.';
+    }
+
+    if (form.startDate && form.expectedEndDate && form.expectedEndDate < form.startDate) {
+        return 'Expected end date cannot be before the start date.';
     }
 
     const contractValue = form.contractAmount.trim() ? Number(form.contractAmount) : 0;
@@ -555,11 +570,32 @@ function ProjectFormLayout({
     const [customerOptions, setCustomerOptions] = useState<CustomerRecord[]>([]);
     const [acceptedQuotations, setAcceptedQuotations] = useState<Quotation[]>([]);
     const [linkedQuotationIds, setLinkedQuotationIds] = useState<Set<string>>(new Set());
-    const [form, setForm] = useState<ProjectFormState>(mode === 'edit' && project ? mapProjectToForm(project) : getDefaultProjectFormState());
-    const [initialSnapshot, setInitialSnapshot] = useState<string>(JSON.stringify(mode === 'edit' && project ? mapProjectToForm(project) : getDefaultProjectFormState()));
+    const [searchParams] = useSearchParams();
+    const requestedQuotationId = mode === 'create' ? searchParams.get('quotationId') : null;
+    const enabledModels = useMemo<BusinessModel[]>(() => {
+        const configured = company?.settings?.enabledBusinessModels;
+        return configured && configured.length > 0 ? configured : BUSINESS_MODEL_OPTIONS.map((option) => option.value);
+    }, [company?.settings?.enabledBusinessModels]);
+    const [form, setForm] = useState<ProjectFormState>(mode === 'edit' && project ? mapProjectToForm(project) : getDefaultProjectFormState(enabledModels));
+    const [initialSnapshot, setInitialSnapshot] = useState<string>(JSON.stringify(mode === 'edit' && project ? mapProjectToForm(project) : getDefaultProjectFormState(enabledModels)));
+    const [quotationsLoaded, setQuotationsLoaded] = useState(false);
+    const [appliedPrefill, setAppliedPrefill] = useState<Partial<ProjectFormState> | null>(null);
+    const [pendingQuotationId, setPendingQuotationId] = useState<string | null>(null);
+    const [businessModelChosen, setBusinessModelChosen] = useState(mode === 'edit');
+    const requestedQuotationHandled = useRef(false);
     const [saving, setSaving] = useState(false);
     const [showCancelConfirm, setShowCancelConfirm] = useState(false);
     const [validationError, setValidationError] = useState<string | null>(null);
+    const [remapPrompt, setRemapPrompt] = useState<string | null>(null);
+    const pendingUpdateRef = useRef<{ target: ProjectRecord; payload: Partial<ProjectRecord> } | null>(null);
+    const [existingStageCount, setExistingStageCount] = useState(0);
+
+    useEffect(() => {
+        if (mode !== 'edit' || !project?.id) return;
+        let active = true;
+        void listProjectStages(project.id).then((rows) => { if (active) setExistingStageCount(rows.length); });
+        return () => { active = false; };
+    }, [mode, project?.id]);
 
     useEffect(() => {
         if (mode === 'edit' && project) {
@@ -587,6 +623,7 @@ function ProjectFormLayout({
                 listProjects(),
             ]);
             if (!active) return;
+            setQuotationsLoaded(true);
             setCustomerOptions(customers);
             setAcceptedQuotations(documents.source === 'server' ? documents.quotations : []);
             const currentSourceQuotationId = mode === 'edit' ? project?.sourceDocumentId ?? null : null;
@@ -613,11 +650,11 @@ function ProjectFormLayout({
         return () => window.removeEventListener('beforeunload', handleBeforeUnload);
     }, [hasUnsavedChanges]);
 
-    const businessModelConfig = getBusinessModelFormConfig(form.businessModel);
+    const businessModelConfig = getBusinessModelFormConfig(form.businessModel || null);
     const submitLabel = mode === 'create' ? 'Create Project' : 'Save Project';
     const submitLoadingText = mode === 'create' ? 'Creating project…' : 'Saving project…';
     const projectedMargin = useMemo(
-        () => calculateProjectedMargin({
+        () => !form.businessModel ? null : calculateProjectedMargin({
             businessModel: form.businessModel,
             developmentArrangement: form.developmentArrangement,
             contractAmount: form.contractAmount,
@@ -643,18 +680,61 @@ function ProjectFormLayout({
             setForm((prev) => ({ ...prev, sourceQuotationId: '' }));
             return;
         }
+        // Customer, name, site address and contract amount (the quotation grand total) come from the quotation;
+        // the quotation itself is not changed. A quotation has no business type, so it is chosen explicitly
+        // (unless the company only has one enabled).
+        const prefill = buildProjectPrefillFromQuotation(quotation);
+        // A property development project has no contract amount, so the quotation total is not carried over to it.
+        const isPropertyDevelopment = form.businessModel === 'property_development';
+        const contractAmount = isPropertyDevelopment ? form.contractAmount : prefill.contractAmount;
         setForm((prev) => ({
             ...prev,
-            sourceQuotationId: quotation.id,
-            customerId: quotation.customerId ?? '',
-            name: quotation.project.name,
-            description: quotation.customerNotes,
-            siteAddress: quotation.project.address,
-            contractAmount: String(quotation.grandTotal),
-            projectTypeId: quotation.projectTypeId ?? '',
-            projectTypeSnapshot: quotation.project.projectType,
+            ...prefill,
+            contractAmount,
+            businessModel: businessModelChosen || enabledModels.length === 1 ? prev.businessModel : '',
         }));
+        setAppliedPrefill({
+            name: prefill.name,
+            siteAddress: prefill.siteAddress,
+            contractAmount,
+            projectTypeId: prefill.projectTypeId,
+            projectTypeSnapshot: prefill.projectTypeSnapshot,
+        });
     };
+
+    const requestSourceQuotation = (quotationId: string) => {
+        if (!quotationId) {
+            setForm((prev) => ({ ...prev, sourceQuotationId: '' }));
+            return;
+        }
+        // Picking a quotation replaces name, address, amount and category: confirm first if the user changed them.
+        if (hasPrefillEdits(form, appliedPrefill)) {
+            setPendingQuotationId(quotationId);
+            return;
+        }
+        applySourceQuotation(quotationId);
+    };
+
+    useEffect(() => {
+        if (mode !== 'create' || !requestedQuotationId || requestedQuotationHandled.current || !quotationsLoaded) return;
+        requestedQuotationHandled.current = true;
+        const quotation = acceptedQuotations.find((item) => item.id === requestedQuotationId);
+        if (!quotation || quotation.status !== 'ACCEPTED') {
+            push('error', 'That quotation could not be loaded or is not accepted, so it cannot start a project.');
+            return;
+        }
+        if (!quotation.customerId) {
+            push('error', 'Add a customer to this quotation before creating a project from it.');
+            return;
+        }
+        const stillAvailable = getAvailableSourceQuotations(acceptedQuotations, linkedQuotationIds, '').some((item) => item.id === quotation.id);
+        if (!stillAvailable) {
+            push('error', 'This quotation, or another version of it, already has a project.');
+            return;
+        }
+        applySourceQuotation(quotation.id);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [acceptedQuotations, linkedQuotationIds, mode, quotationsLoaded, requestedQuotationId]);
 
     const showLandCostField = form.businessModel === 'property_development' ? form.developmentArrangement === 'self' : businessModelConfig.showLandCost;
     const showProjectedSalesField = form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development'
@@ -717,11 +797,11 @@ function ProjectFormLayout({
                 name: form.name.trim(),
                 description: form.description.trim() || null,
                 siteAddress: form.siteAddress.trim() || null,
-                contractAmount: contractValue,
+                contractAmount: form.businessModel === 'property_development' ? 0 : contractValue,
                 budgetAmount: projectBudget,
                 projectedSalesValue,
                 landCost: landCostValue,
-                businessModel: form.businessModel,
+                businessModel: form.businessModel as BusinessModel,
                 developmentArrangement: form.businessModel === 'property_development' ? form.developmentArrangement : null,
                 totalProjectFlats,
                 landownerPartyId: form.landownerPartyId || null,
@@ -749,6 +829,7 @@ function ProjectFormLayout({
 
             const created = createResult.data;
             push('success', 'Project created successfully.');
+            if (created.stageNotice) push('warning', created.stageNotice);
             navigate(`/projects/${created.id}`);
             return;
         }
@@ -759,17 +840,17 @@ function ProjectFormLayout({
             return;
         }
 
-        const updated = await updateProject(project.id, {
+        const updatePayload: Partial<ProjectRecord> = {
             name: form.name.trim(),
             description: form.description.trim() || null,
             siteAddress: form.siteAddress.trim() || null,
-            contractAmount: contractValue,
+            contractAmount: form.businessModel === 'property_development' ? undefined : contractValue,
             budgetAmount: projectBudget,
             projectedSalesValue,
             landCost: landCostValue,
             customerId: form.customerId || null,
             sourceDocumentId: form.sourceQuotationId || null,
-            businessModel: form.businessModel,
+            businessModel: form.businessModel as BusinessModel,
             developmentArrangement: form.businessModel === 'property_development' ? form.developmentArrangement : null,
             totalProjectFlats,
             landownerPartyId: form.landownerPartyId || null,
@@ -781,17 +862,28 @@ function ProjectFormLayout({
             startDate: form.startDate || null,
             expectedEndDate: form.expectedEndDate || null,
             projectTypeId: selectedProjectType?.id ?? null,
-            projectTypeSnapshot: form.projectTypeSnapshot || selectedProjectType?.name || null,
-        });
+            projectTypeSnapshot: selectedProjectType?.name || form.projectTypeSnapshot || null,
+        };
+        await runProjectUpdate(project, updatePayload, false);
+    };
+
+    const runProjectUpdate = async (target: ProjectRecord, updatePayload: Partial<ProjectRecord>, confirmRemap: boolean) => {
+        setSaving(true);
+        const updateResult = await updateProjectResult(target.id, updatePayload, { expectedUpdatedAt: target.updatedAt, confirmRemap });
         setSaving(false);
 
-        if (!updated) {
-            push('error', 'Could not update the project right now.');
+        if (!updateResult.ok) {
+            if (updateResult.status === 409 && updateResult.code === 'CONFIRM_REMAP') {
+                pendingUpdateRef.current = { target, payload: updatePayload };
+                setRemapPrompt(updateResult.error);
+                return;
+            }
+            push('error', updateResult.error || 'Could not update the project right now.');
             return;
         }
 
         push('success', 'Project updated successfully.');
-        navigate(`/projects/${updated.id}`);
+        navigate(`/projects/${updateResult.data.id}`);
     };
 
     return (
@@ -851,20 +943,20 @@ function ProjectFormLayout({
                             </select>
                         </InputField>
 
-                        <InputField label="Project category label">
+                        <InputField label="Project category label" helper="Taken from the project category above.">
                             <input
-                                value={form.projectTypeSnapshot}
-                                onChange={(event) => setForm((prev) => ({ ...prev, projectTypeSnapshot: event.target.value, projectTypeId: prev.projectTypeId }))}
-                                placeholder="e.g. Premium Villa Cluster"
+                                value={selectedProjectType?.name ?? form.projectTypeSnapshot}
+                                readOnly
                                 className={formFieldClass}
                             />
                         </InputField>
 
-                        <InputField label="Business type" helper={BUSINESS_MODEL_OPTIONS.find((option) => option.value === form.businessModel)?.description ?? 'Choose the project business type.'}>
+                        <InputField label="Business type" required helper={BUSINESS_MODEL_OPTIONS.find((option) => option.value === form.businessModel)?.description ?? 'Choose the project business type.'}>
                             <select
                                 value={form.businessModel}
                                 onChange={(event) => {
                                     const nextModel = event.target.value as BusinessModel;
+                                    setBusinessModelChosen(true);
                                     setForm((prev) => {
                                         const nextState = {
                                             ...prev,
@@ -876,10 +968,18 @@ function ProjectFormLayout({
                                 }}
                                 className={formFieldClass}
                             >
-                                {BUSINESS_MODEL_OPTIONS.map((option) => (
-                                    <option key={option.value} value={option.value}>{option.label}</option>
-                                ))}
+                                {!form.businessModel ? <option value="">Select business type</option> : null}
+                                {BUSINESS_MODEL_OPTIONS
+                                    .filter((option) => enabledModels.includes(option.value) || option.value === form.businessModel)
+                                    .map((option) => (
+                                        <option key={option.value} value={option.value}>{option.label}</option>
+                                    ))}
                             </select>
+                            {mode === 'edit' && project && form.businessModel !== (project.businessModel ?? '') && existingStageCount > 0 ? (
+                                <p className="mt-2 text-xs text-[var(--warning-text,#92400e)]">
+                                    This project already has {existingStageCount} {existingStageCount === 1 ? 'stage' : 'stages'}. Changing the business type does not change or regenerate them; update the stages yourself if they no longer fit.
+                                </p>
+                            ) : null}
                         </InputField>
 
                         {form.businessModel === 'property_development' ? (
@@ -912,68 +1012,81 @@ function ProjectFormLayout({
                     </div>
                 </SectionCard>
 
-                {mode === 'create' || mode === 'edit' ? (
-                    <SectionCard
-                        title="Customer & Source Quotation"
-                        description={mode === 'create'
-                            ? 'Both fields are optional. Selecting an accepted quotation fills the project form, which you can review and edit before creating the project.'
-                            : 'Optionally map this existing project to an accepted quotation. Changing the mapping does not modify the quotation.'}
-                    >
-                        <div className="grid gap-4 md:grid-cols-2">
-                            <InputField label="Customer">
-                                <select
-                                    value={form.customerId}
-                                    onChange={(event) => setForm((prev) => ({ ...prev, customerId: event.target.value, sourceQuotationId: '' }))}
-                                    className={formFieldClass}
-                                >
-                                    <option value="">No customer selected</option>
-                                    {customerOptions.map((customer) => (
-                                        <option key={customer.id} value={customer.id}>{customer.name}{customer.mobile ? ` · ${customer.mobile}` : ''}</option>
-                                    ))}
-                                </select>
-                            </InputField>
+                <SectionCard
+                    title="Customer & Source Quotation"
+                    description={mode === 'create'
+                        ? 'Both fields are optional. Choosing an accepted quotation fills in the customer, project name, address and contract amount, and you can review and edit them before creating the project. The quotation is not changed.'
+                        : 'Optionally map this existing project to an accepted quotation. Changing the mapping does not modify the quotation or the project amounts.'}
+                >
+                    <div className="grid gap-4 md:grid-cols-2">
+                        <InputField label="Customer">
+                            <select
+                                value={form.customerId}
+                                onChange={(event) => {
+                                    const nextCustomerId = event.target.value;
+                                    setForm((prev) => {
+                                        // The linked quotation stays only if it belongs to the newly selected customer.
+                                        const selectedQuotation = acceptedQuotations.find((item) => item.id === prev.sourceQuotationId);
+                                        const keepQuotation = Boolean(selectedQuotation) && selectedQuotation?.customerId === nextCustomerId;
+                                        return { ...prev, customerId: nextCustomerId, sourceQuotationId: keepQuotation ? prev.sourceQuotationId : '' };
+                                    });
+                                }}
+                                className={formFieldClass}
+                            >
+                                <option value="">No customer selected</option>
+                                {customerOptions.map((customer) => (
+                                    <option key={customer.id} value={customer.id}>{customer.name}{customer.mobile ? ` · ${customer.mobile}` : ''}</option>
+                                ))}
+                            </select>
+                        </InputField>
 
-                            <InputField label="Source Quotation">
-                                <select
-                                    value={form.sourceQuotationId}
-                                    onChange={(event) => {
-                                        if (mode === 'create') {
-                                            applySourceQuotation(event.target.value);
-                                            return;
-                                        }
-                                        setForm((prev) => ({ ...prev, sourceQuotationId: event.target.value }));
-                                    }}
-                                    disabled={!form.customerId}
-                                    className={formFieldClass}
-                                >
-                                    <option value="">{form.customerId ? 'No source quotation' : 'Select a customer first'}</option>
-                                    {mode === 'edit' && form.sourceQuotationId
-                                        ? acceptedQuotations
-                                            .filter((quotation) => quotation.id === form.sourceQuotationId)
-                                            .map((quotation) => (
-                                                <option key={quotation.id} value={quotation.id}>
-                                                    {quotation.quotationNumber} · {quotation.project.name || 'Unnamed project'} · {formatINR(quotation.grandTotal)}
-                                                </option>
-                                            ))
-                                        : null}
-                                    {availableSourceQuotations.map((quotation) => (
-                                        <option key={quotation.id} value={quotation.id}>
-                                            {quotation.quotationNumber} · {quotation.project.name || 'Unnamed project'} · {formatINR(quotation.grandTotal)}
-                                        </option>
-                                    ))}
-                                </select>
-                                {form.customerId && availableSourceQuotations.length === 0 && !form.sourceQuotationId ? (
-                                    <span className="mt-1 block text-xs text-[var(--text-muted)]">No unlinked accepted quotations are available for this customer.</span>
+                        <InputField label="Source Quotation">
+                            <select
+                                value={form.sourceQuotationId}
+                                onChange={(event) => {
+                                    if (mode === 'create') {
+                                        requestSourceQuotation(event.target.value);
+                                        return;
+                                    }
+                                    const chosen = acceptedQuotations.find((item) => item.id === event.target.value);
+                                    setForm((prev) => ({
+                                        ...prev,
+                                        sourceQuotationId: event.target.value,
+                                        customerId: chosen?.customerId ?? prev.customerId,
+                                    }));
+                                }}
+                                className={formFieldClass}
+                            >
+                                <option value="">No source quotation</option>
+                                {form.sourceQuotationId && !availableSourceQuotations.some((item) => item.id === form.sourceQuotationId) ? (
+                                    <option value={form.sourceQuotationId}>
+                                        {(() => {
+                                            const current = acceptedQuotations.find((item) => item.id === form.sourceQuotationId);
+                                            return current
+                                                ? `${current.quotationNumber} · ${current.project.name || 'Unnamed project'} · ${formatINR(current.grandTotal)}`
+                                                : 'Linked quotation (no longer available)';
+                                        })()}
+                                    </option>
                                 ) : null}
-                            </InputField>
-                        </div>
-                    </SectionCard>
-                ) : null}
+                                {availableSourceQuotations.map((quotation) => (
+                                    <option key={quotation.id} value={quotation.id}>
+                                        {quotation.quotationNumber} · {quotation.customer.name} · {quotation.project.name || 'Unnamed project'} · {formatINR(quotation.grandTotal)}
+                                    </option>
+                                ))}
+                            </select>
+                            {availableSourceQuotations.length === 0 && !form.sourceQuotationId ? (
+                                <span className="mt-1 block text-xs text-[var(--text-muted)]">
+                                    {form.customerId ? 'No unlinked accepted quotations are available for this customer.' : 'No unlinked accepted quotations are available.'}
+                                </span>
+                            ) : null}
+                        </InputField>
+                    </div>
+                </SectionCard>
 
                 <SectionCard title="Commercial & Financial Details" description={financialSectionDescription}>
                     <div className="grid gap-4 md:grid-cols-2">
                         {showContractAmountField ? (
-                            <InputField label={businessModelConfig.contractValueLabel} helper="Agreed amount payable by the customer for construction work.">
+                            <InputField label={businessModelConfig.contractValueLabel} helper={form.sourceQuotationId ? 'Taken from the quotation grand total, which includes tax where the quotation charges tax. You can adjust it.' : 'Agreed amount payable by the customer for construction work.'}>
                                 <input type="number" min="0" step="0.01" className={formFieldClass} placeholder="e.g. 75000000" value={form.contractAmount} onChange={(event) => setForm((prev) => ({ ...prev, contractAmount: event.target.value }))} />
                             </InputField>
                         ) : null}
@@ -1117,6 +1230,33 @@ function ProjectFormLayout({
                     </div>
                 </div>
             </form>
+
+            <ConfirmDialog
+                open={Boolean(pendingQuotationId)}
+                title="Replace the project details?"
+                message="You have already entered or edited the project name, address, amount or category. Choosing this quotation replaces them with the quotation's details."
+                confirmLabel="Use quotation details"
+                onConfirm={() => {
+                    const id = pendingQuotationId;
+                    setPendingQuotationId(null);
+                    if (id) applySourceQuotation(id);
+                }}
+                onCancel={() => setPendingQuotationId(null)}
+            />
+
+            <ConfirmDialog
+                open={remapPrompt !== null}
+                title="Change the source quotation?"
+                message={remapPrompt ?? ''}
+                confirmLabel="Change quotation"
+                onConfirm={() => {
+                    const pending = pendingUpdateRef.current;
+                    setRemapPrompt(null);
+                    pendingUpdateRef.current = null;
+                    if (pending) void runProjectUpdate(pending.target, pending.payload, true);
+                }}
+                onCancel={() => { setRemapPrompt(null); pendingUpdateRef.current = null; }}
+            />
 
             <ConfirmDialog
                 open={showCancelConfirm}
@@ -1264,6 +1404,8 @@ function splitLabeledValue(text: string): { label: string; value: string } {
 export default function ProjectsPage() {
     const navigate = useNavigate();
     const { push } = useToast();
+    const { company } = useCompany();
+    const canManage = company?.callerRole === 'owner' || company?.callerRole === 'admin';
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [page, setPage] = useState(1);
@@ -1327,6 +1469,8 @@ export default function ProjectsPage() {
 
             const haystack = [
                 project.name,
+                project.projectNumber,
+                project.customer?.name,
                 project.siteAddress,
                 project.customer?.address,
             ]
@@ -1354,11 +1498,13 @@ export default function ProjectsPage() {
         if (!projectToDelete || deletingProject) return;
 
         setDeletingProject(true);
-        const ok = await deleteProject(projectToDelete.id);
+        const result = await deleteProjectResult(projectToDelete.id);
         setDeletingProject(false);
 
-        if (!ok) {
-            push('error', 'Could not delete this project right now. Please try again.');
+        if (!result.ok) {
+            // e.g. the project has financial records: the server says exactly what blocks the delete.
+            setProjectToDelete(null);
+            push('error', result.error || 'Could not delete this project right now. Please try again.');
             return;
         }
 
@@ -1478,7 +1624,7 @@ export default function ProjectsPage() {
                                 {p.name}
                             </Link>
                         }
-                        subtitle={[p.projectNumber, place].filter(Boolean).join(' • ') || 'Project number pending'}
+                        subtitle={[p.projectNumber, p.customer?.name, place].filter(Boolean).join(' • ') || 'Project number pending'}
                     />
                 );
             },
@@ -1541,7 +1687,25 @@ export default function ProjectsPage() {
             key: 'status',
             header: 'Status',
             sortValue: (p) => statusLabelMap[p.status] ?? p.status,
-            cell: (p) => <StatusPill label={statusLabelMap[p.status] ?? p.status} tone={statusToneMap[p.status] ?? 'neutral'} />,
+            cell: (p) => {
+                const overdue = getTimelineNote(p)?.overdue ?? false;
+                return (
+                    <div className="min-w-[120px] space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusPill label={statusLabelMap[p.status] ?? p.status} tone={statusToneMap[p.status] ?? 'neutral'} />
+                            {overdue ? <StatusPill label="Overdue" tone="danger" /> : null}
+                        </div>
+                        {p.progressPercent != null ? (
+                            <div title={`${p.completedStageCount ?? 0} of ${p.stageCount ?? 0} stages completed`}>
+                                <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--surface-muted)]">
+                                    <div className="h-full rounded-full bg-[var(--primary)]" style={{ width: `${p.progressPercent}%` }} />
+                                </div>
+                                <p className="mt-0.5 text-xs tabular-nums text-[var(--text-muted)]">{p.progressPercent}% complete</p>
+                            </div>
+                        ) : null}
+                    </div>
+                );
+            },
         },
         {
             key: 'actions',
@@ -1556,7 +1720,7 @@ export default function ProjectsPage() {
                             label={`More actions for ${p.name}`}
                             items={[
                                 { label: 'Open project', icon: <Eye className="h-4 w-4" />, onSelect: () => navigate(`/projects/${p.id}`) },
-                                { label: 'Delete project', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setProjectToDelete(p) },
+                                ...(canManage ? [{ label: 'Delete project', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setProjectToDelete(p) }] : []),
                             ]}
                         />
                     </RowActions>
@@ -1615,7 +1779,7 @@ export default function ProjectsPage() {
                             <input
                                 value={search}
                                 onChange={(event) => setSearch(event.target.value)}
-                                placeholder="Search by project name or address"
+                                placeholder="Search by project name, number or customer"
                                 className="input-shell pl-9"
                             />
                         </span>
@@ -1709,7 +1873,7 @@ export default function ProjectsPage() {
                 <ConfirmDialog
                     open={Boolean(projectToDelete)}
                     title="Delete project?"
-                    message={`This will permanently remove "${projectToDelete.name}" and associated project data. This action cannot be undone.`}
+                    message={`This removes "${projectToDelete.name}" from your projects, and its source quotation can be used for a new project. Projects with financial records cannot be deleted; set them to Cancelled instead.`}
                     confirmLabel={deletingProject ? 'Deleting…' : 'Delete project'}
                     onConfirm={handleDeleteProject}
                     onCancel={() => setProjectToDelete(null)}
@@ -1883,11 +2047,12 @@ export function ProjectDetailPage() {
         if (!project || deletingProject) return;
 
         setDeletingProject(true);
-        const ok = await deleteProject(project.id);
+        const result = await deleteProjectResult(project.id);
         setDeletingProject(false);
 
-        if (!ok) {
-            push('error', 'Could not delete this project right now. Please try again.');
+        if (!result.ok) {
+            setProjectToDelete(null);
+            push('error', result.error || 'Could not delete this project right now. Please try again.');
             return;
         }
 
@@ -1899,12 +2064,13 @@ export function ProjectDetailPage() {
     const handleProjectStatusChange = async (status: ProjectRecord['status']) => {
         if (!project || status === project.status || savingProjectStatus || status === 'completed') return;
         setSavingProjectStatus(true);
-        const updated = await updateProject(project.id, { status });
+        const result = await updateProjectResult(project.id, { status });
         setSavingProjectStatus(false);
-        if (!updated) {
-            push('error', 'Could not update the project status. Please try again.');
+        if (!result.ok) {
+            push('error', result.error || 'Could not update the project status. Please try again.');
             return;
         }
+        const updated = result.data;
         setProject(updated);
         push('success', `Project status changed to ${statusLabelMap[status]}.`);
     };
@@ -1912,7 +2078,6 @@ export function ProjectDetailPage() {
     const openExpensesForProject = () => navigate(`/expenses?projectId=${encodeURIComponent(project.id)}&workflow=supplier`);
     const openInvoicesForProject = () => navigate(`/invoices?projectId=${encodeURIComponent(project.id)}`);
     const openReceiptsForProject = () => navigate(`/receipts?projectId=${encodeURIComponent(project.id)}`);
-    const openReportsForProject = () => navigate(`/reports?projectId=${encodeURIComponent(project.id)}`);
 
     return (
         <div className="space-y-6">
@@ -1970,14 +2135,16 @@ export function ProjectDetailPage() {
                             <Pencil className="h-4 w-4" />
                             Edit
                         </AppButton>
-                        <AppButton
-                            variant="danger"
-                            className="w-[136px] shrink-0 justify-center"
-                            onClick={() => setProjectToDelete(project)}
-                        >
-                            <Trash2 className="h-4 w-4" />
-                            Delete
-                        </AppButton>
+                        {canManage ? (
+                            <AppButton
+                                variant="danger"
+                                className="w-[136px] shrink-0 justify-center"
+                                onClick={() => setProjectToDelete(project)}
+                            >
+                                <Trash2 className="h-4 w-4" />
+                                Delete
+                            </AppButton>
+                        ) : null}
                     </div>
                 </div>
 
@@ -2021,7 +2188,7 @@ export function ProjectDetailPage() {
                 <ConfirmDialog
                     open={Boolean(projectToDelete)}
                     title="Delete project?"
-                    message={`This will permanently remove "${projectToDelete.name}" and associated project data. This action cannot be undone.`}
+                    message={`This removes "${projectToDelete.name}" from your projects, and its source quotation can be used for a new project. Projects with financial records cannot be deleted; set them to Cancelled instead.`}
                     confirmLabel={deletingProject ? 'Deleting…' : 'Delete project'}
                     onConfirm={handleDeleteProject}
                     onCancel={() => setProjectToDelete(null)}

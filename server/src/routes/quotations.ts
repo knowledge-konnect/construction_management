@@ -2,9 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import { supabaseAdmin } from '../auth.js';
 import {
     authorizeOwnedResource,
+    COMPANY_MANAGEMENT_ROLES,
     getPrimaryMembership,
     QUOTATION_ROLES,
     requireAuth,
+    type CompanyRole,
 } from '../authz.js';
 import {
     createCustomerForCompany,
@@ -14,6 +16,13 @@ import {
 import { createKeyedLock } from '../keyedLock.js';
 import { buildSavePayload, toSaveError, type SaveQuotationRpcResult } from '../quotationPayload.js';
 import {
+    checkStatusTransition,
+    isQuotationExpired,
+    normalizeDbStatus,
+    QUOTATION_NUMBER_MAX_LENGTH,
+    todayInIndia,
+} from '../quotationRules.js';
+import {
     getQuotationRowById,
     getQuotationRowsForCompany,
     mapStatusToDb,
@@ -22,10 +31,20 @@ import { peekNextDocumentNumber } from '../sequence.js';
 import { validateQuotationPayload } from '../validation.js';
 
 // saveQuotationToDatabase is complex enough to live in this file rather than routeHelpers
-async function saveQuotationToDatabase(quotation: any, companyId: string, expectedVersion?: number) {
+function ruleError(statusCode: number, message: string, code?: string) {
+    const err: any = new Error(message);
+    err.statusCode = statusCode;
+    if (code) err.code = code;
+    err.userSafe = true; // the message is meant for the user, so the route sends it instead of a generic one
+    return err;
+}
+
+async function saveQuotationToDatabase(input: any, companyId: string, expectedVersion: number | undefined, role: CompanyRole) {
+    const quotation = { ...input };
+    const isManager = COMPANY_MANAGEMENT_ROLES.includes(role);
     const { data: existingDoc, error: existingDocError } = await supabaseAdmin
         .from('documents')
-        .select('id, company_id, document_number, customer_id, party_id, is_deleted')
+        .select('id, company_id, document_number, customer_id, party_id, is_deleted, status')
         .eq('id', quotation.id)
         .maybeSingle();
 
@@ -44,6 +63,61 @@ async function saveQuotationToDatabase(quotation: any, companyId: string, expect
     }
 
     const isNewQuotation = !existingDoc;
+
+    // A revision keeps the customer of the quotation it replaces instead of creating another customer record.
+    let revisionSource: { customer_id: string | null; party_id: string | null } | null = null;
+    if (isNewQuotation && quotation.revisionOf) {
+        const { data: source, error: sourceError } = await supabaseAdmin
+            .from('documents')
+            .select('customer_id, party_id')
+            .eq('id', quotation.revisionOf)
+            .eq('company_id', companyId)
+            .maybeSingle();
+        if (sourceError) throw sourceError;
+        revisionSource = source ?? null;
+    }
+
+    // Status rules run before anything is written (a rejected change must not create or update a customer).
+    const fromStatus = existingDoc ? normalizeDbStatus(existingDoc.status) : null;
+    const toStatus = normalizeDbStatus(quotation.status);
+    let hasLinkedProject = false;
+    if (fromStatus === 'Accepted' && toStatus === 'Sent') {
+        const { count, error: linkError } = await supabaseAdmin
+            .from('projects')
+            .select('id', { count: 'exact', head: true })
+            .eq('company_id', companyId)
+            .eq('source_document_id', quotation.id)
+            .is('deleted_at', null);
+        if (linkError) throw linkError;
+        hasLinkedProject = (count ?? 0) > 0;
+    }
+    const transition = checkStatusTransition(fromStatus, toStatus, { isManager, hasLinkedProject, statusNote: quotation.statusNote });
+    if (!transition.ok) throw ruleError(transition.statusCode, transition.message, 'INVALID_STATUS_TRANSITION');
+    if (fromStatus === 'Accepted' && toStatus === 'Accepted') {
+        throw ruleError(409, 'This quotation has been accepted and is locked. Create a revision to change it.', 'QUOTATION_LOCKED');
+    }
+
+    if (toStatus === 'Accepted' && fromStatus !== 'Accepted'
+        && isQuotationExpired('Sent', quotation.validUntil) && !String(quotation.statusNote ?? '').trim()) {
+        throw ruleError(400, 'This quotation has passed its valid-until date. Add a note explaining why it is being accepted.', 'EXPIRED_ACCEPT_NOTE_REQUIRED');
+    }
+
+    if (toStatus === 'Accepted' && fromStatus !== 'Accepted') {
+        const acceptedAt = String(quotation.acceptedAt ?? '').trim();
+        quotation.acceptedAt = /^\d{4}-\d{2}-\d{2}$/.test(acceptedAt) ? acceptedAt : todayInIndia();
+    }
+
+    // Only an owner/admin may type a number. It must differ from the stored one to count as an override.
+    const numberOverride = String(quotation.numberOverride ?? '').trim();
+    if (!numberOverride || numberOverride === existingDoc?.document_number) {
+        delete quotation.numberOverride;
+    } else {
+        if (!isManager) throw ruleError(403, 'Only an owner or admin can set a quotation number manually.');
+        if (numberOverride.length > QUOTATION_NUMBER_MAX_LENGTH) {
+            throw ruleError(400, `The quotation number can be at most ${QUOTATION_NUMBER_MAX_LENGTH} characters.`);
+        }
+        quotation.numberOverride = numberOverride;
+    }
     const hasCustomerPartyId = Object.prototype.hasOwnProperty.call(quotation, 'customerPartyId');
     const hasSnakeCustomerPartyId = Object.prototype.hasOwnProperty.call(quotation, 'customer_party_id');
     const explicitlyUnlinkedParty = (hasCustomerPartyId || hasSnakeCustomerPartyId)
@@ -53,10 +127,10 @@ async function saveQuotationToDatabase(quotation: any, companyId: string, expect
         ? quotation.customerPartyId
         : hasSnakeCustomerPartyId
             ? quotation.customer_party_id
-            : existingDoc?.party_id ?? null) as string | null;
+            : existingDoc?.party_id ?? revisionSource?.party_id ?? null) as string | null;
     const normalizedPartyId = selectedPartyId ? String(selectedPartyId).trim() || null : null;
 
-    let customerId: string | null = explicitlyUnlinkedParty ? null : existingDoc?.customer_id ?? null;
+    let customerId: string | null = explicitlyUnlinkedParty ? null : existingDoc?.customer_id ?? revisionSource?.customer_id ?? null;
     const customerName = String(quotation.customer?.name ?? '').trim();
     if (customerName) {
         const customerFields = {
@@ -172,9 +246,9 @@ export function registerQuotationRoutes(app: FastifyInstance) {
             const quotationId = typeof body.quotation?.id === 'string' ? body.quotation.id : null;
             const result = quotationId
                 ? await quotationSaveLock(`${membership.companyId}:${quotationId}`, () =>
-                    saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion),
+                    saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion, membership.role),
                 )
-                : await saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion);
+                : await saveQuotationToDatabase(body.quotation, membership.companyId, body.expectedVersion, membership.role);
             return reply.send(result);
         } catch (err: any) {
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
@@ -191,7 +265,7 @@ export function registerQuotationRoutes(app: FastifyInstance) {
             if (err?.code === 'QUOTATION_LIMIT_REACHED') {
                 return reply.status(403).send({ error: err.message, code: err.code });
             }
-            if (statusCode === 403) return reply.status(403).send({ error: 'Forbidden.' });
+            if (statusCode === 403) return reply.status(403).send({ error: err?.userSafe ? err.message : 'Forbidden.' });
             if (statusCode === 409) return reply.status(409).send({ error: err.message, code: err.code });
             if (statusCode === 400) return reply.status(400).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to save quotation.' });
@@ -283,6 +357,23 @@ export function registerQuotationRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
+            // A quotation that is the source of a live project is part of that project's record.
+            const { data: linkedProjects, error: linkedError } = await supabaseAdmin
+                .from('projects')
+                .select('project_number, name')
+                .eq('company_id', membership.companyId)
+                .eq('source_document_id', id)
+                .is('deleted_at', null)
+                .limit(1);
+            if (linkedError) throw linkedError;
+            if ((linkedProjects ?? []).length > 0) {
+                const linked = linkedProjects![0];
+                return reply.status(409).send({
+                    error: `This quotation is the source of project ${linked.project_number || linked.name}. Delete that project first, or keep the quotation.`,
+                    code: 'QUOTATION_LINKED_TO_PROJECT',
+                });
+            }
+
             const { error } = await supabaseAdmin
                 .from('documents')
                 .update({

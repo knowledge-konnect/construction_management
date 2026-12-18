@@ -1,4 +1,6 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
+import ExpenseDetailsDrawer from '@/components/projects/ExpenseDetailsDrawer';
+import VoidReasonField from '@/components/VoidReasonField';
 import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { useCompany } from '@/context/CompanyContext';
@@ -10,16 +12,13 @@ import { listProjects } from '@/services/project.service';
 import {
     createProjectExpensePaymentResult,
     createProjectExpenseResult,
-    deleteProjectExpense,
-    listProjectExpensePayments,
+    deleteProjectExpenseResult,
     listProjectExpenses,
-    type ProjectExpensePaymentRecord,
     type ProjectExpenseRecord,
     type ProjectExpenseType,
-    updateProjectExpense,
     updateProjectExpenseResult
 } from '@/services/projectCost.service';
-import { ArrowUpRight, CreditCard, FileText, Pencil, Plus, Trash2, TrendingUp, WalletCards } from 'lucide-react';
+import { CreditCard, Eye, Pencil, Plus, ReceiptText, Trash2, TrendingUp, WalletCards, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
@@ -61,6 +60,7 @@ export default function ExpensesPage() {
     const [modalOpen, setModalOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
+    const [voidReason, setVoidReason] = useState('');
     const [saving, setSaving] = useState(false);
     const [form, setForm] = useState(emptyForm);
     const resolveWorkflowFromParams = () => {
@@ -73,7 +73,8 @@ export default function ExpensesPage() {
     const [paymentMethods, setPaymentMethods] = useState<MasterItem[]>([]);
     const [showVoided, setShowVoided] = useState(false);
     const [statusAtModalOpen, setStatusAtModalOpen] = useState<'unpaid' | 'partially_paid' | 'paid' | 'void'>('unpaid');
-    const [paymentsByExpenseId, setPaymentsByExpenseId] = useState<Record<string, ProjectExpensePaymentRecord[]>>({});
+    const [detailsExpenseId, setDetailsExpenseId] = useState<string | null>(null);
+    const [paymentsRefreshKey, setPaymentsRefreshKey] = useState(0);
     const [availableSupplierContacts, setAvailableSupplierContacts] = useState<PartyRecord[]>([]);
     const [selectedSupplierContactId, setSelectedSupplierContactId] = useState('');
     const [paymentDialogExpenseId, setPaymentDialogExpenseId] = useState<string | null>(null);
@@ -81,16 +82,16 @@ export default function ExpensesPage() {
     const [paymentSaving, setPaymentSaving] = useState(false);
     const [selectedProjectId, setSelectedProjectId] = useState(searchParams.get('projectId') ?? '');
 
-    const getActivePayments = (expenseId: string) => {
-        return (paymentsByExpenseId[expenseId] ?? []).filter((payment) => !payment.voidedAt);
-    };
-
     const getPaidAmount = (expense: ProjectExpenseRecord) => {
-        return getActivePayments(expense.id).reduce((sum, payment) => sum + Number(payment.amount ?? 0), 0);
+        // The server computes paid and outstanding with the same rules as the reports (GET /api/project-expenses).
+        if (expense.paidAmount !== undefined) return expense.paidAmount;
+        if (expense.status === 'void') return 0;
+        return expense.expenseType === 'direct' && expense.status === 'paid' ? Number(expense.billAmount ?? 0) : 0;
     };
 
     const getOutstandingAmount = (expense: ProjectExpenseRecord) => {
         if (expense.status === 'void') return 0;
+        if (expense.outstandingAmount !== undefined) return expense.outstandingAmount;
         return Math.max(0, Number(expense.billAmount ?? 0) - getPaidAmount(expense));
     };
 
@@ -122,23 +123,10 @@ export default function ExpensesPage() {
             listMasterData('paymentMethods'),
         ]);
 
-        const paymentEntries = await Promise.all(
-            billRows.map(async (expense) => {
-                const records = await listProjectExpensePayments(expense.id);
-                return [expense.id, records] as const;
-            })
-        );
-
-        const nextPaymentsByExpenseId = paymentEntries.reduce<Record<string, ProjectExpensePaymentRecord[]>>((acc, [expenseId, records]) => {
-            acc[expenseId] = records;
-            return acc;
-        }, {});
-
         setExpenses(billRows);
         setProjects(projectRows);
         setExpenseCategories(categoryRows);
         setPaymentMethods(paymentMethodRows);
-        setPaymentsByExpenseId(nextPaymentsByExpenseId);
         setLoading(false);
     };
 
@@ -196,12 +184,19 @@ export default function ExpensesPage() {
         const totalPaid = rows.reduce((sum, expense) => sum + getPaidAmount(expense), 0);
         const totalOutstanding = rows.reduce((sum, expense) => sum + getOutstandingAmount(expense), 0);
         return { totalBilled, totalPaid, totalOutstanding };
-    }, [visibleExpenses, paymentsByExpenseId]);
+    }, [visibleExpenses]);
 
     const selectedExpense = useMemo(
         () => expenses.find((expense) => expense.id === paymentDialogExpenseId) ?? null,
         [expenses, paymentDialogExpenseId]
     );
+
+    const detailsExpense = useMemo(
+        () => expenses.find((expense) => expense.id === detailsExpenseId) ?? null,
+        [expenses, detailsExpenseId]
+    );
+    const deleteExpense = useMemo(() => expenses.find((expense) => expense.id === deleteId) ?? null, [expenses, deleteId]);
+    const deleteIsSupplier = deleteExpense?.expenseType === 'supplier_bill';
 
     const selectedExpensePaidAmount = selectedExpense ? getPaidAmount(selectedExpense) : 0;
     const selectedExpenseOutstandingAmount = selectedExpense ? getOutstandingAmount(selectedExpense) : 0;
@@ -272,15 +267,6 @@ export default function ExpensesPage() {
             return;
         }
 
-        if (
-            isSupplierExpense
-            && (form.status === 'paid' || form.status === 'partially_paid')
-            && form.status !== statusAtModalOpen
-        ) {
-            push('error', 'Use Record Payment to mark bills as paid or partially paid.');
-            return;
-        }
-
         const billAmount = Number(form.billAmount || 0);
 
         setSaving(true);
@@ -296,7 +282,8 @@ export default function ExpensesPage() {
             billDate: form.billDate || null,
             dueDate: form.dueDate || null,
             billAmount,
-            status: form.status,
+            // A supplier bill's status follows its payments; only a direct expense sends paid / unpaid.
+            ...(isSupplierExpense ? {} : { status: form.status }),
             visibilityStatus: form.visibilityStatus,
         };
 
@@ -333,20 +320,20 @@ export default function ExpensesPage() {
 
     const handleDelete = async () => {
         if (!deleteId) return;
-
-        let ok = await deleteProjectExpense(deleteId);
-        if (!ok) {
-            // Fallback for environments where DELETE may be blocked/intercepted.
-            const patched = await updateProjectExpense(deleteId, { status: 'void' });
-            ok = Boolean(patched);
+        if (!voidReason.trim()) {
+            push('error', 'Enter a reason before voiding.');
+            return;
         }
 
+        const result = await deleteProjectExpenseResult(deleteId, voidReason.trim());
         setDeleteId(null);
-        if (ok) {
+        setVoidReason('');
+        if (result.ok) {
             await refresh();
-            push('success', workflow === 'supplier' ? 'Supplier bill has been voided.' : 'Expense has been voided.');
+            if (detailsExpenseId === deleteId) setDetailsExpenseId(null);
+            push('success', deleteIsSupplier ? 'Supplier bill has been voided.' : 'Expense has been voided.');
         } else {
-            push('error', workflow === 'supplier' ? 'Unable to void this supplier bill right now. Please try again.' : 'Unable to void this expense right now. Please try again.');
+            push('error', result.status === 409 || result.status === 400 ? result.error : deleteIsSupplier ? 'Unable to void this supplier bill right now. Please try again.' : 'Unable to void this expense right now. Please try again.');
         }
     };
 
@@ -414,6 +401,7 @@ export default function ExpensesPage() {
 
             push('success', 'Supplier payment added successfully.');
             await refresh();
+            setPaymentsRefreshKey((key) => key + 1);
             closeRecordPaymentDialog();
         } catch (error) {
             console.error(error);
@@ -473,6 +461,7 @@ export default function ExpensesPage() {
                             <CreditCard className="h-3.5 w-3.5" />
                             Record payment
                         </AppButton>
+                        <RowActionButton label="View bill and payments" icon={<Eye className="h-4 w-4" />} onClick={() => setDetailsExpenseId(e.id)} />
                         <RowActionButton label="Edit supplier bill" icon={<Pencil className="h-4 w-4" />} onClick={() => openEditModal(e)} />
                         <RowActionButton
                             label={e.status === 'void' ? 'This bill is already void' : 'Void supplier bill'}
@@ -514,6 +503,7 @@ export default function ExpensesPage() {
             kind: 'actions',
             cell: (e) => (
                 <RowActions>
+                    <RowActionButton label="View details" icon={<Eye className="h-4 w-4" />} onClick={() => setDetailsExpenseId(e.id)} />
                     <RowActionButton label="Edit expense" icon={<Pencil className="h-4 w-4" />} onClick={() => openEditModal(e)} />
                     <RowActionButton
                         label={e.status === 'void' ? 'This expense is already void' : 'Void expense'}
@@ -534,14 +524,6 @@ export default function ExpensesPage() {
                 title={summaryTitle}
                 actions={
                     <>
-                        <AppButton variant="secondary">
-                            <ArrowUpRight className="h-4 w-4" />
-                            Export CSV
-                        </AppButton>
-                        <AppButton variant="secondary">
-                            <FileText className="h-4 w-4" />
-                            Import CSV
-                        </AppButton>
                         <AppButton onClick={openCreateModal}>
                             <Plus className="h-4 w-4" />
                             {workflow === 'supplier' ? 'Add Supplier Bill' : 'Add Expense'}
@@ -621,7 +603,7 @@ export default function ExpensesPage() {
                         <p className="text-3xl font-semibold text-[var(--text)]">{formatCurrency(totals.totalPaid)}</p>
                         <TrendingUp className="h-10 w-10 rounded-xl bg-[var(--success-soft)] p-2 text-[var(--success-fg)]" />
                     </div>
-                    <p className="mt-2 text-sm text-[var(--text-muted)]">Settled using actual recorded payment transactions.</p>
+                    <p className="mt-2 text-sm text-[var(--text-muted)]">Supplier payments recorded, plus direct expenses marked paid.</p>
                 </PremiumCard>
 
                 <PremiumCard className="p-5">
@@ -639,7 +621,7 @@ export default function ExpensesPage() {
                     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                         <div>
                             <p className="text-base font-semibold text-[var(--text)]">{workflow === 'supplier' ? 'Supplier Bills' : workflow === 'direct' ? 'Direct Expenses' : 'All Expenses'}</p>
-                            <p className="mt-1 text-sm text-[var(--text-muted)]">{workflow === 'supplier' ? 'One bill ledger table with payment actions in bill context.' : workflow === 'direct' ? 'One expense ledger table for daily project expenses.' : 'One combined expense ledger table across direct and supplier records.'}</p>
+                            <p className="mt-1 text-sm text-[var(--text-muted)]">Select a row to see its details{workflow === 'direct' ? '.' : ' and payment history.'}</p>
                         </div>
                         <label className="inline-flex items-center gap-2 text-sm text-[var(--text-secondary)]">
                             <input
@@ -659,6 +641,7 @@ export default function ExpensesPage() {
                     columns={columns}
                     rows={visibleExpenses}
                     rowKey={(expense) => expense.id}
+                    onRowClick={(expense) => setDetailsExpenseId(expense.id)}
                     rowTone={(expense) => {
                         if (expense.status === 'void') return 'muted';
                         const overdue = workflow === 'supplier' && expense.dueDate && Date.parse(expense.dueDate) < new Date().setHours(0, 0, 0, 0) && getOutstandingAmount(expense) > 0;
@@ -686,18 +669,43 @@ export default function ExpensesPage() {
                                 </select>
                             </label>
 
-                            <label className="block">
-                                <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Expense Type <span className="text-[var(--danger-fg)]">*</span></span>
-                                <select
-                                    value={form.expenseType}
-                                    onChange={(event) => setForm((prev) => ({ ...prev, expenseType: event.target.value as ProjectExpenseType }))}
-                                    className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]"
-                                >
-                                    <option value="direct">Direct Expense</option>
-                                    <option value="supplier_bill">Supplier Bill</option>
-                                </select>
-                            </label>
                         </div>
+
+                        <fieldset>
+                            <legend className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">What are you recording? <span className="text-[var(--danger-fg)]">*</span></legend>
+                            <div className="grid gap-3 sm:grid-cols-2" role="radiogroup">
+                                {([
+                                    { value: 'direct', title: 'Direct Expense', text: 'Paid or to be paid in one go: labour, transport, small purchases.', icon: <Wallet className="h-5 w-5" /> },
+                                    { value: 'supplier_bill', title: 'Supplier Bill', text: 'A bill from a supplier, paid over time. Record payments against it.', icon: <ReceiptText className="h-5 w-5" /> },
+                                ] as const).map((option) => {
+                                    const selected = form.expenseType === option.value;
+                                    return (
+                                        <button
+                                            key={option.value}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={selected}
+                                            onClick={() => setForm((prev) => {
+                                                const expenseType = option.value as ProjectExpenseType;
+                                                // A direct expense is paid or unpaid only; a supplier bill's status follows its payments.
+                                                const status = expenseType === 'direct' && prev.status === 'partially_paid' ? 'unpaid' : prev.status;
+                                                return { ...prev, expenseType, status };
+                                            })}
+                                            className={`flex items-start gap-3 rounded-[var(--radius-card)] border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${selected ? 'border-[var(--primary)] bg-[var(--primary-soft)]' : 'border-[var(--border)] bg-white hover:bg-[var(--surface-soft)]'}`}
+                                        >
+                                            <span className={`mt-0.5 ${selected ? 'text-[var(--primary)]' : 'text-[var(--text-muted)]'}`}>{option.icon}</span>
+                                            <span>
+                                                <span className="block text-sm font-semibold text-[var(--text)]">{option.title}</span>
+                                                <span className="mt-0.5 block text-xs text-[var(--text-muted)]">{option.text}</span>
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            {editingId && (
+                                <p className="mt-1.5 text-xs text-[var(--text-muted)]">The type can only change while no payment has been recorded. Changing it resets the status to unpaid.</p>
+                            )}
+                        </fieldset>
 
                         <div className="grid gap-3 md:grid-cols-2">
 
@@ -719,18 +727,35 @@ export default function ExpensesPage() {
                                 <input type="number" min="0" step="0.01" value={form.billAmount} onChange={(event) => setForm((prev) => ({ ...prev, billAmount: event.target.value }))} placeholder="Example: 45000" className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]" />
                             </label>
 
-                            <label className="block">
-                                <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Payment status</span>
-                                <select value={form.status} onChange={(event) => setForm((prev) => ({ ...prev, status: event.target.value as any }))} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none ring-0 focus:border-[var(--primary)]">
-                                    <option value="unpaid">Unpaid</option>
-                                    <option value="partially_paid">Partially paid</option>
-                                    <option value="paid">Paid</option>
-                                    <option value="void">Void</option>
-                                </select>
-                                {modalIsSupplier && (
-                                    <p className="mt-1 text-xs text-[var(--text-muted)]">Use Record Payment in the bills table to capture paid amount and update this status automatically.</p>
-                                )}
-                            </label>
+                            {modalIsSupplier ? (
+                                <div className="block">
+                                    <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Payment status</span>
+                                    <p className="rounded-xl border border-dashed border-[var(--border)] px-3 py-2.5 text-sm text-[var(--text-muted)]">
+                                        Set automatically from the payments you record against this bill.
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="block">
+                                    <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Is it paid?</span>
+                                    <div className="inline-flex rounded-xl border border-[var(--border)] bg-white p-1" role="radiogroup" aria-label="Payment status">
+                                        {(['paid', 'unpaid'] as const).map((value) => (
+                                            <button
+                                                key={value}
+                                                type="button"
+                                                role="radio"
+                                                aria-checked={form.status === value}
+                                                onClick={() => setForm((prev) => ({ ...prev, status: value }))}
+                                                className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${form.status === value ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
+                                            >
+                                                {value === 'paid' ? 'Paid' : 'Unpaid'}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    {form.status === 'partially_paid' && (
+                                        <p className="mt-1 text-xs text-[var(--warning-fg)]">This older record is marked partially paid. It counts as unpaid until you choose Paid or Unpaid.</p>
+                                    )}
+                                </div>
+                            )}
 
                             <label className="block">
                                 <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">{modalIsSupplier ? 'Bill date' : 'Expense date'}</span>
@@ -805,15 +830,34 @@ export default function ExpensesPage() {
 
             <ConfirmDialog
                 open={!!deleteId}
-                title={workflow === 'supplier' ? 'Void supplier bill?' : 'Void expense?'}
-                message={workflow === 'supplier'
-                    ? 'This will mark the bill as void in the project ledger. It will remain in the history but will no longer count as active spend.'
-                    : 'This will mark the expense as void in the project ledger. It will remain in the history but will no longer count as active spend.'}
+                title={deleteIsSupplier ? 'Void supplier bill?' : 'Void expense?'}
+                message={(
+                    <>
+                        <p>
+                            {deleteIsSupplier
+                                ? 'The bill stays in the project history but no longer counts as spend or as an amount owed. A bill with payments must have its payments cancelled first.'
+                                : 'The expense stays in the project history but no longer counts as spend.'}
+                        </p>
+                        <VoidReasonField value={voidReason} onChange={setVoidReason} />
+                    </>
+                )}
                 danger
-                confirmLabel={workflow === 'supplier' ? 'Void supplier bill' : 'Void expense'}
+                confirmLabel={deleteIsSupplier ? 'Void supplier bill' : 'Void expense'}
                 onConfirm={handleDelete}
-                onCancel={() => setDeleteId(null)}
+                onCancel={() => { setDeleteId(null); setVoidReason(''); }}
             />
+
+            {detailsExpense && !selectedExpense && !modalOpen && (
+                <ExpenseDetailsDrawer
+                    expense={detailsExpense}
+                    refreshKey={paymentsRefreshKey}
+                    onClose={() => setDetailsExpenseId(null)}
+                    onChanged={() => refresh()}
+                    onRecordPayment={(expense) => openRecordPaymentDialog(expense)}
+                    onEdit={(expense) => openEditModal(expense)}
+                    onVoid={(expense) => setDeleteId(expense.id)}
+                />
+            )}
 
             {selectedExpense && (
                 <Modal eyebrow="Supplier payment" title="Record Payment" onClose={closeRecordPaymentDialog} size="xl">
@@ -907,7 +951,7 @@ export default function ExpensesPage() {
                                 {paymentSaving ? 'Recording…' : 'Record Payment'}
                             </AppButton>
                         </div>
-                        <p className="text-xs text-[var(--text-muted)]">Payment transactions can be reviewed from the supplier bills table context.</p>
+                        <p className="text-xs text-[var(--text-muted)]">All payments on this bill are listed in its details (select the bill in the table).</p>
                     </div>
                 </Modal>
             )}

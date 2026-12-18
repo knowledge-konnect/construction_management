@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { supabaseAdmin } from '../../auth.js';
 import { authorizeCompany, authorizeOwnedResource, COMPANY_MANAGEMENT_ROLES, QUOTATION_ROLES } from '../../authz.js';
 import { createInvestorContributionForInvestor, createProjectInvestorForProject, deleteInvestorContributionRow, deleteProjectInvestorRow, getInvestorContributionRowById, getProjectInvestorCompanyIdById, getProjectInvestorRowById, listInvestorContributionsForInvestor, listProjectInvestorsForProject, updateInvestorContributionRow, updateProjectInvestorRow } from '../../projects.js';
+import { readVoidReason } from '../../dbConflict.js';
 
 export function registerInvestorsRoutes(app: FastifyInstance) {
     // ─── Investors ─────────────────────────────────────────────────────────────
@@ -141,6 +142,7 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
                 .from('project_investor_contributions')
                 .select('id, project_investor_id, project_id, amount, contribution_date, reference_number, notes, created_at, project_investors(id, name, project_id, projects(id, name))')
                 .eq('company_id', membership.companyId)
+                .is('voided_at', null)
                 .order('contribution_date', { ascending: false });
             if (error) throw error;
 
@@ -202,7 +204,7 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to update investor contribution');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to update investor contribution.' });
         }
     });
@@ -221,12 +223,12 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            await deleteInvestorContributionRow(id, membership.companyId);
+            await deleteInvestorContributionRow(id, membership.companyId, { userId: membership.userId, reason: readVoidReason(request.body) });
             return reply.send({ ok: true });
         } catch (err: any) {
             app.log.error(err, 'Failed to delete investor contribution');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            if (statusCode === 403 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to delete investor contribution.' });
         }
     });

@@ -1,5 +1,9 @@
 import { supabaseAdmin } from '../auth.js';
+import { fetchAllRows } from '../fetchAll.js';
 import { normalizeProjectReceiptPaymentMethod, normalizeProjectReceiptVisibility } from './normalizers.js';
+import { allocateDocumentNumber } from '../sequence.js';
+import { deleteReceiptRow, updateReceiptRow } from '../receipts.js';
+import type { VoidActor } from '../dbConflict.js';
 
 export async function listProjectReceiptsForProject(projectId: string, companyId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
@@ -12,14 +16,19 @@ export async function listProjectReceiptsForProject(projectId: string, companyId
     if (projectError) throw projectError;
     if (!project) return [];
 
-    const { data, error } = await supabaseAdmin
+    return fetchAllRows((from, to) => supabaseAdmin
         .from('project_receipts')
-        .select('*')
+        .select('*', { count: 'exact' })
         .eq('project_id', projectId)
-        .order('received_date', { ascending: false });
-
-    if (error) throw error;
-    return data ?? [];
+        .order('received_date', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to));
+}
+// Clients and investors only see receipts the builder published, never voided ones or who entered or voided them.
+export function receiptsVisibleToExternalViewer(rows: any[]): any[] {
+    return (rows ?? [])
+        .filter((row) => !row?.voided_at && row?.visibility_status === 'published')
+        .map(({ created_by, voided_by, void_reason, voided_at, ...visible }) => visible);
 }
 export async function getProjectReceiptRowById(id: string) {
     const { data, error } = await supabaseAdmin
@@ -38,7 +47,7 @@ export async function getProjectReceiptRowById(id: string) {
 export async function createProjectReceiptForProject(projectId: string, companyId: string, payload: any, userId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
         .from('projects')
-        .select('id, company_id')
+        .select('id, company_id, deleted_at, customer_id, business_model')
         .eq('id', projectId)
         .eq('company_id', companyId)
         .maybeSingle();
@@ -49,11 +58,19 @@ export async function createProjectReceiptForProject(projectId: string, companyI
         error.statusCode = 404;
         throw error;
     }
+    if (project.deleted_at) {
+        const error: any = new Error('This project has been deleted. Choose an active project.');
+        error.statusCode = 400;
+        throw error;
+    }
 
+    // This older API has no customer field, so the receipt takes the project's customer,
+    // except on apartment projects, where the project customer is not the flat buyer.
     const receiptPayload = {
         project_id: projectId,
         company_id: companyId,
-        receipt_number: String(payload?.receiptNumber ?? '').trim() || `RCPT-${Date.now()}`,
+        customer_id: project.business_model === 'property_development' ? null : project.customer_id ?? null,
+        receipt_number: String(payload?.receiptNumber ?? '').trim() || (await allocateDocumentNumber(companyId, 'Receipt')),
         amount: Number(payload?.amount ?? 0),
         received_date: payload?.receivedDate ?? null,
         payment_method_id: payload?.paymentMethodId ?? payload?.payment_method_id ?? null,
@@ -73,6 +90,9 @@ export async function createProjectReceiptForProject(projectId: string, companyI
     if (error) throw error;
     return data;
 }
+// The older /api/project-receipts edit and void go through the same code as /api/receipts, so they get the
+// same rules: no edits to voided or allocated receipts, positive amounts, active projects, customer/project
+// match, and a recorded actor and reason on void. The response keeps this API's raw row shape.
 export async function updateProjectReceiptRow(id: string, companyId: string, payload: any) {
     const existing = await getProjectReceiptRowById(id);
     if (!existing) {
@@ -86,41 +106,25 @@ export async function updateProjectReceiptRow(id: string, companyId: string, pay
         throw error;
     }
 
-    const updates: Record<string, unknown> = {};
-    if (payload.receiptNumber !== undefined) updates.receipt_number = String(payload.receiptNumber ?? '').trim() || `RCPT-${Date.now()}`;
-    if (payload.amount !== undefined) updates.amount = Number(payload.amount ?? 0);
-    if (payload.receivedDate !== undefined) updates.received_date = payload.receivedDate ?? null;
-    if (payload.paymentMethodId !== undefined || payload.payment_method_id !== undefined) updates.payment_method_id = payload.paymentMethodId ?? payload.payment_method_id ?? null;
-    if (payload.paymentMethod !== undefined) updates.payment_method = normalizeProjectReceiptPaymentMethod(payload.paymentMethod);
-    if (payload.referenceNumber !== undefined) updates.reference_number = payload.referenceNumber ?? null;
-    if (payload.notes !== undefined) updates.notes = payload.notes ?? null;
-    if (payload.visibilityStatus !== undefined) updates.visibility_status = normalizeProjectReceiptVisibility(payload.visibilityStatus);
-    if (payload.projectId !== undefined && payload.projectId) {
-        const { data: project } = await supabaseAdmin
-            .from('projects')
-            .select('id, company_id')
-            .eq('id', payload.projectId)
-            .eq('company_id', companyId)
-            .maybeSingle();
-        if (!project) {
-            const error: any = new Error('Selected project is not valid for this company.');
-            error.statusCode = 400;
-            throw error;
-        }
-        updates.project_id = payload.projectId;
-    }
+    // This API never moved a receipt off its project or cleared its customer; an empty value is ignored.
+    const changes: Record<string, unknown> = { ...(payload ?? {}) };
+    if (!changes.projectId) delete changes.projectId;
+    delete changes.project_id;
+    delete changes.customerId;
+    delete changes.customer_id;
+
+    await updateReceiptRow(id, companyId, changes);
 
     const { data, error } = await supabaseAdmin
         .from('project_receipts')
-        .update(updates)
-        .eq('id', id)
         .select('*')
+        .eq('id', id)
+        .eq('company_id', companyId)
         .single();
-
     if (error) throw error;
     return data;
 }
-export async function voidProjectReceiptRow(id: string, companyId: string) {
+export async function voidProjectReceiptRow(id: string, companyId: string, actor?: VoidActor) {
     const existing = await getProjectReceiptRowById(id);
     if (!existing) {
         const error: any = new Error('Receipt not found.');
@@ -133,31 +137,5 @@ export async function voidProjectReceiptRow(id: string, companyId: string) {
         throw error;
     }
 
-    // Guard: receipts with payment allocations cannot be voided.
-    // The DB trigger enforce_project_receipt_allocation_balance also enforces this,
-    // but checking here gives a clear user-facing error before hitting the DB.
-    const { data: allocations, error: allocError } = await supabaseAdmin
-        .from('payment_allocations')
-        .select('id')
-        .eq('receipt_id', id)
-        .limit(1);
-    if (allocError) throw allocError;
-    if ((allocations ?? []).length > 0) {
-        const error: any = new Error(
-            'This receipt has been applied to an invoice and cannot be cancelled. ' +
-            'Remove the invoice application first, then cancel the receipt.',
-        );
-        error.statusCode = 400;
-        throw error;
-    }
-
-    // Soft-void: set voided_at so the record remains in history.
-    // A hard DELETE was used here previously, which bypassed the DB trigger and
-    // destroyed financial audit records.
-    const { error } = await supabaseAdmin
-        .from('project_receipts')
-        .update({ voided_at: new Date().toISOString() })
-        .eq('id', id);
-
-    if (error) throw error;
+    await deleteReceiptRow(id, companyId, actor);
 }

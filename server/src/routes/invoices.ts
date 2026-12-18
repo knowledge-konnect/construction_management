@@ -43,12 +43,12 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
         try {
             const membership = await getPrimaryMembership(userId);
             if (!membership) {
-                return reply.send({ nextSequence: 1 });
+                return reply.send({ nextSequence: 1, nextNumber: null });
             }
 
             const preview = await peekNextInvoiceNumber(membership.companyId);
             const match = preview.match(/(\d+)$/);
-            return reply.send({ nextSequence: match ? Number(match[1]) : 1 });
+            return reply.send({ nextSequence: match ? Number(match[1]) : 1, nextNumber: preview });
         } catch (err: any) {
             app.log.error(err, 'Failed to get invoice sequence');
             return reply.status(500).send({ error: 'Failed to get invoice sequence.' });
@@ -112,7 +112,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
             app.log.error(err, 'Failed to create invoice');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (statusCode === 403) return reply.status(403).send({ error: 'Forbidden.' });
-            if (statusCode === 409) return reply.status(409).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to save invoice.' });
         }
     });
@@ -168,7 +168,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to issue invoice');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 409) return reply.status(409).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to issue invoice.' });
         }
     });

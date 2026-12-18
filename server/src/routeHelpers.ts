@@ -7,12 +7,15 @@
 
 import { supabaseAdmin } from './auth.js';
 import type { CompanyMembership } from './authz.js';
+import { fetchAllRows, fetchAllRowsForIds } from './fetchAll.js';
 import {
     getPrimaryMembership,
     requireAuth,
     resolveProjectScopedAccess,
 } from './authz.js';
 import { listProjectExpensesForCompany } from './projects.js';
+import { addCompanyResultToSeries, buildCompanyResult, type CompanyOverheadRow } from './companyOverhead.js';
+import { projectCashOutRows, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from './projects/expenseMath.js';
 
 // ─── Error sanitization ──────────────────────────────────────────────────────
 
@@ -61,7 +64,10 @@ export function inDateRange(
     const date = parseDateOrNull(value);
     if (!date) return false;
     if (from && date < from) return false;
-    if (to && date > to) return false;
+    // A date-only end ("2026-03-31") means the whole day, so rows stamped later that day still count.
+    const isDateOnlyEnd = to && to.getTime() % 86_400_000 === 0;
+    const end = to && isDateOnlyEnd ? new Date(to.getTime() + 86_400_000 - 1) : to;
+    if (end && date > end) return false;
     return true;
 }
 
@@ -138,37 +144,48 @@ export async function getProjectScopedAccessForRead(
 
 // ─── Outstanding expense helper ───────────────────────────────────────────────
 
+/** Non-voided and voided payment rows for the given expenses (the shared expense math ignores voided rows). */
+async function loadPaymentsForExpenses(expenses: any[]): Promise<any[]> {
+    const expenseIds = expenses.map((row) => row.id).filter(Boolean);
+    if (expenseIds.length === 0) return [];
+    return fetchAllRowsForIds(expenseIds, (ids, from, to) => supabaseAdmin
+        .from('project_expense_payments')
+        .select('id, project_expense_id, amount, payment_date, voided_at, created_at', { count: 'exact' })
+        .in('project_expense_id', ids)
+        .order('id', { ascending: true })
+        .range(from, to));
+}
+
+/**
+ * Outstanding for the given project expenses, from the shared expense math.
+ * `outstandingByExpense` holds supplier bills only; direct expenses are reported in the summary totals.
+ */
+export async function getProjectExpenseOutstanding(expenses: any[]) {
+    const payments = await loadPaymentsForExpenses(expenses);
+    const summary = summarizeProjectExpenses(expenses, payments);
+    const outstandingByExpense = new Map<string, number>();
+    for (const [expenseId, amounts] of summary.perExpense) {
+        if (amounts.kind === 'supplier_bill') outstandingByExpense.set(expenseId, amounts.outstanding);
+    }
+    return { summary, outstandingByExpense };
+}
+
+/** Adds paid_amount and outstanding_amount (from the shared expense math) to expense rows. Existing fields are untouched. */
+export async function withExpenseAmounts<T extends Record<string, any>>(expenses: T[]): Promise<Array<T & { paid_amount: number; outstanding_amount: number }>> {
+    const payments = await loadPaymentsForExpenses(expenses);
+    const { perExpense } = summarizeProjectExpenses(expenses, payments);
+    return expenses.map((row) => {
+        const amounts = perExpense.get(String(row.id));
+        return { ...row, paid_amount: amounts?.paid ?? 0, outstanding_amount: amounts?.outstanding ?? 0 };
+    });
+}
+
 export async function getOutstandingByExpenseId(
     companyId: string,
     projectId?: string | null,
 ): Promise<Map<string, number>> {
     const expenses = await listProjectExpensesForCompany(companyId, projectId ?? null);
-    const expenseIds = expenses.map((row) => row.id).filter(Boolean);
-    const outstanding = new Map<string, number>();
-    if (expenseIds.length === 0) return outstanding;
-
-    const { data: paymentRows, error: paymentsError } = await supabaseAdmin
-        .from('project_expense_payments')
-        .select('project_expense_id, amount, voided_at')
-        .in('project_expense_id', expenseIds);
-    if (paymentsError) throw paymentsError;
-
-    const paidByExpense = new Map<string, number>();
-    for (const payment of paymentRows ?? []) {
-        if (payment.voided_at) continue;
-        const expenseId = String(payment.project_expense_id ?? '');
-        if (!expenseId) continue;
-        paidByExpense.set(expenseId, (paidByExpense.get(expenseId) ?? 0) + Number(payment.amount ?? 0));
-    }
-
-    for (const expense of expenses) {
-        if (expense.status === 'void') continue;
-        const billAmount = Number(expense.bill_amount ?? 0);
-        const paidAmount = paidByExpense.get(expense.id) ?? 0;
-        outstanding.set(expense.id, Math.max(0, billAmount - paidAmount));
-    }
-
-    return outstanding;
+    return (await getProjectExpenseOutstanding(expenses)).outstandingByExpense;
 }
 
 // ─── Financial report helpers ─────────────────────────────────────────────────
@@ -182,45 +199,49 @@ export interface CompanyFinancialSource {
     investors: any[];
     customers: any[];
     expensePayments: any[];
+    /** Company overhead. null or absent = not available (migration 0052 not applied), which is not the same as none. */
+    companyExpenses?: CompanyOverheadRow[] | null;
+}
+
+/** Company overhead rows, or null when the company_expenses table does not exist yet. Any other error is thrown. */
+export async function loadCompanyOverheadRows(companyId: string): Promise<CompanyOverheadRow[] | null> {
+    try {
+        return await fetchAllRows((from, to) => supabaseAdmin
+            .from('company_expenses')
+            .select('id, amount, status, category, expense_date, paid_date', { count: 'exact' })
+            .eq('company_id', companyId)
+            .order('id', { ascending: true })
+            .range(from, to));
+    } catch (err: any) {
+        if (err?.code === '42P01' || err?.code === 'PGRST205') return null;
+        throw err;
+    }
 }
 
 /** One company-scoped read of the tables shared by the dashboard, monthly series, and v2 extras.
  *  Fetches only the columns each consumer actually needs to minimise wire payload. */
 export async function loadCompanyFinancialSource(companyId: string): Promise<CompanyFinancialSource> {
-    const [projects, invoices, expenses, receipts, allocations, investors, customers, expensePayments] = await Promise.all([
+    const readAll = (table: string, columns: string, filter?: (query: any) => any) =>
+        fetchAllRows((from, to) => {
+            let query: any = supabaseAdmin.from(table).select(columns, { count: 'exact' }).eq('company_id', companyId);
+            if (filter) query = filter(query);
+            return query.order('id', { ascending: true }).range(from, to);
+        });
+
+    // Every read pages to the exact row count and throws on error, so a total is never built from a partial list.
+    const [projects, invoices, expenses, receipts, allocations, investors, customers, expensePayments, companyExpenses] = await Promise.all([
         (await import('./projects.js')).listProjectsForCompany(companyId),
-        // Only the columns used by buildCompanyFinancialReport / buildMonthlySeriesFromSource
-        supabaseAdmin
-            .from('invoices')
-            .select('id, project_id, customer_id, status, grand_total, invoice_date, due_date, created_at')
-            .eq('company_id', companyId)
-            .then((r) => r.data ?? []),
-        supabaseAdmin
-            .from('project_expenses')
-            .select('id, project_id, status, bill_amount, bill_date, due_date, created_at')
-            .eq('company_id', companyId)
-            .then((r) => r.data ?? []),
-        supabaseAdmin
-            .from('project_receipts')
-            .select('id, project_id, customer_id, amount, received_date, voided_at, created_at')
-            .eq('company_id', companyId)
-            .then((r) => r.data ?? []),
-        supabaseAdmin
-            .from('payment_allocations')
-            .select('invoice_id, receipt_id, allocated_amount')
-            .eq('company_id', companyId)
-            .then((r) => r.data ?? []),
-        supabaseAdmin
-            .from('project_investor_contributions')
-            .select('id, project_id, amount, contribution_date, created_at')
-            .eq('company_id', companyId)
-            .then((r) => r.data ?? []),
-        supabaseAdmin.from('customers').select('id, name').eq('company_id', companyId).then((r) => r.data ?? []),
-        supabaseAdmin
-            .from('project_expense_payments')
-            .select('project_expense_id, amount, voided_at')
-            .eq('company_id', companyId)
-            .then((r) => r.data ?? []),
+        // Only the columns used by buildCompanyFinancialReport / buildMonthlySeriesFromSource.
+        // tax_amount is required: without it project revenue would silently include GST.
+        readAll('invoices', 'id, project_id, customer_id, status, grand_total, tax_amount, invoice_date, due_date, created_at'),
+        // expense_type is required: without it every supplier bill would be read as a direct expense (see projects/expenseMath.ts).
+        readAll('project_expenses', 'id, project_id, expense_type, status, bill_amount, bill_date, due_date, created_at'),
+        readAll('project_receipts', 'id, project_id, customer_id, amount, received_date, voided_at, created_at'),
+        readAll('payment_allocations', 'id, invoice_id, receipt_id, allocated_amount'),
+        readAll('project_investor_contributions', 'id, project_id, amount, contribution_date, created_at', (q) => q.is('voided_at', null)),
+        readAll('customers', 'id, name'),
+        readAll('project_expense_payments', 'id, project_expense_id, amount, payment_date, voided_at, created_at'),
+        loadCompanyOverheadRows(companyId),
     ]);
 
     return {
@@ -232,12 +253,149 @@ export async function loadCompanyFinancialSource(companyId: string): Promise<Com
         investors: investors ?? [],
         customers: customers ?? [],
         expensePayments: expensePayments ?? [],
+        companyExpenses,
     };
+}
+
+/**
+ * Receivables for one scope, on the same rules as buildCompanyFinancialReport:
+ * billed = issued invoices; applied = allocations to those invoices from any non-voided receipt;
+ * outstanding = per-invoice total less applied, never below zero; collected = non-voided receipts in scope;
+ * unapplied = what those receipts have not yet applied to any invoice (advances).
+ * netOutstanding = per customer, outstanding less that customer's unapplied advances, never below zero.
+ * An advance only offsets its own customer's invoices; one with no customer offsets nothing.
+ * Each payment is counted once: applied and unapplied split a receipt, they never overlap.
+ */
+export function summarizeReceivables(input: {
+    invoices: any[];
+    scopeReceipts: any[];
+    allReceipts: any[];
+    allocations: any[];
+}) {
+    const issued = (input.invoices ?? []).filter((inv: any) => String(inv.status ?? '').trim() === 'Issued');
+    const issuedIds = new Set(issued.map((inv: any) => String(inv.id)));
+    const validReceiptIds = new Set((input.allReceipts ?? []).filter((r: any) => !r.voided_at).map((r: any) => String(r.id)));
+
+    const appliedByInvoice = new Map<string, number>();
+    const appliedByReceipt = new Map<string, number>();
+    for (const allocation of input.allocations ?? []) {
+        const receiptId = String(allocation.receipt_id ?? '');
+        if (!validReceiptIds.has(receiptId)) continue;
+        const amount = toMoney(allocation.allocated_amount);
+        appliedByReceipt.set(receiptId, (appliedByReceipt.get(receiptId) ?? 0) + amount);
+        const invoiceId = String(allocation.invoice_id ?? '');
+        if (issuedIds.has(invoiceId)) appliedByInvoice.set(invoiceId, (appliedByInvoice.get(invoiceId) ?? 0) + amount);
+    }
+
+    const activeReceipts = (input.scopeReceipts ?? []).filter((r: any) => !r.voided_at);
+    const billed = issued.reduce((sum: number, inv: any) => sum + toMoney(inv.grand_total), 0);
+    const applied = Array.from(appliedByInvoice.values()).reduce((sum, value) => sum + value, 0);
+    const outstanding = issued.reduce(
+        (sum: number, inv: any) => sum + Math.max(0, toMoney(inv.grand_total) - (appliedByInvoice.get(String(inv.id)) ?? 0)),
+        0,
+    );
+    const collected = activeReceipts.reduce((sum: number, r: any) => sum + toMoney(r.amount), 0);
+    const unapplied = activeReceipts.reduce(
+        (sum: number, r: any) => sum + Math.max(0, toMoney(r.amount) - (appliedByReceipt.get(String(r.id)) ?? 0)),
+        0,
+    );
+
+    const outstandingByCustomer = new Map<string, number>();
+    for (const inv of issued) {
+        const due = Math.max(0, toMoney(inv.grand_total) - (appliedByInvoice.get(String(inv.id)) ?? 0));
+        if (due <= 0) continue;
+        const key = String(inv.customer_id ?? '');
+        outstandingByCustomer.set(key, (outstandingByCustomer.get(key) ?? 0) + due);
+    }
+    const unappliedByCustomer = new Map<string, number>();
+    for (const r of activeReceipts) {
+        const left = Math.max(0, toMoney(r.amount) - (appliedByReceipt.get(String(r.id)) ?? 0));
+        if (left <= 0 || !r.customer_id) continue;
+        const key = String(r.customer_id);
+        unappliedByCustomer.set(key, (unappliedByCustomer.get(key) ?? 0) + left);
+    }
+    let netOutstanding = 0;
+    for (const [customerId, due] of outstandingByCustomer) {
+        netOutstanding += Math.max(0, due - (customerId ? unappliedByCustomer.get(customerId) ?? 0 : 0));
+    }
+
+    return {
+        billed: formatMoneyNumber(billed),
+        applied: formatMoneyNumber(applied),
+        outstanding: formatMoneyNumber(outstanding),
+        collected: formatMoneyNumber(collected),
+        unapplied: formatMoneyNumber(unapplied),
+        netOutstanding: formatMoneyNumber(netOutstanding),
+        outstandingByCustomer,
+        unappliedByCustomer,
+    };
+}
+
+/** Receivables for one project: its invoices, its receipts, and every allocation touching either. */
+export async function loadProjectReceivables(companyId: string, projectId: string, projectReceipts: any[]) {
+    const invoices = await fetchAllRows((from, to) => supabaseAdmin
+        .from('invoices')
+        .select('id, customer_id, status, grand_total', { count: 'exact' })
+        .eq('company_id', companyId)
+        .eq('project_id', projectId)
+        .order('id', { ascending: true })
+        .range(from, to));
+
+    const invoiceIds = (invoices ?? []).map((row: any) => String(row.id));
+    const receiptIds = (projectReceipts ?? []).map((row: any) => String(row.id));
+    const fetchAllocations = async (column: 'invoice_id' | 'receipt_id', ids: string[]) => {
+        return fetchAllRowsForIds(ids, (idChunk, from, to) => supabaseAdmin
+            .from('payment_allocations')
+            .select('id, invoice_id, receipt_id, allocated_amount', { count: 'exact' })
+            .eq('company_id', companyId)
+            .in(column, idChunk)
+            .order('id', { ascending: true })
+            .range(from, to));
+    };
+    const [byInvoice, byReceipt] = await Promise.all([fetchAllocations('invoice_id', invoiceIds), fetchAllocations('receipt_id', receiptIds)]);
+    const allocations = Array.from(new Map([...byInvoice, ...byReceipt].map((row: any) => [String(row.id), row])).values());
+
+    // Receipts from outside the project (company-level ones) that paid its invoices: only their void state is needed.
+    const knownReceiptIds = new Set(receiptIds);
+    const otherReceiptIds = [...new Set(allocations.map((row: any) => String(row.receipt_id)).filter((id) => !knownReceiptIds.has(id)))];
+    let otherReceipts: any[] = [];
+    if (otherReceiptIds.length > 0) {
+        otherReceipts = await fetchAllRowsForIds(otherReceiptIds, (idChunk, from, to) => supabaseAdmin
+            .from('project_receipts')
+            .select('id, voided_at', { count: 'exact' })
+            .eq('company_id', companyId)
+            .in('id', idChunk)
+            .order('id', { ascending: true })
+            .range(from, to));
+    }
+
+    return summarizeReceivables({
+        invoices: invoices ?? [],
+        scopeReceipts: projectReceipts ?? [],
+        allReceipts: [...(projectReceipts ?? []), ...otherReceipts],
+        allocations,
+    });
 }
 
 export async function getCompanyFinancialReport(companyId: string, projectId?: string | null) {
     const source = await loadCompanyFinancialSource(companyId);
     return buildCompanyFinancialReport(source, projectId);
+}
+
+/**
+ * Company result after overhead for a date range, on the same rows as buildCompanyFinancialReport's all-projects view.
+ * Company-wide only: never call it for one project.
+ */
+export function buildCompanyResultFromSource(source: CompanyFinancialSource, from?: Date | null, to?: Date | null) {
+    const projectIds = new Set((source.projects ?? []).map((p: any) => p.id));
+    const inScope = (row: any) => !row.project_id || projectIds.has(row.project_id);
+    return buildCompanyResult({
+        invoices: (source.invoices ?? []).filter(inScope),
+        receipts: (source.receipts ?? []).filter(inScope),
+        expenses: (source.expenses ?? []).filter(inScope),
+        expensePayments: source.expensePayments ?? [],
+        companyExpenses: source.companyExpenses ?? null,
+    }, from || to ? (date) => inDateRange(date, from, to) : undefined);
 }
 
 export function buildCompanyFinancialReport(source: CompanyFinancialSource, projectId?: string | null) {
@@ -267,7 +425,9 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
 
     const issuedInvoices = invoiceRows.filter((inv: any) => String(inv.status ?? '').trim() === 'Issued');
     const issuedInvoiceIds = new Set(issuedInvoices.map((inv: any) => inv.id));
-    const validReceiptIds = new Set(receiptRows.filter((r: any) => !r.voided_at).map((r: any) => r.id));
+    // A payment counts against an in-scope invoice whatever the receipt's own scope: a company-level receipt
+    // applied to a project invoice still pays that invoice. Only voided receipts are left out.
+    const validReceiptIds = new Set((receipts ?? []).filter((r: any) => !r.voided_at).map((r: any) => r.id));
     const paidAllocations = (allocations ?? []).filter((a: any) =>
         issuedInvoiceIds.has(a.invoice_id) && validReceiptIds.has(a.receipt_id)
     );
@@ -292,27 +452,17 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
     }, 0);
 
     const collectionEfficiency = totalBilled > 0 ? (totalCollected / totalBilled) * 100 : 0;
-    const expenseIdsInScope = new Set(expenseRows.map((e: any) => String(e.id ?? '')).filter(Boolean));
+    // Paid, outstanding and cash out come from one shared calculation (projects/expenseMath.ts):
+    // supplier bills from non-voided payments, direct expenses all-or-nothing. Void expenses count for nothing.
+    const expenseSummary = summarizeProjectExpenses(expenseRows, expensePayments);
+    const supplierOutstanding = expenseSummary.supplierOutstanding;
+    // netCashFlow keeps its exact historic meaning: collections minus every non-voided payment on an expense in scope
+    // (void expenses included, whatever the type). The corrected figure, which also deducts paid direct expenses and
+    // ignores void bills, is projectNetCashFlow.
+    const netCashFlow = totalCollected - sumActivePaymentsOnExpenses(expenseRows, expensePayments);
+    const projectNetCashFlow = totalCollected - expenseSummary.projectCashOut;
 
-    // Actual expense cash outflow must come from valid payment entries, not bill amounts.
-    const paidByExpense = new Map<string, number>();
-    for (const payment of expensePayments ?? []) {
-        if (payment.voided_at) continue;
-        const expId = String(payment.project_expense_id ?? '');
-        if (!expId || !expenseIdsInScope.has(expId)) continue;
-        paidByExpense.set(expId, (paidByExpense.get(expId) ?? 0) + toMoney(payment.amount));
-    }
-    const totalExpensePayments = Array.from(paidByExpense.values()).reduce((sum, value) => sum + value, 0);
-    const netCashFlow = totalCollected - totalExpensePayments;
-
-    // ── Supplier outstanding: bill_amount minus actual (non-voided) payments ──
-    const supplierOutstanding = expenseRows
-        .filter((e: any) => (e.status ?? 'void') !== 'void')
-        .reduce((sum: number, e: any) => {
-            const bill = toMoney(e.bill_amount);
-            const paid = paidByExpense.get(e.id) ?? 0;
-            return sum + Math.max(0, bill - paid);
-        }, 0);
+    const receivables = summarizeReceivables({ invoices: invoiceRows, scopeReceipts: receiptRows, allReceipts: receipts ?? [], allocations: allocations ?? [] });
 
     const defaulters = Array.from(
         issuedInvoices
@@ -338,8 +488,18 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
             }, new Map())
             .values(),
     )
-        .map((row: any) => ({ ...row, outstanding: formatMoneyNumber(row.outstanding) }))
-        .sort((a: any, b: any) => b.outstanding - a.outstanding);
+        // outstanding stays the gross invoice balance; a customer whose advances cover it is not a defaulter.
+        .map((row: any) => {
+            const unappliedAdvances = row.customerId === 'unknown' ? 0 : receivables.unappliedByCustomer.get(String(row.customerId)) ?? 0;
+            return {
+                ...row,
+                outstanding: formatMoneyNumber(row.outstanding),
+                unappliedAdvances: formatMoneyNumber(unappliedAdvances),
+                netOutstanding: formatMoneyNumber(Math.max(0, row.outstanding - unappliedAdvances)),
+            };
+        })
+        .filter((row: any) => row.netOutstanding > 0)
+        .sort((a: any, b: any) => b.netOutstanding - a.netOutstanding);
 
     const projectSummaries = scopedProjects.map((project: any) => {
         const pInvoices = issuedInvoices.filter((inv: any) => inv.project_id === project.id);
@@ -349,11 +509,18 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
         const billed = pInvoices.reduce((s: number, inv: any) => s + toMoney(inv.grand_total), 0);
         const collected = pReceipts.reduce((s: number, r: any) => s + toMoney(r.amount), 0);
         const exps = pExpenses.reduce((s: number, e: any) => s + toMoney(e.bill_amount), 0);
-        const paidExpenses = pExpenses.reduce((s: number, e: any) => s + (paidByExpense.get(e.id) ?? 0), 0);
+        const projectExpenseSummary = summarizeProjectExpenses(pExpenses, expensePayments);
         const outstanding = pInvoices.reduce((s: number, inv: any) => {
             const paid = allocatedByInvoice.get(inv.id) ?? 0;
             return s + Math.max(0, toMoney(inv.grand_total) - paid);
         }, 0);
+
+        const projectReceivables = summarizeReceivables({
+            invoices: pInvoices,
+            scopeReceipts: pReceipts,
+            allReceipts: receipts ?? [],
+            allocations: allocations ?? [],
+        });
 
         const projectBudget = toMoney(project.budget_amount);
         const budgetUtilization = projectBudget > 0 ? formatMoneyNumber((exps / projectBudget) * 100) : null;
@@ -370,8 +537,11 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
             billed: formatMoneyNumber(billed),
             collected: formatMoneyNumber(collected),
             outstanding: formatMoneyNumber(outstanding),
+            unappliedAdvances: projectReceivables.unapplied,
+            netOutstanding: projectReceivables.netOutstanding,
             expenses: formatMoneyNumber(exps),
-            netCashFlow: formatMoneyNumber(collected - paidExpenses),
+            netCashFlow: formatMoneyNumber(collected - sumActivePaymentsOnExpenses(pExpenses, expensePayments)),
+            projectNetCashFlow: formatMoneyNumber(collected - projectExpenseSummary.projectCashOut),
             budgetUtilization,
         };
     });
@@ -409,18 +579,33 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
         totalBilled: formatMoneyNumber(totalBilled),
         totalCollected: formatMoneyNumber(totalCollected),
         totalOutstanding: formatMoneyNumber(totalOutstanding),
+        totalUnappliedAdvances: receivables.unapplied,
+        netOutstanding: receivables.netOutstanding,
         totalExpenses: formatMoneyNumber(totalExpenses),
         totalCost: formatMoneyNumber(totalExpenses),
         totalCollections: formatMoneyNumber(totalCollected),
         supplierOutstanding: formatMoneyNumber(supplierOutstanding),
+        unpaidDirectExpenses: formatMoneyNumber(expenseSummary.unpaidDirectExpenses),
+        totalProjectExpenseOutstanding: formatMoneyNumber(expenseSummary.totalProjectExpenseOutstanding),
+        directExpensesPaid: formatMoneyNumber(expenseSummary.directExpensesPaid),
+        projectCashOut: formatMoneyNumber(expenseSummary.projectCashOut),
         netCashFlow: formatMoneyNumber(netCashFlow),
+        projectNetCashFlow: formatMoneyNumber(projectNetCashFlow),
         collectionEfficiency: formatMoneyNumber(collectionEfficiency),
         defaulters,
         projectSummaries,
         projectsCount: scopedProjects.length,
         activeProjects: scopedProjects.filter((p: any) => p.status === 'in_progress').length,
         projectsAtRisk: projectsAtRiskSet.size,
+        // Company overhead figures exist only in the all-projects view; a project report never carries them.
+        ...(projectId ? {} : companyOverheadFields(source)),
     };
+}
+
+function companyOverheadFields(source: CompanyFinancialSource) {
+    // projectNetCashFlow is already on the report; the rest is additive.
+    const { projectNetCashFlow: _reported, ...fields } = buildCompanyResultFromSource(source);
+    return fields;
 }
 
 export function buildMonthlySeriesFromSource(source: CompanyFinancialSource, projectId?: string | null) {
@@ -431,11 +616,19 @@ export function buildMonthlySeriesFromSource(source: CompanyFinancialSource, pro
     const invoices = (source.invoices ?? []).filter((inv: any) => isInScope(inv.project_id));
     const expenses = (source.expenses ?? []).filter((exp: any) => isInScope(exp.project_id));
     const receipts = (source.receipts ?? []).filter((rec: any) => isInScope(rec.project_id));
+    const payments = paymentsForExpenses(source.expensePayments, expenses);
 
-    return monthlySeriesFromRows(invoices, expenses, receipts);
+    const series = monthlySeriesFromRows(invoices, expenses, receipts, payments, projectCashOutRows(expenses, source.expensePayments));
+    return projectId ? series : addCompanyResultToSeries(series, 'month', monthKeyFromDate, invoices, source.companyExpenses ?? null);
 }
 
-function monthlySeriesFromRows(invoices: any[], expenses: any[], receipts: any[]) {
+// Cash that actually left: non-voided supplier payments on the expenses in scope.
+function paymentsForExpenses(expensePayments: any[] | undefined, expenses: any[]) {
+    const expenseIds = new Set(expenses.filter((e: any) => (e.status ?? 'void') !== 'void').map((e: any) => String(e.id)));
+    return (expensePayments ?? []).filter((p: any) => !p.voided_at && expenseIds.has(String(p.project_expense_id ?? '')));
+}
+
+function monthlySeriesFromRows(invoices: any[], expenses: any[], receipts: any[], payments: any[], cashOut: Array<{ amount: number; date: string | null }>) {
 
     const monthMap = new Map<string, any>();
     for (const inv of invoices.filter((r: any) => String(r.status ?? '').trim() === 'Issued')) {
@@ -455,8 +648,24 @@ function monthlySeriesFromRows(invoices: any[], expenses: any[], receipts: any[]
     for (const exp of expenses.filter((r: any) => (r.status ?? 'void') !== 'void')) {
         const key = monthKeyFromDate(exp.bill_date ?? exp.created_at);
         if (!key) continue;
-        const cur = monthMap.get(key) ?? { month: key, billed: 0, collected: 0, expenses: 0, netCashFlow: 0 };
+        const cur = monthMap.get(key) ?? { month: key, billed: 0, collected: 0, expenses: 0, paid: 0, netCashFlow: 0 };
         cur.expenses += toMoney(exp.bill_amount);
+        monthMap.set(key, cur);
+    }
+    for (const payment of payments) {
+        const key = monthKeyFromDate(payment.payment_date ?? payment.created_at);
+        if (!key) continue;
+        const cur = monthMap.get(key) ?? { month: key, billed: 0, collected: 0, expenses: 0, paid: 0, netCashFlow: 0 };
+        cur.paid = (cur.paid ?? 0) + toMoney(payment.amount);
+        monthMap.set(key, cur);
+    }
+
+    // Project cash out: each supplier payment on its payment date, each paid direct expense once on its bill date.
+    for (const row of cashOut) {
+        const key = monthKeyFromDate(row.date);
+        if (!key) continue;
+        const cur = monthMap.get(key) ?? { month: key, billed: 0, collected: 0, expenses: 0, paid: 0, netCashFlow: 0 };
+        cur.projectPaid = (cur.projectPaid ?? 0) + toMoney(row.amount);
         monthMap.set(key, cur);
     }
 
@@ -466,7 +675,10 @@ function monthlySeriesFromRows(invoices: any[], expenses: any[], receipts: any[]
             billed: formatMoneyNumber(entry.billed),
             collected: formatMoneyNumber(entry.collected),
             expenses: formatMoneyNumber(entry.expenses),
-            netCashFlow: formatMoneyNumber(entry.collected - entry.expenses),
+            paid: formatMoneyNumber(entry.paid ?? 0),
+            netCashFlow: formatMoneyNumber(entry.collected - (entry.paid ?? 0)),
+            projectPaid: formatMoneyNumber(entry.projectPaid ?? 0),
+            projectNetCashFlow: formatMoneyNumber(entry.collected - (entry.projectPaid ?? 0)),
         }))
         .sort((a: any, b: any) => a.month.localeCompare(b.month));
 }
@@ -483,6 +695,8 @@ export async function getCompanyFinancialMonthlySeries(companyId: string, projec
             totalExpenses: report.totalExpenses,
             totalOutstanding: report.totalOutstanding,
             netCashFlow: report.netCashFlow,
+            projectNetCashFlow: report.projectNetCashFlow,
+            ...(projectId ? {} : companyOverheadFields(source)),
         },
         monthly,
     };
@@ -493,7 +707,6 @@ export async function getCompanyFinancialYearlySeries(companyId: string, project
     const invoices = source.invoices ?? [];
     const expenses = source.expenses ?? [];
     const receipts = source.receipts ?? [];
-    const investorContributions = source.investors ?? [];
 
     const filteredInvoices = invoices.filter((r: any) => {
         const inScope = projectId
@@ -511,10 +724,7 @@ export async function getCompanyFinancialYearlySeries(companyId: string, project
             : true;
         return inScope && (r.status ?? 'void') !== 'void';
     });
-    const filteredContributions = investorContributions.filter((r: any) => {
-        if (projectId) return r.project_id === projectId || (!r.project_id && projectId === 'company-wide');
-        return true;
-    });
+    const filteredPayments = paymentsForExpenses(source.expensePayments, filteredExpenses);
 
     const yearMap = new Map<string, any>();
     for (const inv of filteredInvoices) {
@@ -538,23 +748,35 @@ export async function getCompanyFinancialYearlySeries(companyId: string, project
         cur.expenses += toMoney(exp.bill_amount);
         yearMap.set(key, cur);
     }
-    for (const contribution of filteredContributions) {
-        const key = yearKeyFromDate(contribution.contribution_date ?? contribution.created_at);
+    for (const payment of filteredPayments) {
+        const key = yearKeyFromDate(payment.payment_date ?? payment.created_at);
         if (!key) continue;
-        const cur = yearMap.get(key) ?? { year: key, billed: 0, collected: 0, expenses: 0, netCashFlow: 0 };
-        cur.netCashFlow += toMoney(contribution.amount);
+        const cur = yearMap.get(key) ?? { year: key, billed: 0, collected: 0, expenses: 0, paid: 0, netCashFlow: 0 };
+        cur.paid = (cur.paid ?? 0) + toMoney(payment.amount);
         yearMap.set(key, cur);
     }
 
-    return Array.from(yearMap.values())
+    for (const row of projectCashOutRows(filteredExpenses, source.expensePayments)) {
+        const key = yearKeyFromDate(row.date);
+        if (!key) continue;
+        const cur = yearMap.get(key) ?? { year: key, billed: 0, collected: 0, expenses: 0, paid: 0, netCashFlow: 0 };
+        cur.projectPaid = (cur.projectPaid ?? 0) + toMoney(row.amount);
+        yearMap.set(key, cur);
+    }
+
+    const series = Array.from(yearMap.values())
         .map((entry: any) => ({
             year: entry.year,
             billed: formatMoneyNumber(entry.billed),
             collected: formatMoneyNumber(entry.collected),
             expenses: formatMoneyNumber(entry.expenses),
-            netCashFlow: formatMoneyNumber(entry.collected + entry.netCashFlow - entry.expenses),
+            paid: formatMoneyNumber(entry.paid ?? 0),
+            netCashFlow: formatMoneyNumber(entry.collected - (entry.paid ?? 0)),
+            projectPaid: formatMoneyNumber(entry.projectPaid ?? 0),
+            projectNetCashFlow: formatMoneyNumber(entry.collected - (entry.projectPaid ?? 0)),
         }))
         .sort((a: any, b: any) => a.year.localeCompare(b.year));
+    return projectId ? series : addCompanyResultToSeries(series, 'year', yearKeyFromDate, filteredInvoices, source.companyExpenses ?? null);
 }
 
 // ─── Quotation helpers (used by both quotations and flatBilling routes) ───────

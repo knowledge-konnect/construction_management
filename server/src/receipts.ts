@@ -1,6 +1,10 @@
 import { supabaseAdmin } from './auth.js';
+import { fetchAllRows, fetchAllRowsForIds } from './fetchAll.js';
+import { conflictFromDb, voidAuditFields, type VoidActor } from './dbConflict.js';
+import { assertCustomerMatchesProject } from './customerProjectMatch.js';
 import { pageBounds, type PageRequest } from './pagination.js';
 import { mapReceiptAllocationResult } from './receiptAllocationResult.js';
+import { allocateDocumentNumber } from './sequence.js';
 
 export type ReceiptPaymentMethod = 'cash' | 'upi' | 'bank_transfer' | 'cheque' | 'other';
 export type ReceiptVisibility = 'internal' | 'published';
@@ -36,19 +40,29 @@ function normalizeProjectId(value: unknown): string | null {
     return trimmed.length > 0 ? trimmed : null;
 }
 
-async function ensureProjectBelongsToCompany(companyId: string, projectId: string | null): Promise<void> {
+async function ensureProjectBelongsToCompany(
+    companyId: string,
+    projectId: string | null,
+    options: { keepDeletedProjectId?: string | null } = {},
+): Promise<void> {
     if (!projectId) return;
 
-    const { data, error } = await supabaseAdmin
+    const { data: project, error } = await supabaseAdmin
         .from('projects')
-        .select('id')
+        .select('id, deleted_at')
         .eq('id', projectId)
         .eq('company_id', companyId)
         .maybeSingle();
 
     if (error) throw error;
-    if (!data) {
+    if (!project) {
         const err: any = new Error('Selected project is not valid for this company.');
+        err.statusCode = 400;
+        throw err;
+    }
+    // A deleted project cannot take new invoices or receipts; a record already on it may still be edited.
+    if (project.deleted_at && project.id !== options.keepDeletedProjectId) {
+        const err: any = new Error('This project has been deleted. Choose an active project.');
         err.statusCode = 400;
         throw err;
     }
@@ -103,18 +117,15 @@ async function getReceiptAllocatedAmount(receiptId: string): Promise<number> {
 /** Allocated totals for many receipts in a few queries (replaces one query per receipt). */
 async function getReceiptAllocatedAmounts(receiptIds: string[]): Promise<Map<string, number>> {
     const totals = new Map<string, number>();
-    const CHUNK = 200;
-    for (let i = 0; i < receiptIds.length; i += CHUNK) {
-        const chunk = receiptIds.slice(i, i + CHUNK);
-        const { data, error } = await supabaseAdmin
-            .from('payment_allocations')
-            .select('receipt_id, allocated_amount')
-            .in('receipt_id', chunk);
-        if (error) throw error;
-        for (const row of data ?? []) {
-            const key = String(row.receipt_id);
-            totals.set(key, (totals.get(key) ?? 0) + parseNumber(row?.allocated_amount ?? 0, 0));
-        }
+    const rows = await fetchAllRowsForIds(receiptIds, (idChunk, from, to) => supabaseAdmin
+        .from('payment_allocations')
+        .select('id, receipt_id, allocated_amount', { count: 'exact' })
+        .in('receipt_id', idChunk)
+        .order('id', { ascending: true })
+        .range(from, to));
+    for (const row of rows) {
+        const key = String(row.receipt_id);
+        totals.set(key, (totals.get(key) ?? 0) + parseNumber(row?.allocated_amount ?? 0, 0));
     }
     return totals;
 }
@@ -191,33 +202,38 @@ export async function listReceiptsForCompany(
     filters: { projectId?: string | null; customerId?: string | null } = {},
     paging?: PageRequest | null,
 ) {
-    let query = supabaseAdmin
-        .from('project_receipts')
-        .select('*', paging ? { count: 'exact' } : undefined)
-        .eq('company_id', companyId)
-        .order('received_date', { ascending: false })
-        .order('id', { ascending: true });
+    const buildQuery = () => {
+        let query = supabaseAdmin
+            .from('project_receipts')
+            .select('*', { count: 'exact' })
+            .eq('company_id', companyId)
+            .order('received_date', { ascending: false })
+            .order('id', { ascending: true });
 
-    if (filters.projectId) {
-        query = query.eq('project_id', filters.projectId);
-    } else if (filters.projectId === null) {
-        query = query.is('project_id', null);
-    }
+        if (filters.projectId) {
+            query = query.eq('project_id', filters.projectId);
+        } else if (filters.projectId === null) {
+            query = query.is('project_id', null);
+        }
 
-    if (filters.customerId) {
-        query = query.eq('customer_id', filters.customerId);
-    }
+        if (filters.customerId) {
+            query = query.eq('customer_id', filters.customerId);
+        }
+        return query;
+    };
 
+    let rows: any[];
     if (paging) {
         const { from, to } = pageBounds(paging);
-        query = query.range(from, to);
+        const { data, error, count } = await buildQuery().range(from, to);
+        if (error) throw error;
+        paging.total = count ?? 0;
+        rows = data ?? [];
+    } else {
+        // No page asked for: read every receipt, never a silently capped first response.
+        rows = await fetchAllRows((from, to) => buildQuery().range(from, to));
     }
 
-    const { data, error, count } = await query;
-    if (error) throw error;
-    if (paging) paging.total = count ?? 0;
-
-    const rows = data ?? [];
     const [relationsById, allocatedById] = await Promise.all([
         getReceiptRelations(rows),
         getReceiptAllocatedAmounts(rows.map((row: any) => String(row.id))),
@@ -264,7 +280,7 @@ function buildReceiptPayload(companyId: string, payload: any, userId: string) {
         company_id: companyId,
         project_id: projectId,
         customer_id: customerId,
-        receipt_number: receiptNumber || `RCPT-${Date.now()}`,
+        receipt_number: receiptNumber,
         amount: roundCurrency(Math.max(0, amount)),
         received_date: payload?.receivedDate ?? payload?.received_date ?? null,
         payment_method_id: payload?.paymentMethodId ?? payload?.payment_method_id ?? null,
@@ -288,8 +304,14 @@ async function validateReceiptPayload(companyId: string, payload: any, isUpdate 
     const customerId = typeof payload?.customerId === 'string' ? payload.customerId.trim() || null : (payload?.customer_id ?? null);
     const paymentMethodId = payload?.paymentMethodId ?? payload?.payment_method_id ?? null;
 
+    if (!customerId && !isUpdate) {
+        const err: any = new Error('Customer is required.');
+        err.statusCode = 400;
+        throw err;
+    }
     await ensureProjectBelongsToCompany(companyId, projectId);
     await ensureCustomerBelongsToCompany(companyId, customerId);
+    await assertCustomerMatchesProject(companyId, projectId, customerId);
     await ensurePaymentMethodAllowed(companyId, paymentMethodId);
 
     const receiptNumber = String(payload?.receiptNumber ?? payload?.receipt_number ?? '').trim();
@@ -333,6 +355,9 @@ export async function createReceiptForCompany(companyId: string, payload: any, u
     await validateReceiptPayload(companyId, record, false);
 
     const insertPayload = buildReceiptPayload(companyId, record, userId);
+    if (!insertPayload.receipt_number) {
+        insertPayload.receipt_number = await allocateDocumentNumber(companyId, 'Receipt');
+    }
     const { data, error } = await supabaseAdmin
         .from('project_receipts')
         .insert(insertPayload)
@@ -361,6 +386,11 @@ export async function updateReceiptRow(id: string, companyId: string, payload: a
         throw err;
     }
 
+    if (existing.voidedAt) {
+        const err: any = new Error('This receipt has been voided and can no longer be changed.');
+        err.statusCode = 409;
+        throw err;
+    }
     if (existing.allocatedAmount > 0) {
         const err: any = new Error('Receipts with payment allocations are read-only and cannot be edited or deleted.');
         err.statusCode = 400;
@@ -368,8 +398,19 @@ export async function updateReceiptRow(id: string, companyId: string, payload: a
     }
 
     const updates: Record<string, unknown> = {};
-    if (payload?.amount !== undefined) updates.amount = roundCurrency(Math.max(0, parseNumber(payload.amount, 0)));
-    if (payload?.receiptNumber !== undefined || payload?.receipt_number !== undefined) updates.receipt_number = String(payload.receiptNumber ?? payload.receipt_number ?? '').trim() || `RCPT-${Date.now()}`;
+    if (payload?.amount !== undefined) {
+        const amount = roundCurrency(parseNumber(payload.amount, 0));
+        if (!(amount > 0)) {
+            const err: any = new Error('Receipt amount must be greater than zero.');
+            err.statusCode = 400;
+            throw err;
+        }
+        updates.amount = amount;
+    }
+    if (payload?.receiptNumber !== undefined || payload?.receipt_number !== undefined) {
+        const typedNumber = String(payload.receiptNumber ?? payload.receipt_number ?? '').trim();
+        if (typedNumber) updates.receipt_number = typedNumber;
+    }
     if (payload?.customerId !== undefined || payload?.customer_id !== undefined) updates.customer_id = payload.customerId ?? payload.customer_id ?? null;
     if (payload?.projectId !== undefined || payload?.project_id !== undefined) updates.project_id = normalizeProjectId(payload.projectId ?? payload.project_id ?? null);
     if (payload?.receivedDate !== undefined || payload?.received_date !== undefined) updates.received_date = payload.receivedDate ?? payload.received_date ?? null;
@@ -380,10 +421,22 @@ export async function updateReceiptRow(id: string, companyId: string, payload: a
     if (payload?.visibilityStatus !== undefined || payload?.visibility_status !== undefined) updates.visibility_status = normalizeReceiptVisibility(payload.visibilityStatus ?? payload.visibility_status ?? 'internal');
 
     if (updates.project_id !== undefined) {
-        await ensureProjectBelongsToCompany(companyId, updates.project_id as string | null);
+        await ensureProjectBelongsToCompany(companyId, updates.project_id as string | null, { keepDeletedProjectId: existing.projectId ?? null });
     }
     if (updates.customer_id !== undefined) {
+        if (!updates.customer_id) {
+            const err: any = new Error('Customer is required.');
+            err.statusCode = 400;
+            throw err;
+        }
         await ensureCustomerBelongsToCompany(companyId, updates.customer_id as string | null);
+    }
+    if (updates.customer_id !== undefined || updates.project_id !== undefined) {
+        await assertCustomerMatchesProject(
+            companyId,
+            (updates.project_id !== undefined ? updates.project_id : existing.projectId) as string | null,
+            (updates.customer_id !== undefined ? updates.customer_id : existing.customerId) as string | null,
+        );
     }
     if (updates.payment_method_id !== undefined) {
         await ensurePaymentMethodAllowed(companyId, updates.payment_method_id as string | null);
@@ -396,7 +449,7 @@ export async function updateReceiptRow(id: string, companyId: string, payload: a
         .select('*')
         .single();
 
-    if (error) throw error;
+    if (error) throw conflictFromDb(error);
     const allocatedAmount = await getReceiptAllocatedAmount(id);
     const relations = await getReceiptRelations([data]);
     return {
@@ -406,7 +459,7 @@ export async function updateReceiptRow(id: string, companyId: string, payload: a
     };
 }
 
-export async function deleteReceiptRow(id: string, companyId: string) {
+export async function deleteReceiptRow(id: string, companyId: string, actor?: VoidActor) {
     const existing = await getReceiptRowById(id);
     if (!existing) {
         const err: any = new Error('Receipt not found.');
@@ -416,6 +469,11 @@ export async function deleteReceiptRow(id: string, companyId: string) {
     if (existing.companyId !== companyId) {
         const err: any = new Error('This receipt belongs to a different company.');
         err.statusCode = 403;
+        throw err;
+    }
+    if (existing.voidedAt) {
+        const err: any = new Error('This receipt has been voided and can no longer be changed.');
+        err.statusCode = 409;
         throw err;
     }
     if (existing.allocatedAmount > 0) {
@@ -429,11 +487,56 @@ export async function deleteReceiptRow(id: string, companyId: string) {
     // The record is excluded from all financial totals via WHERE voided_at IS NULL filters.
     const { error } = await supabaseAdmin
         .from('project_receipts')
-        .update({ voided_at: new Date().toISOString() })
-        .eq('id', id);
+        .update({ voided_at: new Date().toISOString(), ...voidAuditFields(actor) })
+        .eq('id', id)
+        .eq('company_id', companyId);
 
-    if (error) throw error;
+    if (error) throw conflictFromDb(error);
     return { ok: true };
+}
+
+export async function removeReceiptAllocation(receiptId: string, allocationId: string, companyId: string, actor: VoidActor) {
+    if (!actor.reason) {
+        const err: any = new Error('A reason is required to remove a payment allocation.');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const { data: allocation, error: lookupError } = await supabaseAdmin
+        .from('payment_allocations')
+        .select('id')
+        .eq('id', allocationId)
+        .eq('receipt_id', receiptId)
+        .eq('company_id', companyId)
+        .maybeSingle();
+    if (lookupError) throw lookupError;
+    if (!allocation) {
+        const err: any = new Error('Payment allocation not found for this receipt.');
+        err.statusCode = 404;
+        throw err;
+    }
+
+    const { data, error } = await supabaseAdmin.rpc('remove_receipt_allocation', {
+        p_company_id: companyId,
+        p_allocation_id: allocationId,
+        p_user_id: actor.userId ?? null,
+        p_reason: actor.reason,
+    });
+    if (error) {
+        const err: any = new Error(typeof error.message === 'string' ? error.message : 'Failed to remove payment allocation.');
+        err.statusCode = error.code === 'P0002' ? 404 : error.code === '22023' ? 400 : error.code === 'P0001' ? 409 : 500;
+        throw err;
+    }
+
+    const result = data ?? {};
+    return {
+        allocationId: result.allocationId ?? allocationId,
+        receiptId: result.receiptId ?? receiptId,
+        invoiceId: result.invoiceId ?? null,
+        removedAmount: roundCurrency(Number(result.removedAmount ?? 0)),
+        receiptRemainingAfter: roundCurrency(Number(result.receiptRemainingAfter ?? 0)),
+        invoiceOutstandingAfter: roundCurrency(Number(result.invoiceOutstandingAfter ?? 0)),
+    };
 }
 
 export async function listPaymentAllocationsForReceipt(receiptId: string, companyId?: string | null) {
@@ -493,6 +596,13 @@ export async function createReceiptAllocationForInvoice(receiptId: string, invoi
         throw err;
     }
 
+    // A receipt with no customer could otherwise be applied to any customer's invoice.
+    if (!receipt.customerId) {
+        const err: any = new Error('Add the customer to this receipt before applying it to an invoice.');
+        err.statusCode = 400;
+        throw err;
+    }
+
     const desiredAmount = Math.max(0, parseNumber(requestedAmount, 0));
     if (desiredAmount <= 0) {
         const err: any = new Error('Allocation amount must be greater than zero.');
@@ -538,20 +648,23 @@ async function getReceiptRelations(rows: any[]): Promise<Map<string, { project?:
     const projectIds = [...new Set(rows.map((row) => row.project_id).filter((id): id is string => typeof id === 'string' && id.length > 0))];
     const customerIds = [...new Set(rows.map((row) => row.customer_id).filter((id): id is string => typeof id === 'string' && id.length > 0))];
 
-    const [projectsResult, customersResult] = await Promise.all([
-        projectIds.length > 0
-            ? supabaseAdmin.from('projects').select('id, name, project_number, company_id').in('id', projectIds)
-            : Promise.resolve({ data: [] as any[], error: null }),
-        customerIds.length > 0
-            ? supabaseAdmin.from('customers').select('id, name, mobile, email').in('id', customerIds)
-            : Promise.resolve({ data: [] as any[], error: null }),
+    const [projectRows, customerRows] = await Promise.all([
+        fetchAllRowsForIds(projectIds, (idChunk, from, to) => supabaseAdmin
+            .from('projects')
+            .select('id, name, project_number, company_id', { count: 'exact' })
+            .in('id', idChunk)
+            .order('id', { ascending: true })
+            .range(from, to)),
+        fetchAllRowsForIds(customerIds, (idChunk, from, to) => supabaseAdmin
+            .from('customers')
+            .select('id, name, mobile, email', { count: 'exact' })
+            .in('id', idChunk)
+            .order('id', { ascending: true })
+            .range(from, to)),
     ]);
 
-    if (projectsResult.error) throw projectsResult.error;
-    if (customersResult.error) throw customersResult.error;
-
-    const projectsById = new Map((projectsResult.data ?? []).map((row: any) => [row.id, row]));
-    const customersById = new Map((customersResult.data ?? []).map((row: any) => [row.id, row]));
+    const projectsById = new Map(projectRows.map((row: any) => [row.id, row]));
+    const customersById = new Map(customerRows.map((row: any) => [row.id, row]));
     const relations = new Map<string, { project?: any | null; customer?: any | null }>();
 
     for (const row of rows) {

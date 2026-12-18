@@ -13,7 +13,8 @@
  * person's cached drafts never leak into another person's session on a
  * shared browser.
  */
-import { defaultQuestionnaire } from '@/lib/defaults';
+import { parseDocumentRow } from '@/lib/quotationMapper';
+import { calcValidUntil } from '@/lib/utils';
 import type { Quotation, Term } from '@/lib/models';
 import { quotationRepo } from '@/lib/storage';
 import { apiDelete, apiGet, apiPost } from '@/services/apiClient';
@@ -23,11 +24,6 @@ function currentStorageScope(companyId: string) {
     return { userId: getCurrentUserIdFromToken() ?? 'anonymous', companyId };
 }
 
-function parseNumber(value: unknown): number {
-    if (typeof value === 'number') return value;
-    if (typeof value === 'string') return Number(value) || 0;
-    return 0;
-}
 
 function parseTerms(value: unknown): Term[] {
     if (!value) return [];
@@ -74,145 +70,6 @@ function mapStatusToDb(status: Quotation['status']): string {
     }
 }
 
-function mapStatusFromDb(status: string): Quotation['status'] {
-    switch (status) {
-        case 'Draft':
-            return 'DRAFT';
-        case 'Generated':
-            return 'GENERATED';
-        case 'Sent':
-            return 'SENT';
-        case 'Accepted':
-            return 'ACCEPTED';
-        case 'Rejected':
-            return 'REJECTED';
-        case 'Expired':
-            return 'EXPIRED';
-        default:
-            return 'DRAFT';
-    }
-}
-
-function parseDocumentRow(row: any): Quotation | null {
-    if (!row) return null;
-
-    const customerData = row.customers ?? null;
-    const customer = {
-        name: customerData?.name ?? '',
-        mobile: customerData?.mobile ?? '',
-        email: customerData?.email ?? '',
-        address: customerData?.address ?? '',
-        city: customerData?.city ?? '',
-        state: customerData?.state ?? '',
-        pincode: customerData?.pincode ?? '',
-    };
-
-    const boqSections = Array.isArray(row.document_sections)
-        ? row.document_sections.map((section: any) => ({
-            id: section.id,
-            title: section.section_name ?? '',
-            displayOrder: section.display_order ?? 0,
-            items: Array.isArray(section.document_items)
-                ? section.document_items.map((item: any) => ({
-                    id: item.id,
-                    description: item.description ?? '',
-                    quantity: parseNumber(item.quantity),
-                    unit: item.unit ?? '',
-                    rate: parseNumber(item.rate),
-                    amount: parseNumber(item.amount),
-                    displayOrder: item.display_order ?? 0,
-                    rowType: item.row_type === 'note' ? 'note' : 'item',
-                }))
-                : [],
-        }))
-        : [];
-
-    return {
-        id: row.id,
-        quotationNumber: row.document_number ?? '',
-        customerId: row.customer_id ?? null,
-        version: typeof row.version === 'number' ? row.version : Number(row.version) || undefined,
-        customerPartyId: row.party_id ?? null,
-        status: mapStatusFromDb(row.status ?? ''),
-        projectTypeId: row.project_type_id ?? null,
-        areaUnitId: row.area_unit_id ?? null,
-        taxRateId: row.tax_rate_id ?? null,
-        quotationDate: row.quotation_date ? String(row.quotation_date) : '',
-        validUntil: row.valid_until ? String(row.valid_until) : '',
-        validity: row.validity ?? '',
-        customer,
-        project: {
-            name: row.project_name ?? '',
-            projectType: row.project_type ?? '',
-            builtupArea: String(row.builtup_area ?? ''),
-            builtupAreaUnit: row.area_unit ?? '',
-            floors: row.floors ?? '',
-            address: row.project_location ?? '',
-            city: '',
-            state: '',
-        },
-        questionnaire:
-            row.questionnaire && typeof row.questionnaire === 'object'
-                ? { ...defaultQuestionnaire(), ...row.questionnaire }
-                : defaultQuestionnaire(),
-        boqSections,
-        specifications: Array.isArray(row.document_specifications)
-            ? row.document_specifications.map((spec: any) => ({
-                id: spec.id,
-                title: spec.specification_type ?? '',
-                description: spec.description ?? '',
-                displayOrder: spec.display_order ?? 0,
-            }))
-            : [],
-        inclusions: Array.isArray(row.document_inclusions) ? row.document_inclusions.map((item: any) => item.description ?? '') : [],
-        exclusions: Array.isArray(row.document_exclusions) ? row.document_exclusions.map((item: any) => item.description ?? '') : [],
-        additionalCharges: Array.isArray(row.additional_charge_items) && row.additional_charge_items.length > 0
-            ? row.additional_charge_items.map((charge: any, index: number) => ({
-                id: charge.id ?? `additional-${index + 1}`,
-                description: charge.description ?? '',
-                amount: parseNumber(charge.amount),
-            }))
-            : parseNumber(row.additional_charges) > 0
-                ? [{ id: 'additional-1', description: 'Additional charges', amount: parseNumber(row.additional_charges) }]
-                : [],
-        discount: {
-            type: row.discount_type ?? (parseNumber(row.discount) > 0 ? 'Fixed Amount' : 'None'),
-            value: parseNumber(row.discount),
-        },
-        tax: {
-            applicable: parseNumber(row.tax_percentage) > 0,
-            name: row.tax_name ?? 'GST',
-            rate: parseNumber(row.tax_percentage),
-        },
-        paymentSchedule: Array.isArray(row.payment_schedules)
-            ? row.payment_schedules.map((schedule: any) => ({
-                id: schedule.id,
-                name: schedule.stage_name ?? '',
-                percentage: parseNumber(schedule.percentage),
-                notes: schedule.notes ?? '',
-                amount: parseNumber(schedule.amount),
-                dueDate: schedule.due_date ?? null,
-                status: schedule.status ?? null,
-                displayOrder: schedule.display_order ?? 0,
-            }))
-            : [],
-        terms: Array.isArray(row.document_terms)
-            ? row.document_terms.map((term: any) => ({
-                id: term.id,
-                text: term.description ?? '',
-                displayOrder: term.display_order ?? 0,
-            }))
-            : [],
-        customerNotes: row.notes ?? '',
-        internalNotes: row.internal_notes ?? '',
-        subtotal: parseNumber(row.subtotal),
-        grandTotal: parseNumber(row.grand_total),
-        createdAt: row.created_at ?? '',
-        updatedAt: row.updated_at ?? '',
-        generatedAt: null,
-    };
-}
-
 export async function listDocumentsWithSource(
     companyId: string,
 ): Promise<{ quotations: Quotation[]; source: 'server' | 'cache' }> {
@@ -245,6 +102,24 @@ export async function getDocument(id: string, companyId?: string): Promise<Quota
     console.warn('Failed to load document from the server, checking locally cached drafts', error);
     if (!companyId) return null;
     return quotationRepo.get(currentStorageScope(companyId), id);
+}
+
+export type SourceQuotationResult =
+    | { state: 'ok'; quotation: Quotation }
+    | { state: 'missing' }
+    | { state: 'forbidden' }
+    | { state: 'error' };
+
+/**
+ * Reads a project's source quotation from the server only (never a locally cached draft), and says why it is
+ * unavailable: deleted, no access, or a load error.
+ */
+export async function fetchSourceQuotation(id: string): Promise<SourceQuotationResult> {
+    const { data, error, status } = await apiGet<{ quotation: Record<string, unknown> | null }>(`/api/quotations/${id}`);
+    if (!error && data?.quotation) return { state: 'ok', quotation: parseDocumentRow(data.quotation) as Quotation };
+    if (status === 404) return { state: 'missing' };
+    if (status === 403) return { state: 'forbidden' };
+    return { state: 'error' };
 }
 
 /**
@@ -290,15 +165,19 @@ export async function saveDocument(quotation: Quotation, companyId: string, user
     return { ok: true, documentNumber: data.documentNumber, version: data.version, grandTotal: data.grandTotal };
 }
 
-export async function deleteDocument(id: string, companyId?: string): Promise<boolean> {
+export async function deleteDocumentResult(id: string, companyId?: string): Promise<{ ok: true } | { ok: false; error: string }> {
     const { error } = await apiDelete<{ ok: boolean }>('/api/quotations/' + id);
     if (!error) {
         if (companyId) quotationRepo.delete(currentStorageScope(companyId), id);
-        return true;
+        return { ok: true };
     }
 
     console.warn('Failed to delete document on the server', error);
-    return false;
+    return { ok: false, error };
+}
+
+export async function deleteDocument(id: string, companyId?: string): Promise<boolean> {
+    return (await deleteDocumentResult(id, companyId)).ok;
 }
 
 export async function nextSequence(companyId: string): Promise<number> {
@@ -311,3 +190,36 @@ export async function nextSequence(companyId: string): Promise<number> {
     return quotationRepo.nextSequence(currentStorageScope(companyId));
 }
 
+
+export type CreateRevisionResult = { ok: true; id: string } | { ok: false; error: string };
+
+/**
+ * Starts a revision of an Accepted quotation: a new Draft copy with its own number, linked to the original.
+ * The API checks that the original is Accepted and has no other revision in progress, and a revision uses no free-plan slot.
+ */
+export async function createRevisionDraft(source: Quotation, companyId: string, userId: string): Promise<CreateRevisionResult> {
+    const latest = (await fetchLatestFromServer(source.id)) ?? source;
+    if (latest.status !== 'ACCEPTED') return { ok: false, error: 'Only an accepted quotation can be revised.' };
+
+    const now = new Date().toISOString();
+    const today = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const copy: Quotation = {
+        ...latest,
+        id: crypto.randomUUID(),
+        version: undefined,
+        quotationNumber: '', // the server allocates the number on save
+        status: 'DRAFT',
+        revisionOf: latest.id,
+        revisionNumber: (latest.revisionNumber ?? 1) + 1,
+        acceptedAt: null,
+        statusNote: '',
+        generatedAt: null,
+        quotationDate: today,
+        validUntil: latest.validity ? calcValidUntil(today, latest.validity) : latest.validUntil,
+        numberOverride: undefined,
+        createdAt: now,
+        updatedAt: now,
+    };
+    const result = await saveDocument(copy, companyId, userId);
+    return result.ok ? { ok: true, id: copy.id } : { ok: false, error: result.error || 'We could not create the revision right now. Please try again.' };
+}

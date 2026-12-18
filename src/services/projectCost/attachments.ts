@@ -1,4 +1,5 @@
 import { apiDelete, apiGet, apiPost } from '@/services/apiClient';
+import { toServiceResult, type ServiceResult } from '@/services/serviceResult';
 import { ProjectAttachmentRecord } from './types';
 
 export function mapAttachmentRow(row: any): ProjectAttachmentRecord {
@@ -23,7 +24,7 @@ export async function listProjectAttachments(projectId: string): Promise<Project
     }
     return data.attachments.map(mapAttachmentRow);
 }
-export async function createProjectAttachment(input: {
+export async function createProjectAttachmentResult(input: {
     projectId: string;
     progressUpdateId?: string | null;
     expenseId?: string | null;
@@ -32,21 +33,28 @@ export async function createProjectAttachment(input: {
     mimeType?: string | null;
     fileSizeBytes?: number | null;
     visibilityStatus?: 'internal' | 'published';
-}): Promise<ProjectAttachmentRecord | null> {
-    const { data, error } = await apiPost<{ attachment?: any }>('/api/project-attachments', {
+}): Promise<ServiceResult<ProjectAttachmentRecord>> {
+    const result = toServiceResult(await apiPost<{ attachment?: any }>('/api/project-attachments', {
         attachment: input,
-    });
-    if (error || !data?.attachment) {
-        console.warn('Failed to create project attachment', error);
-        return null;
+    }));
+    if (!result.ok || !result.data?.attachment) {
+        console.warn('Failed to create project attachment', result.ok ? undefined : result.error);
+        return { ok: false, error: result.ok ? 'Could not add this document right now. Check the link and try again.' : result.error, status: result.status };
     }
-    return mapAttachmentRow(data.attachment);
+    return { ok: true, data: mapAttachmentRow(result.data.attachment), status: result.status };
 }
-export async function deleteProjectAttachment(id: string): Promise<boolean> {
-    const { error } = await apiDelete<{ ok: boolean }>(`/api/project-attachments/${id}`);
+export async function createProjectAttachment(input: Parameters<typeof createProjectAttachmentResult>[0]): Promise<ProjectAttachmentRecord | null> {
+    const result = await createProjectAttachmentResult(input);
+    return result.ok ? result.data : null;
+}
+export async function deleteProjectAttachmentResult(id: string): Promise<ServiceResult<true>> {
+    const { error, status } = await apiDelete<{ ok: boolean }>(`/api/project-attachments/${id}`);
     if (error) {
         console.warn('Failed to delete project attachment', error);
-        return false;
+        return { ok: false, error, status };
     }
-    return true;
+    return { ok: true, data: true, status };
+}
+export async function deleteProjectAttachment(id: string): Promise<boolean> {
+    return (await deleteProjectAttachmentResult(id)).ok;
 }

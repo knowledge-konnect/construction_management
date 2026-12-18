@@ -6,7 +6,7 @@ import { createEmptyQuotation, DEFAULT_SETTINGS } from '@/lib/defaults';
 import type { Quotation } from '@/lib/models';
 import { quotationRepo } from '@/lib/storage';
 import { calcCommercial } from '@/lib/utils';
-import { fetchLatestFromServer, getDocument, nextSequence, saveDocument } from '@/services/document.service';
+import { fetchLatestFromServer, getDocument, saveDocument } from '@/services/document.service';
 import {
   createContext,
   useCallback,
@@ -99,6 +99,7 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
         ...latest,
         ...(patch ?? {}),
         quotationNumber: outcome.documentNumber ?? latest.quotationNumber,
+        numberOverride: undefined, // a typed number has been applied (or refused); it is not sent again
       }),
       onStatus: (status) => {
         if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
@@ -120,6 +121,16 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
         );
       },
       onFailure: (outcome) => {
+        if (outcome.code === 'DUPLICATE_NUMBER') {
+          // Drop the refused number so the user's other edits can still be saved.
+          const controller = controllerRef.current;
+          const latest = controller?.getLatest();
+          if (controller && latest) {
+            const next = { ...latest, numberOverride: undefined };
+            setQuotationState(next);
+            controller.update(next);
+          }
+        }
         pushRef.current('error', outcome.error || 'We could not save this quotation right now. Please try again.');
       },
     });
@@ -183,19 +194,17 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // New quotation — use company settings for defaults, but fall back locally
+      // New quotation — use company settings for defaults, but fall back locally.
+      // Nothing is saved until the user edits something, so opening and leaving leaves no empty draft.
+      // The number is allocated by the server on the first save (financial-year sequence), so none is shown yet.
       const settings = company?.settings ?? DEFAULT_SETTINGS;
       const q = createEmptyQuotation();
-      const seq = company ? await nextSequence(company.companyId) : await nextSequence('local-company');
-      const year = new Date().getFullYear();
-      q.quotationNumber = `${settings.prefix}/${year}/${String(seq).padStart(3, '0')}`;
+      q.quotationNumber = '';
       q.tax.name = settings.defaultTaxName;
       q.tax.rate = settings.defaultTaxRate;
       q.terms = settings.defaultTerms.map((t) => ({ ...t, id: uuid() }));
       controllerRef.current?.reset(q);
       setQuotationState(q);
-      setHasUnsavedChanges(true);
-      void controllerRef.current?.flush();
     };
 
     void init();

@@ -144,6 +144,27 @@ export async function createCustomerForCompany(companyId: string, payload: Custo
     return data;
 }
 
+export function normalizeCustomerMobile(value: unknown): string | null {
+    const digits = typeof value === 'string' ? value.replace(/\D/g, '').slice(0, 10) : '';
+    return digits || null;
+}
+
+/** The active customer in this company with this mobile number, the same identity rule createCustomerForCompany uses for duplicates. */
+export async function findCustomerByMobile(companyId: string, mobile: unknown) {
+    const normalizedMobile = normalizeCustomerMobile(mobile);
+    if (!normalizedMobile) return null;
+    const { data, error } = await supabaseAdmin
+        .from('customers')
+        .select('*')
+        .eq('company_id', companyId)
+        .eq('mobile', normalizedMobile)
+        .eq('is_deleted', false)
+        .order('created_at', { ascending: true })
+        .limit(1);
+    if (error) throw error;
+    return (data ?? [])[0] ?? null;
+}
+
 export async function updateCustomerRow(id: string, payload: Partial<CustomerPayload>) {
     const existingCustomer = await getCustomerRow(id, true);
     if (!existingCustomer) {

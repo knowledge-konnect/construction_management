@@ -15,9 +15,11 @@ import { useAuth } from '@/context/AuthContext';
 import { BuilderProvider, useBuilder } from '@/context/BuilderContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
+import { createRevisionDraft } from '@/services/document.service';
 import { downloadQuotationPDF } from '@/lib/pdf';
 import { validateQuotationForGeneration } from '@/lib/quotationValidation';
-import { formatTime } from '@/lib/utils';
+import { isQuotationExpired } from '@/lib/quotationStatus';
+import { formatDate, formatTime } from '@/lib/utils';
 import { AlertTriangle, ArrowLeft, ArrowRight, Eye, FileDown, Loader2, Save } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -38,6 +40,7 @@ function BuilderInner() {
   const [showPreview, setShowPreview] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [validationAttempted, setValidationAttempted] = useState(false);
+  const [creatingRevision, setCreatingRevision] = useState(false);
   const navigate = useNavigate();
   const { push } = useToast();
   const { company } = useCompany();
@@ -97,8 +100,28 @@ function BuilderInner() {
     </div>
   );
 
-  const handlePreviewPDF = () => {
-    void saveNow();
+  // An accepted quotation is locked: it is shown read-only and changes go into a revision.
+  const locked = quotation?.status === 'ACCEPTED';
+
+  const handleCreateRevision = async () => {
+    if (!quotation || !company || !user || creatingRevision) return;
+    setCreatingRevision(true);
+    try {
+      const result = await createRevisionDraft(quotation, company.companyId, user.id);
+      if (!result.ok) {
+        push('error', result.error);
+        return;
+      }
+      push('success', 'Revision created. Make your changes here; the accepted quotation stays unchanged.');
+      navigate(`/quotations/${result.id}/edit`);
+    } finally {
+      setCreatingRevision(false);
+    }
+  };
+
+  const handlePreviewPDF = async () => {
+    // Save first so the preview shows the server-assigned number and the latest edits.
+    if (!locked) await saveNow();
     setShowPreview(true);
   };
 
@@ -112,19 +135,25 @@ function BuilderInner() {
       return;
     }
     setValidationAttempted(false);
+    if (locked) {
+      downloadQuotationPDF(quotation, company.settings);
+      push('success', 'PDF generated.');
+      return;
+    }
     setGenerating(true);
     try {
       const now = new Date().toISOString();
       // One save, applied before the PDF is produced. If it cannot be saved (for example because of a
       // version conflict) nothing is generated and the quotation is not marked as generated.
-      const saved = await saveNow({ status: 'GENERATED', generatedAt: now });
+      // Only a Draft becomes Generated here. A Generated or Sent quotation keeps its status when its PDF is made again.
+      const saved = await saveNow(quotation.status === 'DRAFT' ? { status: 'GENERATED', generatedAt: now } : { generatedAt: now });
       if (!saved) {
         // AutosaveController already surfaces the specific server error (including quota/conflict).
         // Leave the draft and its local recovery copy untouched when generation is rejected.
         return;
       }
       downloadQuotationPDF({ ...saved, updatedAt: now }, company.settings);
-      push('success', 'PDF generated and quotation marked as generated.');
+      push('success', quotation.status === 'DRAFT' ? 'PDF generated and quotation marked as generated.' : 'PDF generated.');
       navigate('/quotations');
     } catch (e) {
       push('error', 'We could not generate the PDF right now. Please try again.');
@@ -149,6 +178,24 @@ function BuilderInner() {
 
   return (
     <div>
+      {locked && (
+        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] p-4">
+          <p className="text-sm text-[var(--text-secondary)]">
+            <span className="font-semibold text-[var(--text)]">This quotation has been accepted and is locked.</span>{' '}
+            To change prices, scope or terms, create a revision. It gets its own number and the accepted quotation stays as it is.
+          </p>
+          <AppButton variant="primary" onClick={handleCreateRevision} loading={creatingRevision} loadingText="Creating…">Create revision</AppButton>
+        </div>
+      )}
+      {quotation && isQuotationExpired(quotation.status, quotation.validUntil) && quotation.status !== 'EXPIRED' && (
+        <p role="status" className="mb-3 text-sm text-[var(--warning-fg,var(--text-secondary))]">This quotation passed its valid-until date on {formatDate(quotation.validUntil)}. You can still edit it; extend the date to make it valid again.</p>
+      )}
+      {quotation?.status === 'SENT' && (
+        <p role="status" className="mb-3 text-xs text-[var(--text-secondary)]">This quotation has already been sent. Changes will differ from what the customer has.</p>
+      )}
+      {(quotation?.revisionNumber ?? 1) > 1 && (
+        <p className="mb-3 text-xs font-medium text-[var(--text-secondary)]">Revision {quotation?.revisionNumber} of an accepted quotation.</p>
+      )}
       {hasConflict && (
         <div role="alert" className="mb-4 rounded-2xl border border-[var(--danger)] bg-[var(--danger-soft)] p-4">
           <p className="text-sm font-semibold text-[var(--danger-fg)]">This quotation was changed elsewhere.</p>
@@ -205,7 +252,7 @@ function BuilderInner() {
               {isExisting ? 'Edit Quotation' : 'New Quotation'}
             </h1>
             <span className="rounded-full bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
-              {quotation.quotationNumber}
+              {quotation.quotationNumber || 'Number assigned on first save'}
             </span>
             <StatusBadge status={quotation.status} />
           </div>
@@ -222,9 +269,11 @@ function BuilderInner() {
           <AppButton variant="secondary" onClick={handlePreviewPDF} className="!min-h-9 !py-1.5">
             <Eye className="h-4 w-4" /> Preview
           </AppButton>
-          <AppButton onClick={handleSaveDraft} className="!min-h-9 !py-1.5">
-            <Save className="h-4 w-4" /> Save draft
-          </AppButton>
+          {!locked && (
+            <AppButton onClick={handleSaveDraft} className="!min-h-9 !py-1.5">
+              <Save className="h-4 w-4" /> Save draft
+            </AppButton>
+          )}
         </div>
       </div>
 
@@ -234,7 +283,7 @@ function BuilderInner() {
         onStepClick={setCurrent}
         aside={current < steps.length - 1 ? <QuotationSummary onGoToStep={goToStep} /> : undefined}
       >
-        {renderStep()}
+        <fieldset disabled={locked} className="contents">{renderStep()}</fieldset>
       </StepNav>
 
       <div className="sticky bottom-0 z-20 -mx-4 mt-4 border-t border-[var(--border)] bg-[var(--bg)]/95 px-4 py-3 backdrop-blur-sm sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:py-3 lg:backdrop-blur-none">

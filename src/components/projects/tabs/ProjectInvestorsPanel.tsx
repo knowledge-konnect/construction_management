@@ -1,4 +1,5 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
+import VoidReasonField from '@/components/VoidReasonField';
 import DataTable, { CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, EmptyState, Modal, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
@@ -6,7 +7,7 @@ import { useToast } from '@/context/ToastContext';
 import { formatDate, formatINR } from '@/lib/utils';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { getProject } from '@/services/project.service';
-import { createInvestorContribution, createProjectInvestorResult, deleteInvestorContribution, deleteProjectInvestor, listInvestorContributions, listProjectInvestors, updateInvestorContribution, updateProjectInvestor, type InvestorContributionRecord, type ProjectInvestorRecord } from '@/services/projectCost.service';
+import { createInvestorContribution, createProjectInvestorResult, deleteInvestorContributionResult, deleteProjectInvestor, listInvestorContributions, listProjectInvestors, updateInvestorContribution, updateProjectInvestor, type InvestorContributionRecord, type ProjectInvestorRecord } from '@/services/projectCost.service';
 import { ArrowUpRight, FileText, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Field, asInputDate, inputClass, parseNumber, parseOptionalNumber } from './shared';
@@ -20,6 +21,7 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
     const [contributionModalOpen, setContributionModalOpen] = useState(false);
     const [editingContribution, setEditingContribution] = useState<InvestorContributionRecord | null>(null);
     const [deleteContributionId, setDeleteContributionId] = useState<string | null>(null);
+    const [contributionVoidReason, setContributionVoidReason] = useState('');
     const [loading, setLoading] = useState(true);
     const [linkModalOpen, setLinkModalOpen] = useState(false);
     const [termsModalOpen, setTermsModalOpen] = useState(false);
@@ -349,17 +351,22 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
 
     const handleContributionDelete = async () => {
         if (!canManageInvestors) {
-            push('error', 'You do not have permission to delete contributions.');
+            push('error', 'You do not have permission to void contributions.');
             return;
         }
         if (!deleteContributionId) return;
-        const ok = await deleteInvestorContribution(deleteContributionId);
-        setDeleteContributionId(null);
-        if (!ok) {
-            push('error', 'Could not delete this contribution right now. Please try again.');
+        if (!contributionVoidReason.trim()) {
+            push('error', 'Enter a reason before voiding this contribution.');
             return;
         }
-        push('success', 'Contribution deleted successfully.');
+        const result = await deleteInvestorContributionResult(deleteContributionId, contributionVoidReason.trim());
+        setDeleteContributionId(null);
+        setContributionVoidReason('');
+        if (!result.ok) {
+            push('error', 'Could not void this contribution right now. Please try again.');
+            return;
+        }
+        push('success', 'Contribution voided. It no longer counts in investor funding.');
         await loadInvestors();
         await loadContributions(selectedInvestorId);
     };
@@ -380,7 +387,7 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
         cell: (row) => (
             <RowActions>
                 <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openContributionEdit(row)} />
-                <RowActionButton label="Delete" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteContributionId(row.id)} />
+                <RowActionButton label="Void" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteContributionId(row.id)} />
             </RowActions>
         ),
     };
@@ -599,12 +606,17 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
 
             <ConfirmDialog
                 open={canManageInvestors && !!deleteContributionId}
-                title="Delete contribution?"
-                message="This removes the selected contribution entry from investor funding history."
+                title="Void contribution?"
+                message={(
+                    <>
+                        <p>The contribution stops counting in investor funding and disappears from the investor's portal. It is kept in your records with the reason.</p>
+                        <VoidReasonField value={contributionVoidReason} onChange={setContributionVoidReason} />
+                    </>
+                )}
                 danger
-                confirmLabel="Delete contribution"
+                confirmLabel="Void contribution"
                 onConfirm={handleContributionDelete}
-                onCancel={() => setDeleteContributionId(null)}
+                onCancel={() => { setDeleteContributionId(null); setContributionVoidReason(''); }}
             />
         </>
     );
