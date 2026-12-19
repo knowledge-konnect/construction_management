@@ -27,3 +27,20 @@ out/
 .tmp_*
 server/schema_openapi*.json
 server/temp_*
+
+# Environment files (keep the committed examples)
+.env.*
+!.env.example
+server/.env.*
+!server/.env.example
+
+# Python virtualenv and browser-automation output
+.venv/
+.playwright-mcp/
+
+# Claude Code per-machine settings
+.claude/settings.local.json
+
+# TypeScript / test output
+*.tsbuildinfo
+coverage/
