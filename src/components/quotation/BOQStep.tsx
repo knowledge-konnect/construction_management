@@ -219,8 +219,8 @@ export default function BOQStep() {
   return (
     <div className="space-y-4">
       <SectionCard
-        title="Bill of Quantities"
-        description="Organize construction work into sections and price each item."
+        title="Bill of Quantities (BOQ)"
+        description="The BOQ lists every work item with its quantity and rate. Organize the work into sections and price each item."
         actions={(
           <div className="grid grid-cols-3 divide-x divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] sm:min-w-[21rem]">
             <div className="px-3 py-2 text-center">

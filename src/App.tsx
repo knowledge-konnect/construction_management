@@ -1,5 +1,5 @@
 ﻿import Layout from '@/components/Layout';
-import { AppLoader } from '@/components/loading/Loaders';
+import { AppLoader, RouteLoader } from '@/components/loading/Loaders';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import RequireCompany from '@/components/RequireCompany';
 import ToastViewport from '@/components/ToastViewport';
@@ -25,6 +25,7 @@ const CompanyExpensesPage = lazy(() => import('@/pages/CompanyExpensesPage'));
 const ExternalDashboardPage = lazy(() => import('@/pages/ExternalDashboardPage'));
 const FlatBillingEditor = lazy(() => import('@/pages/FlatBillingEditor'));
 const FlatBillingPage = lazy(() => import('@/pages/FlatBillingPage'));
+const InvestorInvitePage = lazy(() => import('@/pages/InvestorInvitePage'));
 const InvestorsPage = lazy(() => import('@/pages/InvestorsPage'));
 const InvoicesPage = lazy(() => import('@/pages/InvoicesPage'));
 const PartiesPage = lazy(() => import('@/pages/PartiesPage'));
@@ -42,9 +43,11 @@ const SuppliersPage = lazy(() => import('@/pages/SuppliersPage'));
 const TeamPage = lazy(() => import('@/pages/TeamPage'));
 const TemplatesPage = lazy(() => import('@/pages/TemplatesPage'));
 
-function withRouteLoader(node: ReactNode) {
+// Pages inside the app shell fall back to a skeleton in <main> (the sidebar stays put);
+// standalone pages (outside Layout) use the full-screen branded loader.
+function withRouteLoader(node: ReactNode, inShell = true) {
   return (
-    <Suspense fallback={<AppLoader message="Loading page…" />}>
+    <Suspense fallback={inShell ? <RouteLoader /> : <AppLoader message="Getting things ready…" />}>
       {node}
     </Suspense>
   );
@@ -56,7 +59,7 @@ function PublicHome() {
   const { user, loading } = useAuth();
   const location = useLocation();
 
-  if (loading) return <AppLoader message="Verifying your sign-in and preparing your workspace…" />;
+  if (loading) return <AppLoader message="Getting things ready…" />;
   if (user) {
     if (user.role === 'client') return <Navigate to={getSafeRedirectPath(location, '/client-dashboard')} replace />;
     if (user.role === 'investor') return <Navigate to={getSafeRedirectPath(location, '/investor-dashboard')} replace />;
@@ -74,6 +77,7 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/invite/:token" element={withRouteLoader(<InvestorInvitePage />, false)} />
               <Route
                 path="/company-setup"
                 element={
@@ -432,7 +436,7 @@ export default function App() {
                   </ProtectedRoute>
                 }
               />
-              {import.meta.env.DEV && <Route path="/component-showcase" element={withRouteLoader(<ComponentShowcasePage />)} />}
+              {import.meta.env.DEV && <Route path="/component-showcase" element={withRouteLoader(<ComponentShowcasePage />, false)} />}
               <Route path="/" element={<PublicHome />} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>

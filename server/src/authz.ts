@@ -1,4 +1,5 @@
 ﻿import { supabaseAdmin, verifyJwt } from './auth.js';
+import { investorRowGrantsAccess } from './projects/investorInvitations.js';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -124,6 +125,7 @@ interface InvestorAccessRow {
     email: string | null;
     can_view_financials: boolean | null;
     can_view_client_receipts: boolean | null;
+    invitation_status: string | null;
 }
 
 interface ClientAccessRow {
@@ -133,7 +135,7 @@ interface ClientAccessRow {
     invitation_status: string | null;
 }
 
-const INVESTOR_ACCESS_COLUMNS = 'project_id, user_id, email, can_view_financials, can_view_client_receipts';
+const INVESTOR_ACCESS_COLUMNS = 'project_id, user_id, email, invitation_status, can_view_financials, can_view_client_receipts';
 const CLIENT_ACCESS_COLUMNS = 'project_id, user_id, email, invitation_status';
 
 /** Escapes LIKE/ILIKE wildcards so an email is matched literally (case-insensitively). */
@@ -183,6 +185,8 @@ export async function resolveProjectScopedAccess(userId: string): Promise<Projec
 
         if (conflictingUserId || conflictingEmail) continue;
         if (!userIdMatched && !emailMatched) continue;
+        // Revoked, or linked and waiting on a re-invitation: no access (user_id is kept for audit).
+        if (!investorRowGrantsAccess(row)) continue;
 
         investorProjectIds.add(String(row.project_id));
         if (Boolean(row.can_view_financials)) investorFinancialAccess = true;

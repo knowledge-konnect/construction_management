@@ -9,7 +9,7 @@ export default function RequireCompany({ children }: { children: JSX.Element }) 
     const location = useLocation();
 
     if (loading || companyLoading) {
-        return <AppLoader fullscreen={false} message="Loading company details…" />;
+        return <AppLoader fullscreen={false} message="Getting things ready…" />;
     }
 
     if (!user) {

@@ -28,7 +28,7 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
             return reply.send({ flatBillings });
         } catch (err: any) {
             app.log.error(err, 'Failed to list flat billings');
-            return reply.status(500).send({ error: 'Failed to load receipts.' });
+            return reply.status(500).send({ error: 'Failed to load flat bookings.' });
         }
     });
 
@@ -55,7 +55,7 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
             return reply.send({ nextSequence: match ? Number(match[1]) : 1 });
         } catch (err: any) {
             app.log.error(err, 'Failed to get receipt sequence');
-            return reply.status(500).send({ error: 'Failed to get receipt sequence.' });
+            return reply.status(500).send({ error: 'Failed to get the next booking number.' });
         }
     });
 
@@ -83,7 +83,7 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
 
         const body = request.body as { flatBilling?: any; companyId?: string };
         if (!body?.flatBilling) {
-            return reply.status(400).send({ error: 'Receipt payload is required.' });
+            return reply.status(400).send({ error: 'Flat booking details are required.' });
         }
 
         const validationError = validateFlatBillingPayload(body.flatBilling);
@@ -97,7 +97,7 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
             const membership = await getPrimaryMembership(userId);
 
             if (!membership) {
-                return reply.status(400).send({ error: 'No company found for this user. Create a company before saving a receipt.' });
+                return reply.status(400).send({ error: 'No company found for this user. Create a company before saving a flat booking.' });
             }
 
             if (requestedCompanyId && requestedCompanyId !== membership.companyId) {
@@ -113,9 +113,9 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to save flat billing');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 403) return reply.status(403).send({ error: 'Forbidden.' });
-            if (statusCode === 409) return reply.status(409).send({ error: err.message });
-            return reply.status(500).send({ error: 'Failed to save receipt.' });
+            if (statusCode === 403) return reply.status(403).send({ error: err.message || 'Forbidden.' });
+            if (statusCode === 400 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
+            return reply.status(500).send({ error: 'Failed to save flat booking.' });
         }
     });
 
@@ -145,7 +145,8 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
             return reply.send({ ok: true });
         } catch (err: any) {
             app.log.error(err, 'Failed to delete flat billing');
-            return reply.status(500).send({ error: 'Failed to delete receipt.' });
+            if (err?.statusCode === 409) return reply.status(409).send({ error: err.message });
+            return reply.status(500).send({ error: 'Failed to delete flat booking.' });
         }
     });
 }

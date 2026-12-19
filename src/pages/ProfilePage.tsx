@@ -11,7 +11,7 @@ const roleLabels: Record<string, string> = {
     admin: 'Admin',
     staff: 'Staff',
     user: 'Staff',
-    client: 'Client',
+    client: 'Customer',
     investor: 'Investor',
 };
 
@@ -225,7 +225,7 @@ export default function ProfilePage() {
                         <div>
                             <dt className="text-xs text-[var(--text-muted)]">Role</dt>
                             <dd className="mt-0.5 text-[var(--text)]">{roleLabel}</dd>
-                            <p className="mt-0.5 text-xs text-[var(--text-muted)]">Managed by an owner or admin in Access Management.</p>
+                            <p className="mt-0.5 text-xs text-[var(--text-muted)]">Managed by an owner or admin on the Team page.</p>
                         </div>
                         <div>
                             <dt className="text-xs text-[var(--text-muted)]">Company</dt>

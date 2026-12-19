@@ -1,15 +1,17 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, Modal, PageHeader } from '@/components/ui/DesignSystem';
-import { Field, Select, TextInput } from '@/components/ui/Form';
+import { useCompany } from '@/context/CompanyContext';
+import { Checkbox, Field, Select, TextInput } from '@/components/ui/Form';
 import { useToast } from '@/context/ToastContext';
 import { INDIAN_STATES } from '@/lib/constants';
 import { formatDate, isValidEmail, isValidMobile, isValidPincode } from '@/lib/utils';
 import {
-    createParty,
-    deleteParty,
+    createPartyResult,
+    deletePartyResult,
     listParties,
-    updateParty,
+    roleFlagsForPage,
+    updatePartyResult,
     type PartyRecord,
 } from '@/services/party.service';
 import { Building2, Pencil, Plus, Search, Trash2 } from 'lucide-react';
@@ -22,6 +24,7 @@ const EMPTY_FORM = {
     name: '',
     entityType: 'person' as 'person' | 'business',
     primaryRole: 'investor' as ContactPrimaryRole,
+  isActive: true,
     email: '',
     mobile: '',
     address: '',
@@ -36,7 +39,20 @@ const EMPTY_FORM = {
 const PARTY_PAGE_SIZE = 10;
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
+// Investor contacts are limited to owners and admins on the server, so staff get a notice instead of an empty page.
 export default function InvestorsPage() {
+  const { company } = useCompany();
+  if (company?.callerRole !== 'owner' && company?.callerRole !== 'admin') {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Investors" description="Investor contacts are visible to company owners and admins only." />
+      </div>
+    );
+  }
+  return <InvestorsPageContent />;
+}
+
+function InvestorsPageContent() {
     const { push } = useToast();
     const [searchParams, setSearchParams] = useSearchParams();
     const [parties, setParties] = useState<PartyRecord[]>([]);
@@ -104,6 +120,7 @@ export default function InvestorsPage() {
             name: party.name,
             entityType: party.entityType,
             primaryRole: currentRole,
+            isActive: party.isActive,
             email: party.email,
             mobile: party.mobile,
             address: party.address,
@@ -162,9 +179,7 @@ export default function InvestorsPage() {
             entityType: form.entityType,
             contactPersonName: normalizedContactPerson || null,
             partyType: currentRole,
-            isCustomer: false,
-            isSupplier: false,
-            isInvestor: true,
+            ...roleFlagsForPage('investor', parties.find((candidate) => candidate.id === editingId)),
             email: normalizedEmail,
             mobile: normalizedMobile,
             address: normalizedAddress,
@@ -173,16 +188,17 @@ export default function InvestorsPage() {
             pincode: normalizedPincode,
             gstin: normalizedGstin,
             notes: normalizedNotes,
+            isActive: form.isActive,
         };
 
         setIsSubmitting(true);
-        const result = editingId ? await updateParty(editingId, payload) : await createParty(payload);
+        const result = editingId ? await updatePartyResult(editingId, payload) : await createPartyResult(payload);
         setIsSubmitting(false);
 
-        if (!result) {
-            push('error', editingId
+        if (!result.ok) {
+            push('error', result.error || (editingId
                 ? 'We could not update this investor right now. Please review the details and try again.'
-                : 'We could not create this investor right now. Please review the details and try again.');
+                : 'We could not create this investor right now. Please review the details and try again.'));
             return;
         }
 
@@ -193,13 +209,14 @@ export default function InvestorsPage() {
 
     const handleDelete = async () => {
         if (!deleteId) return;
-        const ok = await deleteParty(deleteId);
+        const deleteResult = await deletePartyResult(deleteId);
+        const ok = deleteResult.ok;
         setDeleteId(null);
         if (ok) {
             push('success', 'Investor deleted successfully.');
             void refresh();
         } else {
-            push('error', 'We could not delete this investor right now. Please try again.');
+            push('error', deleteResult.error || 'We could not delete this investor right now. Please try again.');
         }
     };
 
@@ -317,6 +334,14 @@ export default function InvestorsPage() {
                                 </Select>
                             </Field>
                         </div>
+
+                        {editingId && (
+                          <Checkbox
+                            label="Active (inactive contacts cannot be picked on new records; use this instead of deleting one that is in use)"
+                            checked={form.isActive}
+                            onChange={(checked) => setForm({ ...form, isActive: checked })}
+                          />
+                        )}
 
                         <div className="flex justify-end gap-2 pt-2">
                             <AppButton variant="secondary" onClick={closeForm}>Cancel</AppButton>

@@ -31,18 +31,18 @@ export default function QuestionnairesPage() {
     questionnaireRepo.delete(scope, deleteId);
     setDeleteId(null);
     refresh();
-    push('success', 'Requirements sheet deleted successfully.');
+    push('success', 'Customer requirements deleted successfully.');
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Flat Sale Requirements"
-        description="Capture client material and finish preferences before sending a quotation."
+        title="Customer Requirements"
+        description="Capture customer material and finish preferences before sending a quotation."
         actions={
           <AppButton onClick={() => navigate('/questionnaire/new')}>
             <Plus className="h-4 w-4" />
-            New Requirements
+            New Customer Requirements
           </AppButton>
         }
       />
@@ -52,11 +52,11 @@ export default function QuestionnairesPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#8C6B38]/10">
             <ClipboardList className="h-8 w-8 text-[var(--primary)]" />
           </div>
-          <h3 className="mb-1 text-lg font-semibold text-[var(--text)]">No requirements sheets yet</h3>
-          <p className="mb-4 text-sm text-[var(--text-muted)]">Create one to capture client preferences for materials and finishes.</p>
+          <h3 className="mb-1 text-lg font-semibold text-[var(--text)]">No customer requirements yet</h3>
+          <p className="mb-4 text-sm text-[var(--text-muted)]">Create one to capture customer preferences for materials and finishes.</p>
           <AppButton onClick={() => navigate('/questionnaire/new')}>
             <Plus className="h-4 w-4" />
-            New Requirements
+            New Customer Requirements
           </AppButton>
         </div>
       ) : (
@@ -66,7 +66,7 @@ export default function QuestionnairesPage() {
               <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[#8C6B38]/10 text-[var(--primary)]">
                 <ClipboardList className="h-5 w-5" />
               </div>
-              <h3 className="font-semibold text-[var(--text)]">{rec.title || 'Untitled Requirements'}</h3>
+              <h3 className="font-semibold text-[var(--text)]">{rec.title || 'Untitled Customer Requirements'}</h3>
               <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                 {rec.customerName || '—'}{rec.projectName ? ` · ${rec.projectName}` : ''}
               </p>
@@ -76,7 +76,7 @@ export default function QuestionnairesPage() {
                   <FileEdit className="h-4 w-4" />
                   Edit
                 </AppButton>
-                <AppButton variant="danger" onClick={() => setDeleteId(rec.id)} className="!px-2.5 !py-2.5" aria-label="Delete requirements sheet">
+                <AppButton variant="danger" onClick={() => setDeleteId(rec.id)} className="!px-2.5 !py-2.5" aria-label="Delete customer requirements">
                   <Trash2 className="h-4 w-4" />
                 </AppButton>
               </div>
@@ -87,10 +87,10 @@ export default function QuestionnairesPage() {
 
       <ConfirmDialog
         open={!!deleteId}
-        title="Delete Requirements?"
-        message="This will permanently delete this requirements sheet. This cannot be undone."
+        title="Delete Customer Requirements?"
+        message="This will permanently delete these customer requirements. This cannot be undone."
         danger
-        confirmLabel="Delete requirements sheet"
+        confirmLabel="Delete customer requirements"
         onConfirm={handleDelete}
         onCancel={() => setDeleteId(null)}
       />

@@ -6,21 +6,30 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-  <link rel="apple-touch-icon" href="/builderdocs-mark.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0B234A" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <title>BuilderDocs — Construction Quotations & Business Documents</title>
+  <style>body{margin:0}</style>
+  <meta name="theme-color" content="#1E2A32" />
+  <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/manrope-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <title>BuilderDocs — Construction Business Management for Builders & Contractors</title>
   <meta name="description"
-    content="BuilderDocs helps construction businesses create detailed BOQs, manage projects, track payments, and generate branded quotation PDFs." />
-  <meta property="og:title" content="BuilderDocs — Construction Quotations & Business Documents" />
+    content="Create quotations, turn accepted ones into projects, record expenses and payments, and see what customers owe you and what you owe suppliers. Free plan available." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="BuilderDocs" />
+  <meta property="og:title" content="BuilderDocs — Construction Business Management for Builders & Contractors" />
   <meta property="og:description"
-    content="Professional quotations and project management for construction businesses." />
-  <meta property="og:image" content="/builderdocs-mark.svg" />
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:image" content="/builderdocs-mark.svg" />
+    content="Quotations, projects, expenses and payments for construction businesses. Free plan available, no credit card required." />
+  <meta property="og:image" content="/og-image.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="BuilderDocs logo and tagline: quotations, projects, expenses and payments for builders and contractors" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="BuilderDocs — Construction Business Management for Builders & Contractors" />
+  <meta name="twitter:description"
+    content="Quotations, projects, expenses and payments for construction businesses. Free plan available." />
+  <meta name="twitter:image" content="/og-image.png" />
   <!--
     Analytics: no provider is wired up yet (deliberately — nothing fake).
     Once you pick one (Plausible, PostHog, GA, etc.), add its snippet here.
@@ -28,7 +37,12 @@
 </head>
 
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <!-- Pre-React splash: replaced as soon as the app mounts. -->
+    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#FAF8F4">
+      <img src="/builderdocs-mark-transparent.svg" alt="" width="56" height="56" />
+    </div>
+  </div>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 

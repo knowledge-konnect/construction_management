@@ -192,7 +192,7 @@ test('payment creation is one audited call; refused for a direct expense; a miss
 
 test('payment edit: voided is refused with 409, a reason is required, and a valid edit is one audited call', async () => {
     install({ project_expense_payments: { one: payment({ voided_at: '2026-12-02T00:00:00Z' }) } });
-    await assert.rejects(updateProjectExpensePaymentRow('pay1', 'c1', { notes: 'x', reason: 'r' }, 'u1'), (e: any) => e.statusCode === 409 && /voided/.test(e.message));
+    await assert.rejects(updateProjectExpensePaymentRow('pay1', 'c1', { notes: 'x', reason: 'r' }, 'u1'), (e: any) => e.statusCode === 409 && /cancelled/.test(e.message));
     assert.equal(rpcCalls.length, 0);
 
     install({ project_expense_payments: { one: payment() } });

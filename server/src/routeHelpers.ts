@@ -15,7 +15,8 @@ import {
 } from './authz.js';
 import { listProjectExpensesForCompany } from './projects.js';
 import { addCompanyResultToSeries, buildCompanyResult, type CompanyOverheadRow } from './companyOverhead.js';
-import { projectCashOutRows, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from './projects/expenseMath.js';
+import { pendingSupplierBills, projectCashOutRows, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from './projects/expenseMath.js';
+import { buildUpcomingItems, dashboardToday, summarizeFlatSales, summarizeOverdueReceivables, summarizeSupplierOverdue } from './dashboardInsights.js';
 
 // ─── Error sanitization ──────────────────────────────────────────────────────
 
@@ -233,9 +234,9 @@ export async function loadCompanyFinancialSource(companyId: string): Promise<Com
         (await import('./projects.js')).listProjectsForCompany(companyId),
         // Only the columns used by buildCompanyFinancialReport / buildMonthlySeriesFromSource.
         // tax_amount is required: without it project revenue would silently include GST.
-        readAll('invoices', 'id, project_id, customer_id, status, grand_total, tax_amount, invoice_date, due_date, created_at'),
+        readAll('invoices', 'id, invoice_number, project_id, customer_id, status, grand_total, tax_amount, invoice_date, due_date, created_at'),
         // expense_type is required: without it every supplier bill would be read as a direct expense (see projects/expenseMath.ts).
-        readAll('project_expenses', 'id, project_id, expense_type, status, bill_amount, bill_date, due_date, created_at'),
+        readAll('project_expenses', 'id, project_id, expense_type, status, bill_amount, bill_date, due_date, created_at, supplier_name, supplier_bill_number, description'),
         readAll('project_receipts', 'id, project_id, customer_id, amount, received_date, voided_at, created_at'),
         readAll('payment_allocations', 'id, invoice_id, receipt_id, allocated_amount'),
         readAll('project_investor_contributions', 'id, project_id, amount, contribution_date, created_at', (q) => q.is('voided_at', null)),
@@ -398,7 +399,7 @@ export function buildCompanyResultFromSource(source: CompanyFinancialSource, fro
     }, from || to ? (date) => inDateRange(date, from, to) : undefined);
 }
 
-export function buildCompanyFinancialReport(source: CompanyFinancialSource, projectId?: string | null) {
+export function buildCompanyFinancialReport(source: CompanyFinancialSource, projectId?: string | null, asOf: string = dashboardToday()) {
     const { projects, invoices, expenses, receipts, allocations, investors, customers, expensePayments } = source;
 
     const allProjects = projects ?? [];
@@ -463,6 +464,9 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
     const projectNetCashFlow = totalCollected - expenseSummary.projectCashOut;
 
     const receivables = summarizeReceivables({ invoices: invoiceRows, scopeReceipts: receiptRows, allReceipts: receipts ?? [], allocations: allocations ?? [] });
+    // Overdue figures use the same invoices and allocations as the totals above. Advances are not netted against overdue.
+    const customerOverdue = summarizeOverdueReceivables(issuedInvoices, allocatedByInvoice, asOf);
+    const supplierOverdue = summarizeSupplierOverdue(pendingSupplierBills(expenseRows, expensePayments), asOf);
 
     const defaulters = Array.from(
         issuedInvoices
@@ -476,12 +480,14 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
                     outstanding: 0,
                     invoices: 0,
                     dueInvoices: 0,
+                    overdueAmount: 0,
                 };
                 existing.outstanding += outstanding;
                 existing.invoices += 1;
-                if (inv.due_date) {
-                    const dueDate = new Date(inv.due_date);
-                    if (!Number.isNaN(dueDate.getTime()) && dueDate < new Date()) existing.dueInvoices += 1;
+                // Same cut-off as customerOverdue: due before today, in India time (due today is not overdue).
+                if (typeof inv.due_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(inv.due_date) && inv.due_date.slice(0, 10) < asOf) {
+                    existing.dueInvoices += 1;
+                    existing.overdueAmount += outstanding;
                 }
                 map.set(customerId, existing);
                 return map;
@@ -494,6 +500,7 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
             return {
                 ...row,
                 outstanding: formatMoneyNumber(row.outstanding),
+                overdueAmount: formatMoneyNumber(row.overdueAmount),
                 unappliedAdvances: formatMoneyNumber(unappliedAdvances),
                 netOutstanding: formatMoneyNumber(Math.max(0, row.outstanding - unappliedAdvances)),
             };
@@ -592,6 +599,8 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
         netCashFlow: formatMoneyNumber(netCashFlow),
         projectNetCashFlow: formatMoneyNumber(projectNetCashFlow),
         collectionEfficiency: formatMoneyNumber(collectionEfficiency),
+        customerOverdue,
+        supplierOverdue,
         defaulters,
         projectSummaries,
         projectsCount: scopedProjects.length,
@@ -600,6 +609,84 @@ export function buildCompanyFinancialReport(source: CompanyFinancialSource, proj
         // Company overhead figures exist only in the all-projects view; a project report never carries them.
         ...(projectId ? {} : companyOverheadFields(source)),
     };
+}
+
+/**
+ * Dashboard-only extras for the same scope as buildCompanyFinancialReport: the next 14 days ("coming up"), the latest
+ * issued invoices, and flat sales (property-development projects only, never mixed into invoices or receipts).
+ * `stages`, `purchaseOrders` and `bookings` are loaded by the route; everything else comes from the shared source.
+ */
+export function buildDashboardExtras(
+    source: CompanyFinancialSource,
+    opts: { projectId?: string | null; stages: any[]; purchaseOrders: any[]; bookings: any[]; asOf?: string },
+) {
+    const asOf = opts.asOf ?? dashboardToday();
+    const projects = source.projects ?? [];
+    const scopedProjects = opts.projectId ? projects.filter((p: any) => p.id === opts.projectId) : projects;
+    const projectIds = new Set(scopedProjects.map((p: any) => String(p.id)));
+    const inScope = (rowProjectId: string | null | undefined) =>
+        opts.projectId ? rowProjectId === opts.projectId : (!rowProjectId || projectIds.has(String(rowProjectId)));
+
+    const issuedInvoices = (source.invoices ?? []).filter((inv: any) => inScope(inv.project_id) && String(inv.status ?? '').trim() === 'Issued');
+    const issuedIds = new Set(issuedInvoices.map((inv: any) => String(inv.id)));
+    const validReceiptIds = new Set((source.receipts ?? []).filter((r: any) => !r.voided_at).map((r: any) => String(r.id)));
+    const appliedByInvoice = new Map<string, number>();
+    for (const allocation of source.allocations ?? []) {
+        const invoiceId = String(allocation.invoice_id ?? '');
+        if (!issuedIds.has(invoiceId) || !validReceiptIds.has(String(allocation.receipt_id ?? ''))) continue;
+        appliedByInvoice.set(invoiceId, (appliedByInvoice.get(invoiceId) ?? 0) + toMoney(allocation.allocated_amount));
+    }
+
+    const customerNames = new Map<string, string>((source.customers ?? []).map((c: any) => [String(c.id), String(c.name ?? '')]));
+    const projectNames = new Map<string, string>(scopedProjects.map((p: any) => [String(p.id), String(p.name ?? '')]));
+    const runningProjectIds = new Set<string>(
+        scopedProjects.filter((p: any) => !['completed', 'cancelled'].includes(String(p.status ?? 'planned'))).map((p: any) => String(p.id)),
+    );
+
+    const expenseRows = (source.expenses ?? []).filter((exp: any) => inScope(exp.project_id));
+    const expenseById = new Map<string, any>(expenseRows.map((exp: any) => [String(exp.id), exp]));
+    const supplierBills = pendingSupplierBills(expenseRows, source.expensePayments).map((bill) => {
+        const expense = expenseById.get(bill.expenseId);
+        const label = [expense?.supplier_bill_number, expense?.supplier_name].filter(Boolean).join(' · ') || expense?.description || null;
+        return { ...bill, label };
+    });
+
+    // Bookings and purchase orders are loaded company-wide by the route; keep only those of the projects in scope.
+    const scopedBookings = (opts.bookings ?? []).filter((b: any) => projectIds.has(String(b.project_id ?? '')));
+    const scopedPurchaseOrders = (opts.purchaseOrders ?? []).filter((po: any) => projectIds.has(String(po.project_id ?? '')));
+
+    const upcoming = buildUpcomingItems({
+        asOf,
+        days: 14,
+        issuedInvoices,
+        appliedByInvoice,
+        customerNames,
+        supplierBills,
+        stages: (opts.stages ?? []).filter((stage: any) => projectIds.has(String(stage.project_id))),
+        purchaseOrders: scopedPurchaseOrders,
+        bookings: scopedBookings,
+        projectNames,
+        runningProjectIds,
+    });
+
+    const recentInvoices = [...issuedInvoices]
+        .sort((a: any, b: any) => String(b.invoice_date ?? b.created_at ?? '').localeCompare(String(a.invoice_date ?? a.created_at ?? '')) || String(b.id).localeCompare(String(a.id)))
+        .slice(0, 10)
+        .map((inv: any) => ({
+            id: String(inv.id),
+            number: inv.invoice_number ?? null,
+            date: inv.invoice_date ?? inv.created_at ?? null,
+            amount: formatMoneyNumber(toMoney(inv.grand_total)),
+            customerName: inv.customer_id ? customerNames.get(String(inv.customer_id)) ?? null : null,
+            projectId: inv.project_id ?? null,
+        }));
+
+    const propertyDevelopmentIds = new Set<string>(
+        scopedProjects.filter((p: any) => p.business_model === 'property_development').map((p: any) => String(p.id)),
+    );
+    const flatSales = summarizeFlatSales(scopedBookings, propertyDevelopmentIds, asOf);
+
+    return { upcoming, recentInvoices, flatSales };
 }
 
 function companyOverheadFields(source: CompanyFinancialSource) {

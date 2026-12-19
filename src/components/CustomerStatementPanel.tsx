@@ -39,7 +39,7 @@ export default function CustomerStatementPanel({ partyId, customerId }: Props) {
             cell: (row) => (
                 <span className="inline-flex flex-wrap items-center gap-1.5">
                     <span className={row.voided ? 'font-medium text-[var(--text-muted)] line-through' : 'font-medium text-[var(--text)]'}>{row.reference || '—'}</span>
-                    {row.voided && <StatusPill label="Voided" tone="danger" />}
+                    {row.voided && <StatusPill label="Cancelled" tone="danger" />}
                 </span>
             ),
         },
@@ -55,7 +55,7 @@ export default function CustomerStatementPanel({ partyId, customerId }: Props) {
         { key: 'project', header: 'Project', cell: (row) => <CellText>{row.project}</CellText> },
         { key: 'total', header: 'Total', align: 'right', cell: (row) => <span className="tabular-nums">{money(row.total)}</span> },
         { key: 'paid', header: 'Paid', align: 'right', cell: (row) => <span className="tabular-nums">{money(row.paid)}</span> },
-        { key: 'outstanding', header: 'Outstanding', align: 'right', cell: (row) => <span className="font-medium tabular-nums text-[var(--text)]">{money(row.outstanding)}</span> },
+        { key: 'outstanding', header: 'Pending from Customer', align: 'right', cell: (row) => <span className="font-medium tabular-nums text-[var(--text)]">{money(row.outstanding)}</span> },
     ];
 
     const bookingColumns: Column<CustomerStatement['bookings'][number]>[] = [
@@ -100,15 +100,15 @@ export default function CustomerStatementPanel({ partyId, customerId }: Props) {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <StatCard compact label="Opening balance" value={loading ? null : money(summary?.openingBalance ?? 0)} sub={from ? `Before ${day(from)}` : 'Start of records'} />
                 <StatCard compact label="Total invoiced" value={loading ? null : money(summary?.totalInvoiced ?? 0)} sub="Issued invoices in the period" />
-                <StatCard compact label="Total payments" value={loading ? null : money(summary?.totalPayments ?? 0)} sub="Receipts in the period, voided excluded" />
+                <StatCard compact label="Total payments" value={loading ? null : money(summary?.totalPayments ?? 0)} sub="Receipts in the period, cancelled excluded" />
                 <StatCard
                     compact
                     label="Closing balance"
                     value={loading ? null : money(Math.abs(closing))}
                     sub={closing < 0 ? 'In credit: paid ahead of invoices' : to ? `As at ${day(to)}` : 'Due from customer'}
                 />
-                <StatCard compact label="Invoices outstanding" value={loading ? null : money(summary?.invoiceOutstanding ?? 0)} sub={`Net of advances ${money(summary?.netOutstanding ?? 0)}`} />
-                <StatCard compact label="Unapplied advances" value={loading ? null : money(summary?.unappliedAdvances ?? 0)} sub="Received, not yet applied to an invoice" />
+                <StatCard compact label="Pending from Customer" value={loading ? null : money(summary?.invoiceOutstanding ?? 0)} sub={`Net of advances ${money(summary?.netOutstanding ?? 0)}`} />
+                <StatCard compact label="Advances not yet adjusted" value={loading ? null : money(summary?.unappliedAdvances ?? 0)} sub="Received, not yet adjusted against an invoice" />
             </div>
 
             <div className="space-y-2">
@@ -125,7 +125,7 @@ export default function CustomerStatementPanel({ partyId, customerId }: Props) {
 
             {(statement?.invoices.length ?? 0) > 0 && (
                 <div className="space-y-2">
-                    <p className="text-sm font-semibold text-[var(--text)]">Invoices and payments applied</p>
+                    <p className="text-sm font-semibold text-[var(--text)]">Invoices and payments adjusted</p>
                     <DataTable caption="Invoice balances" columns={invoiceColumns} rows={statement?.invoices ?? []} rowKey={(row) => row.id} />
                 </div>
             )}

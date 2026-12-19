@@ -130,10 +130,10 @@ export interface ProjectFinancialCounts {
 }
 
 const FINANCIAL_LABELS: Array<[keyof ProjectFinancialCounts, string, string]> = [
-    ['clientReceipts', 'client receipt', 'client receipts'],
+    ['clientReceipts', 'customer receipt', 'customer receipts'],
     ['supplierBills', 'supplier bill', 'supplier bills'],
     ['investorContributions', 'investor contribution', 'investor contributions'],
-    ['bookingReceipts', 'booking receipt', 'booking receipts'],
+    ['bookingReceipts', 'flat booking', 'flat bookings'],
     ['purchaseOrders', 'purchase order', 'purchase orders'],
     ['materialReceipts', 'material receipt', 'material receipts'],
 ];
@@ -144,14 +144,14 @@ export function describeDeleteBlockers(counts: ProjectFinancialCounts): string |
         .filter(([key]) => counts[key] > 0)
         .map(([key, one, many]) => `${counts[key]} ${counts[key] === 1 ? one : many}`);
     if (parts.length === 0) return null;
-    return `This project has financial records (${parts.join(', ')}) and cannot be deleted. Void those records, or set the project to Cancelled to close it.`;
+    return `This project has financial records (${parts.join(', ')}) and cannot be deleted. Cancel those records, or set the project to Cancelled to close it.`;
 }
 
 /** Null when re-mapping a project's source quotation is harmless, otherwise the warning to confirm first. */
 export function describeRemapWarning(counts: Pick<ProjectFinancialCounts, 'clientReceipts' | 'bookingReceipts'>): string | null {
     const parts: string[] = [];
-    if (counts.clientReceipts > 0) parts.push(`${counts.clientReceipts} client ${counts.clientReceipts === 1 ? 'receipt' : 'receipts'}`);
-    if (counts.bookingReceipts > 0) parts.push(`${counts.bookingReceipts} booking ${counts.bookingReceipts === 1 ? 'receipt' : 'receipts'}`);
+    if (counts.clientReceipts > 0) parts.push(`${counts.clientReceipts} customer ${counts.clientReceipts === 1 ? 'receipt' : 'receipts'}`);
+    if (counts.bookingReceipts > 0) parts.push(`${counts.bookingReceipts} flat ${counts.bookingReceipts === 1 ? 'booking' : 'bookings'}`);
     if (parts.length === 0) return null;
     return `This project already has ${parts.join(' and ')} recorded against the current quotation. Changing the source quotation does not move or change them. Confirm to continue.`;
 }
@@ -172,7 +172,7 @@ export function describeCustomerChangeBlock(
     if (counts.invoices > 0) parts.push(`${counts.invoices} ${counts.invoices === 1 ? 'invoice' : 'invoices'}`);
     if (counts.receipts > 0) parts.push(`${counts.receipts} ${counts.receipts === 1 ? 'receipt' : 'receipts'}`);
     if (parts.length === 0) return null;
-    return `The customer cannot be changed because this project already has ${parts.join(' and ')} for the current customer. Those records are not moved to a new customer. Cancel or void them first, or create a separate project for the new customer.`;
+    return `The customer cannot be changed because this project already has ${parts.join(' and ')} for the current customer. Those records are not moved to a new customer. Cancel them first, or create a separate project for the new customer.`;
 }
 
 /** True when the version the user edited from is no longer the saved one. Compares moments, not text. */
@@ -390,7 +390,7 @@ export function expenseRuleError(
         const amount = fields.billAmount === null || fields.billAmount === '' || fields.billAmount === undefined ? Number.NaN : Number(fields.billAmount);
         if (!Number.isFinite(amount) || amount <= 0) return 'Bill amount must be greater than 0.';
     }
-    if (fields.status === 'void') return 'A bill cannot be voided from here. Use the Void action instead.';
+    if (fields.status === 'void') return 'A bill cannot be cancelled from here. Use the Cancel action instead.';
     // A direct expense is either paid or unpaid. An unchanged legacy value is not rejected, so old rows can still be edited.
     if (fields.expenseType === 'direct' && fields.status === 'partially_paid' && fields.currentStatus !== 'partially_paid') {
         return 'A direct expense is either paid or unpaid. Use a supplier bill for part payments.';

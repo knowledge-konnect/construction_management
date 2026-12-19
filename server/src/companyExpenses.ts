@@ -48,7 +48,7 @@ async function validateCompanyCategory(companyId: string, categoryId: string | n
         err.statusCode = 403;
         throw err;
     }
-    if (data.applies_to !== 'company' && data.applies_to !== 'both') throw badRequest('Selected category is for project expenses, not company expenses.');
+    if (data.applies_to !== 'company' && data.applies_to !== 'both') throw badRequest('Selected category is for project expenses, not office & general expenses.');
     return data;
 }
 
@@ -92,7 +92,7 @@ export async function companyExpenseValues(companyId: string, payload: any, exis
 
     const status = pick(payload, 'status');
     if (status.present) {
-        if (status.value !== 'paid' && status.value !== 'unpaid') throw badRequest('Status must be paid or unpaid. Use cancel to void an expense.');
+        if (status.value !== 'paid' && status.value !== 'unpaid') throw badRequest('Status must be paid or unpaid. Use the Cancel action to cancel an expense.');
         values.status = status.value;
     }
 
@@ -141,7 +141,7 @@ async function applyCompanyExpenseChange(args: { companyId: string; actorId: str
         throw expenseChangeError(error);
     }
     const result = data as { after?: Record<string, any> } | null;
-    if (!result?.after) throw new Error('The company expense change returned no record.');
+    if (!result?.after) throw new Error('The office & general expense change returned no record.');
     return result.after;
 }
 
@@ -205,7 +205,7 @@ export async function createCompanyExpense(companyId: string, userId: string, pa
 export async function updateCompanyExpense(id: string, companyId: string, userId: string, payload: any) {
     const existing = await getCompanyExpenseRow(id);
     if (!existing) {
-        const err: any = new Error('Company expense not found.');
+        const err: any = new Error('Office & General expense not found.');
         err.statusCode = 404;
         throw err;
     }
@@ -215,7 +215,7 @@ export async function updateCompanyExpense(id: string, companyId: string, userId
         throw err;
     }
     if (existing.status === 'void' || existing.voided_at) {
-        const err: any = new Error('A cancelled company expense cannot be changed.');
+        const err: any = new Error('A cancelled office & general expense cannot be changed.');
         err.statusCode = 409;
         throw err;
     }
@@ -229,7 +229,7 @@ export async function updateCompanyExpense(id: string, companyId: string, userId
 export async function voidCompanyExpense(id: string, companyId: string, userId: string, reasonInput: unknown) {
     const existing = await getCompanyExpenseRow(id);
     if (!existing) {
-        const err: any = new Error('Company expense not found.');
+        const err: any = new Error('Office & General expense not found.');
         err.statusCode = 404;
         throw err;
     }

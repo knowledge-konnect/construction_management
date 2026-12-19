@@ -1,7 +1,7 @@
 import BrandLogo from '@/components/BrandLogo';
 import { AppLoader, FileUploadProgress } from '@/components/loading/Loaders';
 import { AppButton } from '@/components/ui/DesignSystem';
-import { Field, SectionCard, Select, TextArea, TextInput } from '@/components/ui/Form';
+import { Checkbox, Field, SectionCard, Select, TextArea, TextInput } from '@/components/ui/Form';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
@@ -9,10 +9,11 @@ import { INDIAN_STATES, VALIDITY_OPTIONS } from '@/lib/constants';
 import { DEFAULT_SETTINGS } from '@/lib/defaults';
 import { readableBrandBackground, readableTextColor } from '@/lib/pdfTheme';
 import type { CompanySettings } from '@/lib/models';
-import { getSafeRedirectPath, validateCompanySettings } from '@/lib/utils';
+import { getSafeRedirectPath, validateCompanySetup } from '@/lib/utils';
 import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, FileText, Info, Loader2, Save, ShieldCheck, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { readSelectedPlan, writeSelectedPlan } from '@/lib/selectedPlan';
 
 const DEFAULT_TAX_OPTIONS = [
     { label: 'GST 5%', name: 'GST', rate: 5 },
@@ -104,42 +105,47 @@ function UploadArea({
     const hasImage = Boolean(currentUrl);
 
     return (
-        <div>
-            <div className="mb-1 flex items-center justify-between gap-2">
-                <p className="text-xs text-[var(--text-muted)]">{hint}</p>
-                {hasImage ? (
-                    <button
-                        type="button"
-                        onClick={onRemove}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--danger-fg)] transition hover:bg-[var(--danger-soft)]"
-                    >
-                        <X className="h-3.5 w-3.5" /> Remove
-                    </button>
-                ) : null}
-            </div>
-
+        <div className="space-y-2">
             {hasImage ? (
-                <div className="relative inline-block rounded-lg border border-[var(--border)] bg-white p-1.5 shadow-sm">
+                <div className="flex items-center gap-3 rounded-lg border border-[var(--border)] bg-white p-2.5">
                     {variant === 'logo' ? (
-                        <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-[var(--border)] bg-white">
+                        <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--border)] bg-white">
                             <img src={currentUrl} alt={label} className="h-full w-full object-contain" />
                         </div>
                     ) : (
-                        <img src={currentUrl} alt={label} className="h-12 max-w-[180px] rounded-md border border-[var(--border)] bg-[var(--surface-soft)] object-contain p-1" />
+                        <img src={currentUrl} alt={label} className="h-14 max-w-[150px] shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface-soft)] object-contain p-1" />
                     )}
-                    <span className="absolute bottom-1.5 right-1.5 rounded-full bg-[#1E2A32]/80 px-1 py-0.5 text-[8px] font-medium text-white">
-                        {formatBytes(dataUrlBytes(currentUrl ?? ''))}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                        <p className="text-xs text-[var(--text-muted)]">{formatBytes(dataUrlBytes(currentUrl ?? ''))}</p>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <button
+                                type="button"
+                                onClick={() => inputRef.current?.click()}
+                                disabled={processing}
+                                className="inline-flex items-center gap-1 rounded text-xs font-medium text-[var(--primary-fg)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-60"
+                            >
+                                <Upload className="h-3.5 w-3.5" /> Replace
+                            </button>
+                            <button
+                                type="button"
+                                onClick={onRemove}
+                                className="inline-flex items-center gap-1 rounded text-xs font-medium text-[var(--danger-fg)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                            >
+                                <X className="h-3.5 w-3.5" /> Remove
+                            </button>
+                        </div>
+                    </div>
                 </div>
             ) : (
                 <button
                     type="button"
                     onClick={() => inputRef.current?.click()}
                     disabled={processing}
-                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#C5BEAF] bg-[var(--surface-soft)] px-3 py-3 text-xs font-medium text-[var(--primary-fg)] transition hover:border-[var(--primary)] hover:bg-[var(--surface-alt)] disabled:cursor-not-allowed disabled:opacity-70"
+                    className="flex min-h-[88px] w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] px-3 py-3 text-xs font-medium text-[var(--primary-fg)] transition hover:border-[var(--primary)] hover:bg-[var(--primary-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                    {processing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                    {processing ? 'Processing…' : hasImage ? 'Replace file' : 'Choose file'}
+                    {processing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />}
+                    <span>{processing ? 'Processing…' : 'Choose file'}</span>
+                    <span className="text-[11px] font-normal text-[var(--text-muted)]">{hint}</span>
                 </button>
             )}
 
@@ -155,17 +161,37 @@ function UploadArea({
                 }}
             />
 
-            {processing && <div className="mt-1"><FileUploadProgress label={`Uploading ${label.toLowerCase()}…`} /></div>}
+            {processing && <div><FileUploadProgress label={`Uploading ${label.toLowerCase()}…`} /></div>}
         </div>
     );
 }
 
-const PROFILE_STEP_KEYS = ['companyName', 'email', 'gstin', 'mobile', 'pan', 'pincode', 'website'];
+const PROFILE_STEP_KEYS = ['companyName', 'city', 'contact', 'email', 'gstin', 'mobile', 'pan', 'pincode', 'website'];
+const BANKING_STEP_KEYS = ['bankName', 'accountNumber', 'ifsc', 'upiId', 'defaultValidity', 'defaultState', 'defaultTaxRate'];
+
+const FIELD_LABELS: Record<string, string> = {
+    companyName: 'Company Name',
+    city: 'City',
+    contact: 'Phone or Email',
+    mobile: 'Phone',
+    email: 'Email',
+    website: 'Website',
+    pincode: 'PIN Code',
+    pan: 'PAN',
+    gstin: 'GSTIN',
+    bankName: 'Bank Name',
+    accountNumber: 'Account Number',
+    ifsc: 'IFSC',
+    upiId: 'UPI ID',
+    defaultValidity: 'Default Validity',
+    defaultState: 'Default State',
+    defaultTaxRate: 'Default Tax Rate',
+};
 
 const SETUP_STEPS = [
-    { label: 'Company', hint: 'Name and contact' },
-    { label: 'Branding', hint: 'Logo and signature' },
-    { label: 'Banking & defaults', hint: 'Bank, tax and terms' },
+    { label: 'Company', hint: 'Name and contact', keys: PROFILE_STEP_KEYS },
+    { label: 'Branding', hint: 'Logo and signature', keys: [] as string[] },
+    { label: 'Banking & defaults', hint: 'Bank, tax and terms', keys: BANKING_STEP_KEYS },
 ];
 
 export default function CompanySetupPage() {
@@ -173,6 +199,7 @@ export default function CompanySetupPage() {
     const { company, loading, createCompany } = useCompany();
     const navigate = useNavigate();
     const location = useLocation();
+    const [selectedPlan] = useState(() => readSelectedPlan());
     const { push } = useToast();
     const [settings, setSettings] = useState<CompanySettings>(DEFAULT_SETTINGS);
     const [saving, setSaving] = useState(false);
@@ -216,9 +243,18 @@ export default function CompanySetupPage() {
         return () => window.removeEventListener('beforeunload', handleBeforeUnload);
     }, [hasUnsavedChanges]);
 
-    const fieldError = (field: string) => (
-        touched[field] || Object.keys(errors).length > 0 ? errors[field] : undefined
-    );
+    const fieldError = (field: string) => (touched[field] ? errors[field] : undefined);
+    const stepErrorCount = (index: number) => SETUP_STEPS[index].keys.filter((key) => touched[key] && errors[key]).length;
+
+    // Names the fields to fix: empty required ones as "Fill in", the rest as "Check".
+    const describeProblems = (keys: string[], source: Record<string, string>, onlyTouched: boolean) => {
+        const failing = keys.filter((key) => source[key] && (!onlyTouched || touched[key]));
+        const isEmpty = (key: string) => key === 'contact' || !String((settings as unknown as Record<string, unknown>)[key] ?? '').trim();
+        const names = (list: string[]) => list.map((key) => FIELD_LABELS[key] ?? key).join(', ');
+        const missing = failing.filter(isEmpty);
+        const invalid = failing.filter((key) => !isEmpty(key));
+        return [missing.length ? `Fill in: ${names(missing)}` : '', invalid.length ? `Check: ${names(invalid)}` : ''].filter(Boolean).join('. ');
+    };
 
     const update = (patch: Partial<CompanySettings>) => {
         setSettings((prev) => ({ ...prev, ...patch }));
@@ -230,8 +266,18 @@ export default function CompanySetupPage() {
     };
 
     const handleBlur = (field: string) => {
-        setTouched((prev) => ({ ...prev, [field]: true }));
-        setErrors(validateCompanySettings(settings));
+        // The GSTIN is cross-checked against the PAN, so surface that error once PAN is edited.
+        setTouched((prev) => ({ ...prev, [field]: true, ...(field === 'pan' && settings.gstin ? { gstin: true } : {}), ...(field === 'email' ? { contact: true } : {}) }));
+        setErrors(validateCompanySetup(settings));
+    };
+
+    // The GSTIN prefix must match the state, so re-check it right away instead of waiting for a blur.
+    const handleStateChange = (state: string) => {
+        update({ state });
+        if (settings.gstin) {
+            setTouched((prev) => ({ ...prev, gstin: true }));
+            setErrors(validateCompanySetup({ ...settings, state }));
+        }
     };
 
     const handleImageFile = async (file: File | null, key: 'logoUrl' | 'signatureImage') => {
@@ -266,12 +312,15 @@ export default function CompanySetupPage() {
     const handleSave = async () => {
         if (!user) return;
 
-        const nextErrors = validateCompanySettings(settings);
+        const nextErrors = validateCompanySetup(settings);
         if (Object.keys(nextErrors).length > 0) {
             setErrors(nextErrors);
             setStep(Object.keys(nextErrors).some((key) => PROFILE_STEP_KEYS.includes(key)) ? 0 : 2);
             setTouched({
                 companyName: true,
+                city: true,
+                contact: true,
+                bankName: true,
                 mobile: true,
                 email: true,
                 website: true,
@@ -285,7 +334,8 @@ export default function CompanySetupPage() {
                 defaultState: true,
                 defaultTaxRate: true,
             });
-            push('error', 'Please fix the highlighted fields and save again.');
+            const summary = SETUP_STEPS.map((item) => describeProblems(item.keys, nextErrors, false)).filter(Boolean).join('. ');
+            push('error', summary || 'Please fix the highlighted fields and save again.');
             return;
         }
 
@@ -297,6 +347,7 @@ export default function CompanySetupPage() {
             setShowBankNumber(false);
             setErrors({});
             push('success', 'Company profile saved successfully.');
+            writeSelectedPlan(null);
             navigate(getSafeRedirectPath(location, '/dashboard'), { replace: true });
         } else {
             push('error', 'Unable to save company profile now. Please try again.');
@@ -312,6 +363,8 @@ export default function CompanySetupPage() {
         (option) => option.name === settings.defaultTaxName && option.rate === settings.defaultTaxRate,
     )?.label ?? 'custom';
 
+    const bankDetailsEntered = [settings.bankName, settings.accountName, settings.accountNumber, settings.ifsc].some((value) => (value ?? '').trim());
+    const gstApplies = settings.defaultTaxName === 'GST' && Number(settings.defaultTaxRate) > 0 && !settings.gstin;
     const displayAccountNumber = bankNumberMasked && !showBankNumber ? maskAccountNumber(settings.accountNumber) : settings.accountNumber;
     const prefixExample = (settings.prefix || 'DOC/QTN').trim() || 'DOC/QTN';
     const bookingExample = (settings.bookingPrefix || 'DOC/RCP').trim() || 'DOC/RCP';
@@ -321,53 +374,61 @@ export default function CompanySetupPage() {
     }
 
     return (
-        <div className="min-h-screen bg-[var(--surface-soft)]">
+        <div className="flex min-h-screen flex-col bg-[var(--surface-soft)]">
             <header className="bg-[var(--navy)]">
-                <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+                <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-2.5 sm:px-5">
                     <BrandLogo size="md" onDark />
-                    <button onClick={handleSignOut} className="text-sm font-medium text-white/70 transition hover:text-white">
+                    <button
+                        onClick={handleSignOut}
+                        className="rounded-lg border border-white/25 px-3 py-1.5 text-sm font-medium text-white/85 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                    >
                         Sign out
                     </button>
                 </div>
             </header>
 
-            <div className="mx-auto max-w-6xl space-y-3 px-4 py-4 pb-24 sm:px-5 [&_.input-shell]:min-h-[36px] [&_.input-shell]:rounded-lg [&_.input-shell]:px-2.5 [&_.input-shell]:py-1.5 [&_.input-shell]:text-sm [&_.surface-card>div:first-child]:px-4 [&_.surface-card>div:first-child]:py-2.5 [&_.surface-card>div:last-child]:p-3 md:[&_.surface-card>div:last-child]:p-4 [&_label]:mb-0.5 [&_label]:text-xs [&_label]:tracking-[0.04em]">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                        <h1 className="text-lg font-bold text-[var(--text)]">Company Setup</h1>
-                        <p className="text-xs text-[var(--text-muted)]">Complete essentials now and add optional branding and banking later.</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        {hasUnsavedChanges ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warning-border)] bg-[var(--warning-soft)] px-2.5 py-1 text-xs font-medium text-[var(--warning-fg)]">
-                                <Info className="h-3.5 w-3.5" /> Unsaved changes
-                            </span>
-                        ) : null}
-                        <AppButton onClick={handleSave} loading={saving} loadingText="Saving company…">
-                            <Save className="h-4 w-4" /> Save Company
-                        </AppButton>
-                    </div>
+            <main className="mx-auto w-full max-w-6xl flex-1 space-y-3 px-4 pb-4 pt-4 sm:px-5 sm:pt-4 [&_label]:mb-1 [&_label]:text-[13px] [&_label]:normal-case [&_label]:tracking-normal">
+                <div>
+                    <h1 className="text-xl font-bold text-[var(--text)] sm:text-2xl">Set up your company</h1>
+                    <p className="mt-0.5 max-w-3xl text-sm text-[var(--text-secondary)]">
+                        Required: company name, city and a phone or email. Everything else is optional and can be added later.
+                    </p>
+                    {selectedPlan && (
+                        <p className="mt-1 max-w-3xl text-xs text-[var(--text-secondary)]">
+                            You chose the {selectedPlan} plan. Your account starts on the free plan; paid plans are not available yet.
+                        </p>
+                    )}
                 </div>
 
-                <nav aria-label="Setup steps" className="rounded-xl border border-[var(--border)] bg-white px-3 py-2.5">
-                    <ol className="grid grid-cols-3 gap-2">
+                <nav aria-label="Setup steps" className="rounded-xl border border-[var(--border)] bg-white p-1.5">
+                    <p className="px-2 pb-2 pt-1 text-sm font-semibold text-[var(--text)] sm:hidden">
+                        Step {step + 1} of {SETUP_STEPS.length} · {SETUP_STEPS[step].label}
+                    </p>
+                    <ol className="grid grid-cols-3 gap-1.5 sm:gap-2">
                         {SETUP_STEPS.map((item, index) => {
                             const current = index === step;
-                            const done = index < step;
+                            const errorCount = stepErrorCount(index);
+                            const hasError = errorCount > 0;
+                            const done = index < step && !hasError;
                             return (
                                 <li key={item.label}>
                                     <button
                                         type="button"
                                         onClick={() => setStep(index)}
                                         aria-current={current ? 'step' : undefined}
-                                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--surface-soft)]"
+                                        className={`flex w-full flex-col items-center gap-1.5 rounded-lg px-2 py-1.5 text-center transition-colors hover:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:flex-row sm:text-left ${current ? 'bg-[var(--primary-soft)]' : ''}`}
                                     >
-                                        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${current ? 'bg-[var(--primary)] text-white' : done ? 'bg-[var(--success)] text-white' : 'bg-[var(--surface-muted)] text-[var(--text-secondary)]'}`}>
-                                            {done ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> : index + 1}
+                                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${hasError ? 'bg-[var(--danger)] text-white' : current ? 'bg-[var(--primary)] text-white' : done ? 'bg-[var(--success)] text-white' : 'bg-[var(--surface-muted)] text-[var(--text-secondary)]'}`}>
+                                            {hasError ? '!' : done ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : index + 1}
                                         </span>
                                         <span className="min-w-0">
-                                            <span className={`block truncate text-sm font-medium ${current ? 'text-[var(--primary)]' : 'text-[var(--text)]'}`}>{item.label}</span>
-                                            <span className="hidden truncate text-xs text-[var(--text-muted)] sm:block">{item.hint}</span>
+                                            <span className={`block text-xs font-medium leading-tight sm:truncate sm:text-sm ${current ? 'text-[var(--primary-fg)]' : 'text-[var(--text)]'}`}>
+                                                {item.label}
+                                                {hasError ? <span className="sr-only"> ({errorCount} to fix)</span> : null}
+                                            </span>
+                                            <span className="hidden truncate text-xs text-[var(--text-muted)] sm:block">
+                                                {hasError ? `${errorCount} to fix` : item.hint}
+                                            </span>
                                         </span>
                                     </button>
                                 </li>
@@ -376,202 +437,207 @@ export default function CompanySetupPage() {
                     </ol>
                 </nav>
 
+                {stepErrorCount(step) > 0 ? (
+                    <div role="alert" className="flex items-start gap-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2.5 text-sm text-[var(--danger-fg)]">
+                        <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                        {describeProblems(SETUP_STEPS[step].keys, errors, true)}
+                    </div>
+                ) : null}
+
                 <div hidden={step !== 0}>
-                <SectionCard title="Essential Company Profile" description="Required for quotations, receipts, and branding.">
-                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
-                        <Field label="Company Name" required={true} error={fieldError('companyName')}>
-                            <TextInput
-                                value={settings.companyName}
-                                onBlur={() => handleBlur('companyName')}
-                                onChange={(e) => update({ companyName: e.target.value })}
-                                placeholder="BuilderDocs Projects Pvt. Ltd."
-                            />
-                        </Field>
-
-                        <Field label="Phone" error={fieldError('mobile')}>
-                            <TextInput
-                                type="tel"
-                                inputMode="numeric"
-                                maxLength={10}
-                                value={settings.mobile}
-                                onBlur={() => handleBlur('mobile')}
-                                onChange={(e) => update({ mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                                placeholder="98765 43210"
-                            />
-                        </Field>
-
-                        <Field label="Email" error={fieldError('email')}>
-                            <TextInput
-                                type="email"
-                                value={settings.email}
-                                onBlur={() => handleBlur('email')}
-                                onChange={(e) => update({ email: e.target.value })}
-                                placeholder="hello@yourcompany.com"
-                            />
-                        </Field>
-
-                        <Field label="Address" className="md:col-span-2 lg:col-span-1">
-                            <TextArea
-                                rows={2}
-                                className="min-h-[62px]"
-                                value={settings.address}
-                                onChange={(e) => update({ address: e.target.value })}
-                                placeholder="Plot 12, ABC Industrial Estate, ..."
-                            />
-                        </Field>
-
-                        <Field label="City / Town">
-                            <TextInput
-                                value={settings.city}
-                                onChange={(e) => update({ city: e.target.value })}
-                                placeholder="Hyderabad"
-                            />
-                        </Field>
-
-                        <Field label="State">
-                            <Select value={settings.state} onChange={(e) => update({ state: e.target.value })}>
-                                {INDIAN_STATES.map((state) => (
-                                    <option key={state} value={state}>{state}</option>
-                                ))}
-                            </Select>
-                        </Field>
-
-                        <Field label="PIN Code" error={fieldError('pincode')}>
-                            <TextInput
-                                maxLength={6}
-                                value={settings.pincode}
-                                onBlur={() => handleBlur('pincode')}
-                                onChange={(e) => update({ pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })}
-                                placeholder="500001"
-                            />
-                        </Field>
-
-                        <Field label="Website" error={fieldError('website')}>
-                            <TextInput
-                                type="url"
-                                value={settings.website}
-                                onBlur={() => handleBlur('website')}
-                                onChange={(e) => update({ website: e.target.value })}
-                                placeholder="https://example.com"
-                            />
-                        </Field>
-
-                        <Field label="GSTIN" error={fieldError('gstin')}>
-                            <TextInput
-                                maxLength={15}
-                                value={settings.gstin}
-                                onBlur={() => handleBlur('gstin')}
-                                onChange={(e) => update({ gstin: e.target.value.toUpperCase().replace(/\s+/g, '') })}
-                                placeholder="37ABCDE1234F2Z5"
-                            />
-                        </Field>
-
-                        <Field label="PAN" error={fieldError('pan')}>
-                            <TextInput
-                                maxLength={10}
-                                value={settings.pan ?? ''}
-                                onBlur={() => handleBlur('pan')}
-                                onChange={(e) => update({ pan: e.target.value.toUpperCase().replace(/\s+/g, '') })}
-                                placeholder="ABCDE1234F"
-                            />
-                        </Field>
+                <SectionCard title="Company profile">
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <Field label="Company Name" required={true} error={fieldError('companyName')} className="sm:col-span-2">
+                                <TextInput
+                                    value={settings.companyName}
+                                    onBlur={() => handleBlur('companyName')}
+                                    onChange={(e) => update({ companyName: e.target.value })}
+                                    placeholder="BuilderDocs Projects Pvt. Ltd."
+                                />
+                            </Field>
+                            <Field label={gstApplies ? 'GSTIN (recommended for GST)' : 'GSTIN (optional)'} error={fieldError('gstin')}>
+                                <TextInput
+                                    maxLength={15}
+                                    value={settings.gstin}
+                                    onBlur={() => handleBlur('gstin')}
+                                    onChange={(e) => update({ gstin: e.target.value.toUpperCase().replace(/\s+/g, '') })}
+                                    placeholder="37ABCDE1234F2Z5"
+                                />
+                            </Field>
+                            <Field label="PAN (optional)" error={fieldError('pan')}>
+                                <TextInput
+                                    maxLength={10}
+                                    value={settings.pan ?? ''}
+                                    onBlur={() => handleBlur('pan')}
+                                    onChange={(e) => update({ pan: e.target.value.toUpperCase().replace(/\s+/g, '') })}
+                                    placeholder="ABCDE1234F"
+                                />
+                            </Field>
+                            <Field label="Phone" error={fieldError('mobile') ?? fieldError('contact')}>
+                                <TextInput
+                                    type="tel"
+                                    inputMode="numeric"
+                                    maxLength={10}
+                                    value={settings.mobile}
+                                    onBlur={() => handleBlur('mobile')}
+                                    onChange={(e) => update({ mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                                    placeholder="98765 43210"
+                                />
+                            </Field>
+                            <Field label="Email" error={fieldError('email')}>
+                                <TextInput
+                                    type="email"
+                                    value={settings.email}
+                                    onBlur={() => handleBlur('email')}
+                                    onChange={(e) => update({ email: e.target.value })}
+                                    placeholder="hello@yourcompany.com"
+                                />
+                            </Field>
+                            <Field label="Website" error={fieldError('website')}>
+                                <TextInput
+                                    type="url"
+                                    value={settings.website}
+                                    onBlur={() => handleBlur('website')}
+                                    onChange={(e) => update({ website: e.target.value })}
+                                    placeholder="https://example.com"
+                                />
+                            </Field>
+                            <Field label="PIN Code" error={fieldError('pincode')}>
+                                <TextInput
+                                    maxLength={6}
+                                    value={settings.pincode}
+                                    onBlur={() => handleBlur('pincode')}
+                                    onChange={(e) => update({ pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                                    placeholder="500001"
+                                />
+                            </Field>
+                            <Field label="Address" className="sm:col-span-2">
+                                <TextArea
+                                    rows={1}
+                                    value={settings.address}
+                                    onChange={(e) => update({ address: e.target.value })}
+                                    placeholder="Plot 12, ABC Industrial Estate, ..."
+                                />
+                            </Field>
+                            <Field label="City / Town" required={true} error={fieldError('city')}>
+                                <TextInput
+                                    value={settings.city}
+                                    onBlur={() => handleBlur('city')}
+                                    onChange={(e) => update({ city: e.target.value })}
+                                    placeholder="Hyderabad"
+                                />
+                            </Field>
+                            <Field label="State">
+                                <Select value={settings.state} onChange={(e) => handleStateChange(e.target.value)}>
+                                    {INDIAN_STATES.map((state) => (
+                                        <option key={state} value={state}>{state}</option>
+                                    ))}
+                                </Select>
+                            </Field>
                     </div>
                 </SectionCard>
                 </div>
 
                 <div hidden={step !== 1}>
-                <SectionCard title="Branding & Document Preview" description="Keep quotation and receipt branding consistent.">
-                    <div className="grid grid-cols-1 gap-3 xl:grid-cols-[0.85fr_1.15fr]">
-                        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-1">
-                            <Field label="Company Logo">
-                                <UploadArea
-                                    label="Logo"
-                                    hint="PNG, JPG, or WebP"
-                                    currentUrl={settings.logoUrl}
-                                    processing={logoProcessing}
-                                    onPick={(file) => void handleImageFile(file, 'logoUrl')}
-                                    onRemove={() => update({ logoUrl: '' })}
-                                    accept="image/png,image/jpeg,image/webp"
-                                    variant="logo"
-                                />
-                            </Field>
+                <SectionCard title="Branding" description="Optional. Keeps your quotation and receipt branding consistent.">
+                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                        <div className="order-2 space-y-3 lg:order-1">
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                <Field label="Company Logo">
+                                    <UploadArea
+                                        label="Logo"
+                                        hint="PNG, JPG, or WebP"
+                                        currentUrl={settings.logoUrl}
+                                        processing={logoProcessing}
+                                        onPick={(file) => void handleImageFile(file, 'logoUrl')}
+                                        onRemove={() => update({ logoUrl: '' })}
+                                        accept="image/png,image/jpeg,image/webp"
+                                        variant="logo"
+                                    />
+                                </Field>
+                                <Field label="Signature">
+                                    <UploadArea
+                                        label="Signature"
+                                        hint="PNG transparent background preferred"
+                                        currentUrl={settings.signatureImage}
+                                        processing={signatureProcessing}
+                                        onPick={(file) => void handleImageFile(file, 'signatureImage')}
+                                        onRemove={() => update({ signatureImage: '' })}
+                                        accept="image/png,image/jpeg,image/webp"
+                                        variant="signature"
+                                    />
+                                </Field>
+                            </div>
 
-                            <Field label="Signature">
-                                <UploadArea
-                                    label="Signature"
-                                    hint="PNG transparent background preferred"
-                                    currentUrl={settings.signatureImage}
-                                    processing={signatureProcessing}
-                                    onPick={(file) => void handleImageFile(file, 'signatureImage')}
-                                    onRemove={() => update({ signatureImage: '' })}
-                                    accept="image/png,image/jpeg,image/webp"
-                                    variant="signature"
-                                />
-                            </Field>
-
-                            <Field label="Brand Colors" className="md:col-span-2 lg:col-span-3 xl:col-span-2">
-                                <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border)] bg-white p-2">
-                                    <div className="flex items-center gap-2 rounded-md border border-[var(--border)] px-2 py-1.5">
-                                        <span className="text-xs font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">Primary</span>
+                            <Field label="Brand Colors">
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                    <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-white px-3 py-2">
                                         <input
                                             type="color"
+                                            aria-label="Primary color"
                                             value={settings.primaryColor}
                                             onChange={(e) => update({ primaryColor: e.target.value })}
-                                            className="h-8 w-10 cursor-pointer rounded border-0 bg-transparent p-0"
+                                            className="h-9 w-11 cursor-pointer rounded border-0 bg-transparent p-0"
                                         />
-                                        <span className="text-xs text-[var(--text-secondary)]">{settings.primaryColor}</span>
+                                        <span className="min-w-0">
+                                            <span className="block text-xs font-semibold text-[var(--text)]">Primary</span>
+                                            <span className="block text-xs uppercase text-[var(--text-secondary)]">{settings.primaryColor}</span>
+                                        </span>
                                     </div>
-                                    <div className="flex items-center gap-2 rounded-md border border-[var(--border)] px-2 py-1.5">
-                                        <span className="text-xs font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">Accent</span>
+                                    <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-white px-3 py-2">
                                         <input
                                             type="color"
+                                            aria-label="Accent color"
                                             value={settings.secondaryColor}
                                             onChange={(e) => update({ secondaryColor: e.target.value })}
-                                            className="h-8 w-10 cursor-pointer rounded border-0 bg-transparent p-0"
+                                            className="h-9 w-11 cursor-pointer rounded border-0 bg-transparent p-0"
                                         />
-                                        <span className="text-xs text-[var(--text-secondary)]">{settings.secondaryColor}</span>
+                                        <span className="min-w-0">
+                                            <span className="block text-xs font-semibold text-[var(--text)]">Accent</span>
+                                            <span className="block text-xs uppercase text-[var(--text-secondary)]">{settings.secondaryColor}</span>
+                                        </span>
                                     </div>
                                 </div>
                             </Field>
                         </div>
 
-                        <div className="rounded-xl border border-[var(--border)] bg-white p-3 shadow-sm xl:min-h-[380px]">
-                            <div className="mb-2 flex items-center justify-between">
+                        <div className="order-1 rounded-xl border border-[var(--border)] bg-white p-4 shadow-sm lg:order-2">
+                            <div className="mb-3 flex items-center justify-between">
                                 <div className="flex items-center gap-2">
                                     <FileText className="h-4 w-4 text-[var(--primary)]" />
                                     <span className="text-xs font-semibold uppercase tracking-[0.1em] text-[var(--text-muted)]">Document preview</span>
                                 </div>
-                                <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-[8px] font-medium text-[var(--success-fg)]">Live</span>
+                                <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--success-fg)]">Live</span>
                             </div>
 
                             <div className="overflow-hidden rounded-lg border border-[var(--border)]">
                                 <div className="flex items-center justify-between gap-3 px-3 py-3" style={{ background: readableBrandBackground(settings.primaryColor || DEFAULT_SETTINGS.primaryColor || '#1E2A32'), color: readableTextColor(readableBrandBackground(settings.primaryColor || DEFAULT_SETTINGS.primaryColor || '#1E2A32')) }}>
-                                    <div className="flex items-center gap-2.5">
+                                    <div className="flex min-w-0 items-center gap-2.5">
                                         {settings.logoUrl ? (
-                                            <img src={settings.logoUrl} alt="Preview logo" className="h-10 w-10 rounded-full border border-white/50 bg-white object-contain p-1" />
+                                            <img src={settings.logoUrl} alt="Preview logo" className="h-10 w-10 shrink-0 rounded-full border border-white/50 bg-white object-contain p-1" />
                                         ) : (
-                                            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/40 bg-white/10 text-xs font-bold">Logo</div>
+                                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/40 bg-white/10 text-xs font-bold">Logo</div>
                                         )}
-                                        <div>
-                                            <div className="text-sm font-bold">{settings.companyName || 'Your Company Name'}</div>
-                                            <div className="text-xs opacity-80">{settings.city || 'City'} • {settings.state}</div>
+                                        <div className="min-w-0">
+                                            <div className="truncate text-sm font-bold">{settings.companyName || 'Your Company Name'}</div>
+                                            <div className="truncate text-xs opacity-80">{settings.city || 'City'} • {settings.state}</div>
                                         </div>
                                     </div>
-                                    <div className="text-right text-xs font-medium opacity-90">
+                                    <div className="shrink-0 text-right text-xs font-medium opacity-90">
                                         <div>QTN-001</div>
                                         <div>RCP-001</div>
                                     </div>
                                 </div>
-                                <div className="space-y-1.5 p-3 text-xs text-[var(--text-secondary)]">
-                                    <div className="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
+                                <div className="space-y-2 p-3 text-xs text-[var(--text-secondary)]">
+                                    <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] pb-2">
                                         <span className="text-[var(--text-muted)]">Email</span>
-                                        <span>{settings.email || 'hello@company.com'}</span>
+                                        <span className="truncate">{settings.email || 'hello@company.com'}</span>
                                     </div>
-                                    <div className="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
+                                    <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] pb-2">
                                         <span className="text-[var(--text-muted)]">Phone</span>
                                         <span>{settings.mobile || '98765 43210'}</span>
                                     </div>
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex items-center justify-between gap-3">
                                         <span className="text-[var(--text-muted)]">Brand accent</span>
                                         <span className="inline-flex items-center gap-1.5">
                                             <span className="h-3.5 w-3.5 rounded-full border border-[var(--border)]" style={{ background: settings.secondaryColor }} />
@@ -586,152 +652,157 @@ export default function CompanySetupPage() {
                 </div>
 
                 <div hidden={step !== 2}>
-                <SectionCard title="Banking & Document Defaults" description="Optional banking details and defaults for new documents.">
-                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
-                        <Field label="Bank Name">
-                            <TextInput value={settings.bankName} onChange={(e) => update({ bankName: e.target.value })} placeholder="HDFC Bank Ltd." />
-                        </Field>
-                        <Field label="Account Name">
-                            <TextInput value={settings.accountName} onChange={(e) => update({ accountName: e.target.value })} placeholder="BuilderDocs Projects Pvt. Ltd." />
-                        </Field>
-                        <Field label="Account Number" error={fieldError('accountNumber')}>
-                            <div className="relative">
+                <SectionCard
+                    title="Banking & document defaults"
+                    actions={(
+                        <Checkbox
+                            label="Show bank details on quotations"
+                            checked={Boolean(settings.showBankOnPdf)}
+                            onChange={(checked) => update({ showBankOnPdf: checked })}
+                        />
+                    )}
+                >
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <Field label="Bank Name" required={bankDetailsEntered} error={fieldError('bankName')}>
+                                <TextInput value={settings.bankName} onBlur={() => handleBlur('bankName')} onChange={(e) => update({ bankName: e.target.value })} placeholder="HDFC Bank Ltd." />
+                            </Field>
+                            <Field label="Account Name">
+                                <TextInput value={settings.accountName} onChange={(e) => update({ accountName: e.target.value })} placeholder="BuilderDocs Projects Pvt. Ltd." />
+                            </Field>
+                            <Field label="Account Number" required={bankDetailsEntered} error={fieldError('accountNumber')}>
+                                <div className="relative">
+                                    <TextInput
+                                        value={displayAccountNumber}
+                                        onBlur={() => handleBlur('accountNumber')}
+                                        onChange={(e) => update({ accountNumber: e.target.value.replace(/\D/g, '') })}
+                                        placeholder="123456789012"
+                                        type={showBankNumber || !bankNumberMasked ? 'text' : 'password'}
+                                    />
+                                    {settings.accountNumber ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowBankNumber((prev) => !prev)}
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                                            aria-label="Toggle account number visibility"
+                                            aria-pressed={showBankNumber}
+                                        >
+                                            {showBankNumber ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    ) : null}
+                                </div>
+                            </Field>
+                            <Field label="IFSC" required={bankDetailsEntered} error={fieldError('ifsc')}>
                                 <TextInput
-                                    value={displayAccountNumber}
-                                    onBlur={() => handleBlur('accountNumber')}
-                                    onChange={(e) => update({ accountNumber: e.target.value.replace(/\D/g, '') })}
-                                    placeholder="123456789012"
-                                    type={showBankNumber || !bankNumberMasked ? 'text' : 'password'}
+                                    value={settings.ifsc}
+                                    onBlur={() => handleBlur('ifsc')}
+                                    onChange={(e) => update({ ifsc: e.target.value.toUpperCase().replace(/\s+/g, '') })}
+                                    maxLength={11}
+                                    placeholder="HDFC0001234"
                                 />
-                                {settings.accountNumber ? (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (bankNumberMasked) {
-                                                setShowBankNumber((prev) => !prev);
-                                                return;
-                                            }
-                                            setShowBankNumber((prev) => !prev);
-                                        }}
-                                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                                        aria-label="Toggle account number visibility"
-                                    >
-                                        {showBankNumber ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                    </button>
-                                ) : null}
-                            </div>
-                        </Field>
-                        <Field label="IFSC" error={fieldError('ifsc')}>
-                            <TextInput
-                                value={settings.ifsc}
-                                onBlur={() => handleBlur('ifsc')}
-                                onChange={(e) => update({ ifsc: e.target.value.toUpperCase().replace(/\s+/g, '') })}
-                                maxLength={11}
-                                placeholder="HDFC0001234"
-                            />
-                        </Field>
-                        <Field label="Branch">
-                            <TextInput value={settings.branch} onChange={(e) => update({ branch: e.target.value })} placeholder="Banjara Hills" />
-                        </Field>
-                        <Field label="UPI ID" error={fieldError('upiId')}>
-                            <TextInput
-                                value={settings.upiId}
-                                onBlur={() => handleBlur('upiId')}
-                                onChange={(e) => update({ upiId: e.target.value })}
-                                placeholder="username@upi"
-                            />
-                        </Field>
-                        <Field label="Quotation Prefix">
-                            <TextInput value={settings.prefix} onChange={(e) => update({ prefix: e.target.value })} placeholder="DOC/QTN" />
-                        </Field>
-                        <Field label="Booking Prefix">
-                            <TextInput value={settings.bookingPrefix ?? ''} onChange={(e) => update({ bookingPrefix: e.target.value })} placeholder="DOC/RCP" />
-                        </Field>
-                        <Field label="Default Validity" required={true} error={fieldError('defaultValidity')}>
-                            <Select value={settings.defaultValidity} onChange={(e) => update({ defaultValidity: e.target.value })}>
-                                {VALIDITY_OPTIONS.map((value) => (
-                                    <option key={value} value={value}>{value}</option>
-                                ))}
-                            </Select>
-                        </Field>
-                        <Field label="Default State" required={true} error={fieldError('defaultState')}>
-                            <Select value={settings.defaultState} onChange={(e) => update({ defaultState: e.target.value })}>
-                                {INDIAN_STATES.map((state) => (
-                                    <option key={state} value={state}>{state}</option>
-                                ))}
-                            </Select>
-                        </Field>
-                        <Field label="Default Tax" error={fieldError('defaultTaxRate')}>
-                            <Select
-                                value={taxPresetValue}
-                                onChange={(e) => {
-                                    const selected = DEFAULT_TAX_OPTIONS.find((option) => option.label === e.target.value);
-                                    if (selected) {
-                                        update({ defaultTaxName: selected.name, defaultTaxRate: selected.rate });
-                                        return;
-                                    }
-                                    update({ defaultTaxName: settings.defaultTaxName || 'GST', defaultTaxRate: Number(settings.defaultTaxRate) || 0 });
-                                }}
-                            >
-                                {DEFAULT_TAX_OPTIONS.map((option) => (
-                                    <option key={option.label} value={option.label}>{option.label}</option>
-                                ))}
-                                <option value="custom">Custom</option>
-                            </Select>
-                        </Field>
-                        <Field label="Default Tax Rate (%)" error={fieldError('defaultTaxRate')}>
-                            <TextInput
-                                type="number"
-                                min={0}
-                                step={0.01}
-                                value={Number(settings.defaultTaxRate) || 0}
-                                onBlur={() => handleBlur('defaultTaxRate')}
-                                onChange={(e) => {
-                                    const nextRate = Number(e.target.value);
-                                    update({ defaultTaxRate: Number.isFinite(nextRate) ? nextRate : 0 });
-                                }}
-                            />
-                        </Field>
+                            </Field>
+                            <Field label="Branch">
+                                <TextInput value={settings.branch} onChange={(e) => update({ branch: e.target.value })} placeholder="Banjara Hills" />
+                            </Field>
+                            <Field label="UPI ID" error={fieldError('upiId')}>
+                                <TextInput
+                                    value={settings.upiId}
+                                    onBlur={() => handleBlur('upiId')}
+                                    onChange={(e) => update({ upiId: e.target.value })}
+                                    placeholder="username@upi"
+                                />
+                            </Field>
+                            <Field label="Quotation Prefix">
+                                <TextInput value={settings.prefix} onChange={(e) => update({ prefix: e.target.value })} placeholder="DOC/QTN" />
+                            </Field>
+                            <Field label="Booking Prefix">
+                                <TextInput value={settings.bookingPrefix ?? ''} onChange={(e) => update({ bookingPrefix: e.target.value })} placeholder="DOC/RCP" />
+                            </Field>
+                            <Field label="Default Validity" required={true} error={fieldError('defaultValidity')}>
+                                <Select value={settings.defaultValidity} onChange={(e) => update({ defaultValidity: e.target.value })}>
+                                    {VALIDITY_OPTIONS.map((value) => (
+                                        <option key={value} value={value}>{value}</option>
+                                    ))}
+                                </Select>
+                            </Field>
+                            <Field label="Default State" required={true} error={fieldError('defaultState')}>
+                                <Select value={settings.defaultState} onChange={(e) => update({ defaultState: e.target.value })}>
+                                    {INDIAN_STATES.map((state) => (
+                                        <option key={state} value={state}>{state}</option>
+                                    ))}
+                                </Select>
+                            </Field>
+                            <Field label="Default Tax" error={fieldError('defaultTaxRate')}>
+                                <Select
+                                    value={taxPresetValue}
+                                    onChange={(e) => {
+                                        const selected = DEFAULT_TAX_OPTIONS.find((option) => option.label === e.target.value);
+                                        if (selected) {
+                                            update({ defaultTaxName: selected.name, defaultTaxRate: selected.rate });
+                                            return;
+                                        }
+                                        update({ defaultTaxName: settings.defaultTaxName || 'GST', defaultTaxRate: Number(settings.defaultTaxRate) || 0 });
+                                    }}
+                                >
+                                    {DEFAULT_TAX_OPTIONS.map((option) => (
+                                        <option key={option.label} value={option.label}>{option.label}</option>
+                                    ))}
+                                    <option value="custom">Custom</option>
+                                </Select>
+                            </Field>
+                            <Field label="Default Tax Rate (%)" error={fieldError('defaultTaxRate')}>
+                                <TextInput
+                                    type="number"
+                                    min={0}
+                                    step={0.01}
+                                    value={Number(settings.defaultTaxRate) || 0}
+                                    onBlur={() => handleBlur('defaultTaxRate')}
+                                    onChange={(e) => {
+                                        const nextRate = Number(e.target.value);
+                                        update({ defaultTaxRate: Number.isFinite(nextRate) ? nextRate : 0 });
+                                    }}
+                                />
+                            </Field>
                     </div>
                 </SectionCard>
                 </div>
+            </main>
 
-                <div className="flex flex-wrap items-center justify-between rounded-xl border border-[#D8D2C4] bg-[#F1EEE7] px-3 py-2 text-xs text-[var(--text-secondary)]">
-                    <div className="flex items-center gap-2 text-[var(--text)]">
-                        <ShieldCheck className="h-3.5 w-3.5 text-[var(--primary)]" />
-                        Basic company details are saved independently from optional branding, banking, and GST details.
-                    </div>
-                    <div className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-[var(--success-fg)]" />
-                        Save is not blocked by missing logo, signature, GSTIN, PAN, or bank details.
-                    </div>
-                </div>
-
-                <div className="sticky bottom-0 z-20 border-t border-[#D8D2C4] bg-white/95 px-3 py-2 shadow-[0_-8px_24px_rgba(30,42,50,0.08)] backdrop-blur-sm">
-                    <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
-                        <div className="text-xs text-[var(--text-muted)]">
-                            {hasUnsavedChanges ? 'You have unsaved changes.' : 'All changes saved.'}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            {step > 0 && (
-                                <AppButton variant="secondary" onClick={() => setStep(step - 1)} className="py-2 text-sm">
-                                    <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
-                                </AppButton>
-                            )}
-                            {step < SETUP_STEPS.length - 1 ? (
-                                <AppButton onClick={() => setStep(step + 1)} className="min-w-[120px] py-2 text-sm">
-                                    Next <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                                </AppButton>
-                            ) : (
-                                <AppButton onClick={handleSave} loading={saving} loadingText="Saving company…" className="min-w-[150px] py-2 text-sm">
-                                    <Save className="h-4 w-4" /> Save & Continue
-                                </AppButton>
-                            )}
-                        </div>
+            <div className="sticky bottom-0 z-20 border-t border-[var(--border)] bg-white/95 shadow-[0_-8px_24px_rgba(30,42,50,0.08)] backdrop-blur-sm">
+                <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-2 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                    <p className="hidden items-center gap-1.5 text-xs text-[var(--text-muted)] sm:flex">
+                        {hasUnsavedChanges ? (
+                            <>
+                                <Info className="h-3.5 w-3.5 text-[var(--warning-fg)]" aria-hidden="true" /> Unsaved changes. Your company is created when you save.
+                            </>
+                        ) : (
+                            <>
+                                <ShieldCheck className="h-3.5 w-3.5 text-[var(--primary)]" aria-hidden="true" /> Your company is created when you save on the last step.
+                            </>
+                        )}
+                    </p>
+                    <div className="flex items-center gap-2 sm:justify-end">
+                        {step > 0 && (
+                            <AppButton variant="secondary" onClick={() => setStep(step - 1)} className="min-w-0 flex-1 sm:min-w-[110px] sm:flex-none">
+                                <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
+                            </AppButton>
+                        )}
+                        {step === 1 && (
+                            <AppButton variant="ghost" onClick={() => setStep(2)} className="px-3 sm:flex-none">
+                                <span className="sm:hidden">Skip</span><span className="hidden sm:inline">Skip for now</span>
+                            </AppButton>
+                        )}
+                        {step < SETUP_STEPS.length - 1 ? (
+                            <AppButton onClick={() => setStep(step + 1)} className="min-w-0 flex-1 sm:min-w-[160px] sm:flex-none">
+                                Next <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                            </AppButton>
+                        ) : (
+                            <AppButton onClick={handleSave} loading={saving} loadingText="Saving company…" className="min-w-0 flex-1 sm:min-w-[160px] sm:flex-none">
+                                <Save className="h-4 w-4" /> Save & Continue
+                            </AppButton>
+                        )}
                     </div>
                 </div>
             </div>
         </div>
     );
 }
-

@@ -366,6 +366,13 @@ export function validateCompanySettings(settingsToValidate: CompanySettings): Re
     nextErrors.gstin = expected
       ? `GSTIN should start with ${expected} for ${settingsToValidate.state}.`
       : 'Invalid GSTIN format.';
+  } else if (settingsToValidate.gstin && settingsToValidate.pan && !nextErrors.pan) {
+    // Characters 3-12 of a GSTIN are the holder's PAN.
+    const gstin = settingsToValidate.gstin.replace(/\s+/g, '').toUpperCase();
+    const pan = settingsToValidate.pan.trim().toUpperCase();
+    if (gstin.slice(2, 12) !== pan) {
+      nextErrors.gstin = 'GSTIN does not match the PAN entered.';
+    }
   }
   if (!settingsToValidate.defaultValidity) {
     nextErrors.defaultValidity = 'Default validity is required.';
@@ -378,6 +385,32 @@ export function validateCompanySettings(settingsToValidate: CompanySettings): Re
   }
 
   return nextErrors;
+}
+
+/**
+ * Company Setup rules, layered on the shared company-settings validation (which Settings also uses).
+ * Kept separate so existing companies are never blocked from saving Settings by the first-run requirements.
+ */
+export function validateCompanySetup(settings: CompanySettings): Record<string, string> {
+  const errors = validateCompanySettings(settings);
+
+  if (!settings.city.trim()) {
+    errors.city = 'City is required.';
+  }
+  if (!settings.mobile.trim() && !settings.email.trim()) {
+    errors.contact = 'Add a phone number or an email so customers can reach you.';
+  }
+
+  // Partial bank details look broken on a document, so they are all-or-nothing.
+  const hasBankDetails = [settings.bankName, settings.accountName, settings.accountNumber, settings.ifsc]
+    .some((value) => (value ?? '').trim());
+  if (hasBankDetails) {
+    if (!settings.bankName.trim()) errors.bankName = 'Bank name is required with bank details.';
+    if (!settings.accountNumber.trim() && !errors.accountNumber) errors.accountNumber = 'Account number is required with bank details.';
+    if (!settings.ifsc.trim() && !errors.ifsc) errors.ifsc = 'IFSC is required with bank details.';
+  }
+
+  return errors;
 }
 
 export function validityDays(validity: string): number {

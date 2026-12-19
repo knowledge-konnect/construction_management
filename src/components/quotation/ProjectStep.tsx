@@ -276,7 +276,7 @@ export default function ProjectStep() {
               {projectTypeOptions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
           </Field>
-          <Field label="Floors">
+          <Field label="Floors" description="G+1 means ground floor plus 1 upper floor, G+2 means ground plus 2 upper floors, and so on.">
             <Select
               value={isCustomFloors ? 'Custom' : q.project.floors}
               onChange={(e) => {

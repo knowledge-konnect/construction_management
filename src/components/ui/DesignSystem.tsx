@@ -1,6 +1,7 @@
 import { ButtonLoader } from '@/components/loading/Loaders';
+import { useDialogFocus } from '@/lib/useDialogFocus';
 import { X } from 'lucide-react';
-import { type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, useEffect, useId } from 'react';
+import { type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, useEffect, useId, useRef } from 'react';
 
 export function AppButton({
     children,
@@ -29,9 +30,19 @@ export function AppButton({
             type={type ?? 'button'}
             disabled={props.disabled || loading}
             aria-busy={loading}
-            className={`inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${variants[variant]} ${className}`}
+            className={`relative inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${variants[variant]} ${className}`}
         >
-            {loading ? <ButtonLoader label={loadingText} /> : children}
+            {loading && loadingText ? (
+                <ButtonLoader label={loadingText} />
+            ) : loading ? (
+                // No loading text: keep the label (hidden) so the button doesn't change width, and centre the spinner over it.
+                <>
+                    <span className="invisible inline-flex items-center justify-center gap-2">{children}</span>
+                    <span className="absolute inset-0 flex items-center justify-center"><ButtonLoader /></span>
+                </>
+            ) : (
+                children
+            )}
         </button>
     );
 }
@@ -199,7 +210,15 @@ export function StatusPill({
     tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'info';
 }) {
     // Soft tint + dark text of the same hue. Colours live in index.css (.badge-*).
-    return <span className={`badge badge-${tone}`}>{label}</span>;
+    // Full class names are written out so Tailwind keeps every variant (it cannot see `badge-${tone}`).
+    const toneClass = {
+        neutral: 'badge-neutral',
+        success: 'badge-success',
+        warning: 'badge-warning',
+        danger: 'badge-danger',
+        info: 'badge-info',
+    }[tone];
+    return <span className={`badge ${toneClass}`}>{label}</span>;
 }
 
 export function EmptyState({
@@ -251,6 +270,8 @@ export function Modal({
     children: ReactNode;
 }) {
     const titleId = useId();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const handleDialogKeyDown = useDialogFocus(dialogRef);
 
     useEffect(() => {
         const handleEscape = (event: KeyboardEvent) => {
@@ -271,9 +292,12 @@ export function Modal({
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--navy)]/50 p-3 sm:p-4" onClick={onClose}>
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
+                tabIndex={-1}
+                onKeyDown={handleDialogKeyDown}
                 onClick={(event) => event.stopPropagation()}
                 className={`flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-modal ${modalSizes[size]}`}
             >
@@ -284,6 +308,7 @@ export function Modal({
                     </div>
                     <button
                         type="button"
+                        data-dialog-close
                         onClick={onClose}
                         aria-label={`Close ${title.toLowerCase()} dialog`}
                         className={`inline-flex shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-soft)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${compactHeader ? 'h-8 w-8' : 'h-9 w-9'}`}
@@ -298,7 +323,7 @@ export function Modal({
 }
 
 export function SkeletonRow({ className = '' }: { className?: string }) {
-    return <div className={`animate-pulse rounded-lg bg-[var(--border)] ${className}`} />;
+    return <div className={`skeleton rounded-lg ${className}`} />;
 }
 
 export function TabList({

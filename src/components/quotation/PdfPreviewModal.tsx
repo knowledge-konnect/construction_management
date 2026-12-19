@@ -3,7 +3,8 @@ import { AppButton } from '@/components/ui/DesignSystem';
 import type { CompanySettings, Quotation } from '@/lib/models';
 import { buildQuotationPDFBlob, quotationPdfFilename } from '@/lib/pdf';
 import { AlertTriangle, Download, ExternalLink, Mail, MessageCircle, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useDialogFocus } from '@/lib/useDialogFocus';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface Props {
   quotation: Quotation;
@@ -14,6 +15,8 @@ interface Props {
 export default function PdfPreviewModal({ quotation, settings, onClose }: Props) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const handleDialogKeyDown = useDialogFocus(dialogRef);
 
   const filename = useMemo(() => quotationPdfFilename(quotation), [quotation]);
   const generating = !error && !blobUrl;
@@ -81,9 +84,12 @@ export default function PdfPreviewModal({ quotation, settings, onClose }: Props)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy/50 p-3 sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="PDF preview"
+        tabIndex={-1}
+        onKeyDown={handleDialogKeyDown}
         onClick={(event) => event.stopPropagation()}
         className="relative flex w-full max-w-3xl flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-modal"
       >
@@ -92,7 +98,7 @@ export default function PdfPreviewModal({ quotation, settings, onClose }: Props)
             <h3 className="truncate text-base font-semibold text-[var(--text)]">PDF Preview — {quotation.quotationNumber}</h3>
             <p className="truncate text-xs text-[var(--text-muted)]">{filename}</p>
           </div>
-          <button onClick={onClose} className="flex-shrink-0 rounded-lg p-2 text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]" aria-label="Close preview">
+          <button data-dialog-close onClick={onClose} className="flex-shrink-0 rounded-lg p-2 text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]" aria-label="Close preview">
             <X className="w-5 h-5" />
           </button>
         </div>

@@ -68,7 +68,7 @@ export function registerAccessRoutes(app: FastifyInstance) {
     });
     // ─── Client access ─────────────────────────────────────────────────────────
     app.get('/api/project-client-access', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
         const projectId = (request.query as { projectId?: string }).projectId;
@@ -79,7 +79,7 @@ export function registerAccessRoutes(app: FastifyInstance) {
             return reply.send({ access });
         } catch (err: any) {
             app.log.error(err, 'Failed to list project client access');
-            return reply.status(500).send({ error: 'Failed to load project client access.' });
+            return reply.status(500).send({ error: 'Failed to load project customer access.' });
         }
     });
     app.post('/api/project-client-access', async (request, reply) => {
@@ -97,7 +97,7 @@ export function registerAccessRoutes(app: FastifyInstance) {
             app.log.error(err, 'Failed to create project client access');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
-            return reply.status(500).send({ error: 'Failed to create project client access.' });
+            return reply.status(500).send({ error: 'Failed to create project customer access.' });
         }
     });
     app.delete('/api/project-client-access/:id', async (request, reply) => {
@@ -112,7 +112,7 @@ export function registerAccessRoutes(app: FastifyInstance) {
             app.log.error(err, 'Failed to revoke project client access');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
-            return reply.status(500).send({ error: 'Failed to revoke project client access.' });
+            return reply.status(500).send({ error: 'Failed to revoke project customer access.' });
         }
     });
 }

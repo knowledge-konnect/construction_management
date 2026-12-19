@@ -1,12 +1,12 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, Modal, PageHeader, StatusPill } from '@/components/ui/DesignSystem';
-import { Field, Select, TextInput } from '@/components/ui/Form';
+import { Checkbox, Field, Select, TextInput } from '@/components/ui/Form';
 import { useToast } from '@/context/ToastContext';
 import { formatDate } from '@/lib/utils';
 import {
     createPartyResult,
-    deleteParty,
+    deletePartyResult,
     listParties,
     updatePartyResult,
     type PartyRecord,
@@ -26,6 +26,8 @@ const EMPTY_FORM = {
     name: '',
     entityType: 'person' as 'person' | 'business',
     primaryRole: 'general' as ContactPrimaryRole,
+    roles: { isCustomer: false, isSupplier: false, isInvestor: false },
+    isActive: true,
     email: '',
     mobile: '',
     address: '',
@@ -138,7 +140,11 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
     const openCreate = () => {
         setEditingId(null);
         const defaultRole = effectiveTab === 'all' ? 'general' : selectedPageRole;
-        setForm({ ...EMPTY_FORM, primaryRole: defaultRole });
+        setForm({
+            ...EMPTY_FORM,
+            primaryRole: defaultRole,
+            roles: { isCustomer: defaultRole === 'customer', isSupplier: defaultRole === 'supplier', isInvestor: defaultRole === 'investor' },
+        });
         setShowForm(true);
     };
 
@@ -149,6 +155,8 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
             name: party.entityType === 'business' ? (party.name || '') : party.name,
             entityType: party.entityType,
             primaryRole: role,
+            roles: { isCustomer: party.isCustomer, isSupplier: party.isSupplier, isInvestor: party.isInvestor },
+            isActive: party.isActive,
             email: party.email,
             mobile: party.mobile,
             address: party.address,
@@ -176,11 +184,8 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
         }
 
         const role = isGeneralContactCreate ? 'general' : (form.primaryRole ?? selectedPageRole);
-        const roleFlags = {
-            isCustomer: role === 'customer',
-            isSupplier: role === 'supplier',
-            isInvestor: role === 'investor',
-        };
+        // A contact may hold several roles; the general-contact create form has no roles at all.
+        const roleFlags = isGeneralContactCreate ? { isCustomer: false, isSupplier: false, isInvestor: false } : form.roles;
 
         setIsSubmitting(true);
         const payload = {
@@ -199,6 +204,7 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
             pincode: form.pincode,
             gstin: form.gstin,
             notes: form.notes,
+            isActive: form.isActive,
         };
 
         const result = editingId ? await updatePartyResult(editingId, payload) : await createPartyResult(payload);
@@ -214,20 +220,19 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
 
     const handleDelete = async () => {
         if (!deleteId) return;
-        const ok = await deleteParty(deleteId);
+        const deleteResult = await deletePartyResult(deleteId);
         setDeleteId(null);
-        if (ok) {
+        if (deleteResult.ok) {
             push('success', `${roleLabel} deleted.`);
             void refresh();
         } else {
-            push('error', `Could not delete ${roleLabelLower}.`);
+            push('error', deleteResult.error || `Could not delete ${roleLabelLower}.`);
         }
     };
 
     const primaryRoleLabel = (party: PartyRecord) => {
-        const primaryRole = resolvePrimaryRoleFromFlags(party.isCustomer, party.isSupplier, party.isInvestor);
-        if (primaryRole === 'general') return 'General';
-        return primaryRole.charAt(0).toUpperCase() + primaryRole.slice(1);
+        const labels = [party.isCustomer && 'Customer', party.isSupplier && 'Supplier', party.isInvestor && 'Investor'].filter(Boolean);
+        return labels.length > 0 ? labels.join(' · ') : 'General';
     };
 
     const effectiveTab = pageRole ?? activeTab;
@@ -253,8 +258,8 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
                 };
             case 'all':
                 return {
-                    label: 'General Contact',
-                    labelLower: 'general contact',
+                    label: 'Other Contact',
+                    labelLower: 'other contact',
                     plural: 'Contacts',
                     emptyTitle: 'No contacts yet',
                     emptyDescription: 'Create a shared contact without assigning it to a customer, supplier or investor role.',
@@ -281,7 +286,7 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
             : effectiveTab === 'investor'
                 ? 'Manage investor records and keep funding relationships organised by project.'
                 : effectiveTab === 'all'
-                    ? 'Manage general contacts and landowners.'
+                    ? 'Manage other contacts and landowners.'
                     : 'Create a single shared contact profile and reuse it across customers, suppliers, and investors.';
     const roleLabel = roleMeta.label;
     const roleLabelLower = roleMeta.labelLower;
@@ -302,7 +307,7 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
             key: 'role',
             header: 'Role',
             sortValue: (p) => primaryRoleLabel(p),
-            cell: (p) => <StatusPill label={primaryRoleLabel(p)} tone={primaryRoleLabel(p) === 'Customer' ? 'info' : 'neutral'} />,
+            cell: (p) => <StatusPill label={primaryRoleLabel(p)} tone={p.isCustomer ? 'info' : 'neutral'} />,
         },
         {
             key: 'contact',
@@ -363,7 +368,7 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
             </div>
 
             {showForm && (
-                <Modal eyebrow={roleLabel} title={isGeneralContactCreate ? 'Add General Contact' : editingId ? `Edit ${roleLabelLower}` : `Add ${roleLabelLower}`} onClose={closeForm} size="xl">
+                <Modal eyebrow={roleLabel} title={isGeneralContactCreate ? 'Add Other Contact' : editingId ? `Edit ${roleLabelLower}` : `Add ${roleLabelLower}`} onClose={closeForm} size="xl">
                     <form onSubmit={handleSubmit} className="space-y-5">
                         {isGeneralContactCreate ? (
                             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -450,7 +455,21 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
                                         <TextInput value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} placeholder="Optional" />
                                     </Field>
                                 </div>
+                                <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                                    <span className="text-sm font-medium text-[var(--text-primary)]">Roles</span>
+                                    <Checkbox label="Customer" checked={form.roles.isCustomer} onChange={(checked) => setForm({ ...form, roles: { ...form.roles, isCustomer: checked } })} />
+                                    <Checkbox label="Supplier" checked={form.roles.isSupplier} onChange={(checked) => setForm({ ...form, roles: { ...form.roles, isSupplier: checked } })} />
+                                    <Checkbox label="Investor" checked={form.roles.isInvestor} onChange={(checked) => setForm({ ...form, roles: { ...form.roles, isInvestor: checked } })} />
+                                </div>
                             </>
+                        )}
+
+                        {editingId && (
+                          <Checkbox
+                            label="Active (inactive contacts cannot be picked on new records; use this instead of deleting one that is in use)"
+                            checked={form.isActive}
+                            onChange={(checked) => setForm({ ...form, isActive: checked })}
+                          />
                         )}
 
                         <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-4">
@@ -482,7 +501,7 @@ export default function PartiesPage({ pageRole }: PartiesPageProps) {
                             : `No ${roleMeta.plural.toLowerCase()} match your search`,
                     description: effectiveTab === 'all'
                         ? parties.length === 0
-                            ? 'Add your first general contact to reuse it for landowners and shared company records.'
+                            ? 'Add your first contact to reuse it for landowners and shared company records.'
                             : 'Try a different search term or add a new contact.'
                         : parties.length === 0
                             ? roleMeta.emptyDescription

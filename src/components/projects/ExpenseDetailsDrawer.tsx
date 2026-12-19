@@ -106,7 +106,7 @@ export default function ExpenseDetailsDrawer({ expense, onClose, onChanged, onRe
         await Promise.all([loadPayments(), onChanged()]);
     };
 
-    const statusLabel = expense.status === 'paid' ? 'Paid' : expense.status === 'partially_paid' ? 'Partially paid' : isVoid ? 'Void' : 'Unpaid';
+    const statusLabel = expense.status === 'paid' ? 'Paid' : expense.status === 'partially_paid' ? 'Partially paid' : isVoid ? 'Cancelled' : 'Unpaid';
     const statusTone = expense.status === 'paid' ? 'success' : expense.status === 'partially_paid' ? 'warning' : isVoid ? 'neutral' : 'info';
 
     return (
@@ -141,7 +141,7 @@ export default function ExpenseDetailsDrawer({ expense, onClose, onChanged, onRe
                         <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--success-fg)]">{formatCurrency(isVoid ? 0 : paid)}</p>
                     </div>
                     <div className="rounded-xl border border-[var(--border)] p-3">
-                        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{isSupplier ? 'Balance due' : 'Unpaid'}</p>
+                        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{isSupplier ? 'Pending to Supplier' : 'Unpaid'}</p>
                         <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--text)]">{formatCurrency(outstanding)}</p>
                     </div>
                 </div>
@@ -242,12 +242,12 @@ export default function ExpenseDetailsDrawer({ expense, onClose, onChanged, onRe
                             disabled={activePaymentCount > 0}
                             title={activePaymentCount > 0 ? 'Cancel the payments on this bill first.' : undefined}
                         >
-                            <Ban className="h-4 w-4" /> Void {isSupplier ? 'bill' : 'expense'}
+                            <Ban className="h-4 w-4" /> Cancel {isSupplier ? 'bill' : 'expense'}
                         </AppButton>
                     </div>
                 )}
                 {!isVoid && activePaymentCount > 0 && (
-                    <p className="text-right text-xs text-[var(--text-muted)]">This bill has payments. Cancel them first to void the bill.</p>
+                    <p className="text-right text-xs text-[var(--text-muted)]">This bill has payments. Cancel the payments first, then cancel the bill.</p>
                 )}
             </div>
 

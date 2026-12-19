@@ -183,7 +183,7 @@ function ImageUploadField({ label, hint, currentUrl, type, onProcessed, onRemove
           <button
             type="button"
             onClick={() => { onRemoved(); if (inputRef.current) inputRef.current.value = ''; }}
-            className="absolute -top-2 -right-2 w-5 h-5 bg-[var(--danger)] hover:bg-[var(--danger)] text-white rounded-full flex items-center justify-center shadow"
+            className="absolute -top-2 -right-2 w-5 h-5 bg-[var(--danger)] hover:bg-[var(--danger)] text-white rounded-full flex items-center justify-center shadow before:absolute before:-inset-3 before:content-['']"
             title="Remove image" aria-label="Remove image"
           >
             <X className="w-3 h-3" />
@@ -197,7 +197,7 @@ function ImageUploadField({ label, hint, currentUrl, type, onProcessed, onRemove
           type="button"
           onClick={() => inputRef.current?.click()}
           disabled={processing}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[var(--primary)] border border-[#8C6B38]/30 hover:bg-[#8C6B38]/5 rounded-lg disabled:opacity-60"
+          className="inline-flex min-h-[40px] items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[var(--primary)] border border-[#8C6B38]/30 hover:bg-[#8C6B38]/5 rounded-lg disabled:opacity-60"
         >
           {processing
             ? <><Loader2 className="w-4 h-4 animate-spin" /> Compressing…</>
@@ -485,7 +485,7 @@ export default function SettingsPage() {
                             update({ logoUrl: undefined });
                             if (logoInputRef.current) logoInputRef.current.value = '';
                           }}
-                          className="absolute -top-2 -right-2 w-5 h-5 bg-[var(--danger)] hover:bg-[var(--danger)] text-white rounded-full flex items-center justify-center shadow"
+                          className="absolute -top-2 -right-2 w-5 h-5 bg-[var(--danger)] hover:bg-[var(--danger)] text-white rounded-full flex items-center justify-center shadow before:absolute before:-inset-3 before:content-['']"
                           title="Remove logo" aria-label="Remove logo"
                         >
                           <X className="w-3 h-3" />
@@ -498,7 +498,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => logoInputRef.current?.click()}
                         disabled={logoProcessing}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[var(--primary)] border border-[#8C6B38]/30 hover:bg-[#8C6B38]/5 rounded-lg disabled:opacity-60"
+                        className="inline-flex min-h-[40px] items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[var(--primary)] border border-[#8C6B38]/30 hover:bg-[#8C6B38]/5 rounded-lg disabled:opacity-60"
                       >
                         {logoProcessing
                           ? <><Loader2 className="w-4 h-4 animate-spin" /> Compressing…</>
@@ -593,7 +593,7 @@ export default function SettingsPage() {
                     <button
                       type="button"
                       onClick={() => update({ primaryColor: '#1E2A32', secondaryColor: '#8C6B38' })}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-muted)]"
+                      className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1.5 text-xs md:min-h-0 text-[var(--text-secondary)] hover:bg-[var(--surface-muted)]"
                     >
                       Reset to Default Colors
                     </button>
@@ -770,7 +770,7 @@ export default function SettingsPage() {
               <Field label="Quotation Prefix">
                 <TextInput value={settings.prefix} onChange={(e) => update({ prefix: e.target.value })} />
               </Field>
-              <Field label="Booking / Receipt Prefix">
+              <Field label="Flat Booking / Receipt Prefix">
                 <TextInput
                   value={settings.bookingPrefix ?? ''}
                   onChange={(e) => update({ bookingPrefix: e.target.value })}

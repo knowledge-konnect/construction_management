@@ -40,6 +40,7 @@ import { computeStageProgress, describeDeleteBlockers, normalizeProjectBody, sta
 import { getProjectScopedAccessForRead, withExpenseAmounts } from '../routeHelpers.js';
 import { validateProjectPayload } from '../validation.js';
 import { readVoidReason } from '../dbConflict.js';
+import { investorRowGrantsAccess } from '../projects/investorInvitations.js';
 
 export function registerProjectRoutes(app: FastifyInstance) {
     // ─── List projects ─────────────────────────────────────────────────────────
@@ -323,7 +324,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
         if (user.role === 'investor' && projectIdList.length > 0) {
             const investorResult = await supabaseAdmin
                 .from('project_investors')
-                .select('id, project_id, user_id, email, company_id')
+                .select('id, project_id, user_id, email, company_id, invitation_status')
                 .in('project_id', projectIdList)
                 .eq('is_active', true);
             if (investorResult.error) throw investorResult.error;
@@ -399,6 +400,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 if (user.role === 'investor') {
                     const matchingInvestors = allInvestorRows.filter((row: any) => {
                         if (row.project_id !== project.id) return false;
+                        if (!investorRowGrantsAccess(row)) return false;
                         const rowEmail = String(row?.email ?? '').trim().toLowerCase();
                         const rowUserId = row?.user_id;
                         return rowUserId === userId || (rowUserId == null && rowEmail && rowEmail === userEmail);
@@ -492,7 +494,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
                 return reply.status(statusCode).send({ error: err.message });
             }
-            return reply.status(500).send({ error: 'Failed to load project inventory.' });
+            return reply.status(500).send({ error: 'Failed to load project flats and units.' });
         }
     });
 
@@ -524,7 +526,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
-            return reply.status(500).send({ error: 'Failed to create project inventory unit.' });
+            return reply.status(500).send({ error: 'Failed to create project flat / unit.' });
         }
     });
 
@@ -564,7 +566,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
-            return reply.status(500).send({ error: 'Failed to update project inventory unit.' });
+            return reply.status(500).send({ error: 'Failed to update project flat / unit.' });
         }
     });
 
@@ -599,7 +601,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
                 return reply.status(statusCode).send({ error: err.message });
             }
-            return reply.status(500).send({ error: 'Failed to delete project inventory unit.' });
+            return reply.status(500).send({ error: 'Failed to delete project flat / unit.' });
         }
     });
 
@@ -746,7 +748,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 return reply.send({ receipts });
             } catch (err: any) {
                 app.log.error(err, 'Failed to list project receipts');
-                return reply.status(500).send({ error: 'Failed to load client receipts.' });
+                return reply.status(500).send({ error: 'Failed to load customer receipts.' });
             }
         }
 
@@ -789,7 +791,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             const isProduction = process.env.NODE_ENV === 'production';
             return reply.status(500).send({
-                error: isProduction ? 'Failed to save client receipt.' : (err.message || 'Failed to save client receipt.'),
+                error: isProduction ? 'Failed to save customer receipt.' : (err.message || 'Failed to save customer receipt.'),
             });
         }
     });
@@ -819,7 +821,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
-            return reply.status(500).send({ error: 'Failed to update client receipt.' });
+            return reply.status(500).send({ error: 'Failed to update customer receipt.' });
         }
     });
 
@@ -846,7 +848,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
-            return reply.status(500).send({ error: 'Failed to delete client receipt.' });
+            return reply.status(500).send({ error: 'Failed to delete customer receipt.' });
         }
     });
 }

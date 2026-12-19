@@ -70,7 +70,7 @@ export default function BillingPage() {
   };
 
   if (loading) {
-    return <div className="rounded-2xl border border-[var(--border)] bg-white p-10 text-center text-sm text-[var(--text-muted)] shadow-[0_6px_18px_rgba(15,23,42,0.03)]">Loading billing details…</div>;
+    return <div className="rounded-2xl border border-[var(--border)] bg-white p-10 text-center text-sm text-[var(--text-muted)] shadow-[0_6px_18px_rgba(15,23,42,0.03)]">Loading plan details…</div>;
   }
 
   const isPaid = sub?.plan === 'paid' && sub.status === 'active';
@@ -78,7 +78,7 @@ export default function BillingPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
-        title="Billing"
+        title="Plan & Subscription"
         description="Manage your company’s BuilderDocs plan and renewal status."
       />
 
@@ -127,7 +127,7 @@ export default function BillingPage() {
           </ul>
 
           {!canManage ? (
-            <p className="text-sm text-slate-400">Only a company owner or admin can upgrade billing.</p>
+            <p className="text-sm text-slate-400">Only a company owner or admin can change the plan.</p>
           ) : (
             <div className="flex flex-col gap-3 sm:flex-row">
               {/* Upgrades are switched off until paid plans launch. Remove `disabled` on both buttons to turn them back on. */}

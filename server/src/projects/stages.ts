@@ -80,7 +80,7 @@ export async function resequenceProjectStages(projectId: string, wantedOrder?: (
 function parseRequestedSequence(value: unknown): number | null {
     if (value === undefined || value === null || value === '') return null;
     const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed <= 0) throw stageError('Sequence number must be a whole number greater than 0.', 400);
+    if (!Number.isInteger(parsed) || parsed <= 0) throw stageError('Order number must be a whole number greater than 0.', 400);
     return parsed;
 }
 

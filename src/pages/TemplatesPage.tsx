@@ -46,7 +46,7 @@ export default function TemplatesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="BOQ Templates"
+        title="BOQ Templates (Bill of Quantities)"
         description="Start a new quotation from a pre-built structure and reuse consistent specification libraries."
       />
 

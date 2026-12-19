@@ -65,7 +65,7 @@ flowchart TD
 | `investors` | Legacy investor master mirrored into shared parties by migration 0008 |
 | `parties` | Shared customer/supplier/investor/person or business contact entity |
 
-Party roles are booleans: `is_customer`, `is_supplier`, `is_investor`. Migration 0019 adds generic contact fields. Migration 0008 backfills customer/investor parties.
+Party roles are booleans: `is_customer`, `is_supplier`, `is_investor`; a contact may hold several. Migration 0019 adds generic contact fields. Migration 0008 backfills customer/investor parties. Migration 0054 (written, not applied) adds partial unique indexes per company on live rows: `parties` email and GSTIN, and email and GSTIN of `customers` that are not linked to a contact. Name and mobile are deliberately not unique.
 
 ## 4. Documents and quotations
 
@@ -287,6 +287,7 @@ Migration sequence highlights:
 - `0001`: initial application schema.
 - `0005`–`0007`: membership integrity and uniqueness.
 - `0008`–`0010`: shared parties and party/FK migration.
+- `0054`: contact identity unique indexes (email, GSTIN) with a pre-flight duplicate check; changes no data.
 - `0011`–`0014`: budget and company-scoped financial fields.
 - `0015`–`0017`: project-with-stages, business models, joint development.
 - `0018`–`0021`: units, parties, expense type, booking project links.
@@ -331,3 +332,7 @@ Rollback SQL is present for migrations 0022 and 0030. It must not be run casuall
 | `trg_company_expenses_scope` | Category must be global or the company's and `company`/`both`; payment method must be global or the company's |
 | `trg_company_expenses_voided_immutable` | A cancelled company expense cannot change (clearing a user reference on user deletion is allowed) |
 | `apply_company_expense_change(company, actor, action, id, values, reason)` | Create / update / void plus the `expense_audit_log` row in one transaction. Reason required to cancel and to edit a paid expense. Execute granted to `service_role` only. |
+
+### Migration 0053 (Rent category for company expenses)
+
+Sets the global `rent` category to `applies_to = 'both'` when an earlier seed had left it as `project`, so Rent appears in the Company Expenses category list and still appears in project expense pickers. No expense rows are changed.

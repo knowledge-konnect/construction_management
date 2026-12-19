@@ -15,8 +15,8 @@ test('isStaleVersion compares moments and ignores a missing version', () => {
 
 test('describeRemapWarning only speaks up when customer money is recorded', () => {
     assert.equal(describeRemapWarning({ clientReceipts: 0, bookingReceipts: 0 }), null);
-    assert.match(describeRemapWarning({ clientReceipts: 2, bookingReceipts: 0 }) ?? '', /2 client receipts/);
-    assert.match(describeRemapWarning({ clientReceipts: 1, bookingReceipts: 3 }) ?? '', /1 client receipt and 3 booking receipts/);
+    assert.match(describeRemapWarning({ clientReceipts: 2, bookingReceipts: 0 }) ?? '', /2 customer receipts/);
+    assert.match(describeRemapWarning({ clientReceipts: 1, bookingReceipts: 3 }) ?? '', /1 customer receipt and 3 flat bookings/);
 });
 
 let original: unknown;

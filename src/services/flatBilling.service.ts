@@ -102,7 +102,12 @@ export interface SaveFlatBillingResult {
 export async function saveFlatBilling(billing: FlatBilling, companyId: string, _userId: string): Promise<SaveFlatBillingResult> {
   // Always cache the draft locally first — if the network request below
   // fails, the user's edits aren't lost and can be recovered on retry.
-  flatBillingRepo.save(currentStorageScope(companyId), billing);
+  try {
+    flatBillingRepo.save(currentStorageScope(companyId), billing);
+  } catch (cacheError) {
+    // A full or blocked browser cache must not stop the save to the server.
+    console.warn('Could not cache the receipt locally', cacheError);
+  }
 
   const { data, error } = await apiPost<{ ok: boolean; id: string; receiptNumber?: string }>('/api/flat-billings', {
     flatBilling: {
@@ -118,7 +123,7 @@ export async function saveFlatBilling(billing: FlatBilling, companyId: string, _
     console.warn('Failed to save receipt to the server; it remains cached locally until the next successful save', error);
     return {
       ok: false,
-      error: error || 'The booking receipt could not be saved. Please try again.',
+      error: error || 'The flat booking could not be saved. Please try again.',
     };
   }
 

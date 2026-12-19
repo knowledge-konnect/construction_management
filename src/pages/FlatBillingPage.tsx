@@ -35,7 +35,9 @@ export default function FlatBillingPage() {
   useEffect(() => { void refresh(); }, [company, selectedProjectId]);
   useEffect(() => {
     if (!company) return;
-    void listProjects().then(setProjects).catch(() => setProjects([]));
+    void listProjects()
+      .then((list) => setProjects(list.filter((project) => project.businessModel === 'property_development')))
+      .catch(() => setProjects([]));
   }, [company]);
 
   const handleDelete = async () => {
@@ -46,9 +48,9 @@ export default function FlatBillingPage() {
     setDeleting(false);
     if (ok) {
       await refresh();
-      push('success', 'Booking receipt deleted successfully. This receipt is now removed from your records.');
+      push('success', 'Flat booking deleted successfully. It is now removed from your records.');
     } else {
-      push('error', 'Could not delete the receipt. Please try again.');
+      push('error', 'Could not delete the flat booking. Please try again.');
     }
   };
 
@@ -63,7 +65,7 @@ export default function FlatBillingPage() {
     try {
       const { generateFlatBillingPDFImpl } = await import('@/lib/flatBillingPdf');
       await generateFlatBillingPDFImpl(rec, settings);
-      push('success', 'Booking receipt PDF downloaded successfully.');
+      push('success', 'Flat booking PDF downloaded successfully.');
     } catch {
       push('error', 'Failed to generate PDF. Please try again.');
     } finally {
@@ -78,12 +80,12 @@ export default function FlatBillingPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Booking Receipts"
-        description="Create booking receipts and planned installment schedules for apartment and flat sales."
+        title="Flat Bookings"
+        description="Create flat bookings and planned installment schedules for apartment and flat sales."
         actions={
           <AppButton onClick={() => navigate('/flat-billing/new')}>
             <Plus className="h-4 w-4" />
-            Create Booking Receipt
+            Create Flat Booking
           </AppButton>
         }
       />
@@ -104,7 +106,7 @@ export default function FlatBillingPage() {
         </div>
         <div className="grid gap-3 md:grid-cols-3">
           <div className="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-[0_8px_18px_rgba(15,23,42,0.04)]">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Receipts</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Bookings</p>
             <div className="mt-3 flex items-center justify-between gap-2">
               <p className="text-2xl font-bold tracking-[-0.04em] text-[var(--text)]">{visibleRecords.length}</p>
               <span className="inline-flex items-center rounded-full border border-[var(--info-border)] bg-[var(--info-soft)] px-2.5 py-1 text-xs font-medium text-[var(--info-fg)]">Live</span>
@@ -127,19 +129,19 @@ export default function FlatBillingPage() {
         </div>
       </div>
 
-      {generatingPdfId && <DocumentGenerationLoader label="Generating booking receipt PDF…" />}
+      {generatingPdfId && <DocumentGenerationLoader label="Generating flat booking PDF…" />}
 
       {loading ? (
         <SkeletonLoader variant="table" rows={8} className="rounded-2xl" />
       ) : visibleRecords.length === 0 ? (
         <EmptyState
           icon={<Building2 className="h-6 w-6 text-[var(--primary)]" />}
-          title={selectedProjectId ? 'No receipts for this project' : 'No booking receipts yet'}
-          description={selectedProjectId ? 'This project has no linked booking receipts yet.' : 'Create a booking receipt to generate a professional flat booking PDF for your sale workflow.'}
+          title={selectedProjectId ? 'No flat bookings for this project' : 'No flat bookings yet'}
+          description={selectedProjectId ? 'This project has no linked flat bookings yet.' : 'Create a flat booking to generate a professional flat booking PDF for your sale workflow.'}
           action={
             <AppButton onClick={() => navigate('/flat-billing/new')}>
               <Plus className="h-4 w-4" />
-              Create Booking Receipt
+              Create Flat Booking
             </AppButton>
           }
         />
@@ -157,7 +159,7 @@ export default function FlatBillingPage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <h3 className="truncate text-base font-semibold text-[var(--text)]">
-                      {rec.buyerName || 'Untitled Receipt'}
+                      {rec.buyerName || 'Untitled Booking'}
                     </h3>
                     <p className="mt-1 truncate text-xs text-[var(--text-muted)]">
                       {rec.projectName ? `${rec.projectName} • ` : ''}{rec.receiptNumber}
@@ -199,7 +201,7 @@ export default function FlatBillingPage() {
                     disabled={deleting}
                     onClick={() => setDeleteId(rec.id)}
                     className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger-fg)] disabled:cursor-not-allowed disabled:opacity-50"
-                    aria-label="Delete receipt"
+                    aria-label="Delete flat booking"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -212,10 +214,10 @@ export default function FlatBillingPage() {
 
       <ConfirmDialog
         open={!!deleteId}
-        title="Delete booking receipt?"
-        message="This will permanently delete this booking receipt. This cannot be undone."
+        title="Delete flat booking?"
+        message="This will permanently delete this flat booking. This cannot be undone."
         danger
-        confirmLabel={deleting ? 'Deleting…' : 'Delete booking receipt'}
+        confirmLabel={deleting ? 'Deleting…' : 'Delete flat booking'}
         onConfirm={handleDelete}
         onCancel={() => setDeleteId(null)}
       />

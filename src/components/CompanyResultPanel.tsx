@@ -11,11 +11,11 @@ type Line = { label: string; value: number | null | undefined; subtotal?: boolea
 export default function CompanyResultPanel({ figures, periodLabel }: { figures: CompanyResultFigures; periodLabel: string }) {
     const groups: Array<{ title: string; lines: Line[]; note: string }> = [
         {
-            title: 'Spending',
+            title: 'Expenses',
             lines: [
-                { label: 'Project spend', value: figures.projectSpend },
-                { label: 'Company overhead', value: figures.companyOverhead },
-                { label: 'Total spend', value: figures.totalSpend, total: true },
+                { label: 'Project expenses', value: figures.projectSpend },
+                { label: 'Office Expenses', value: figures.companyOverhead },
+                { label: 'Total expenses', value: figures.totalSpend, total: true },
             ],
             note: 'Bills and expenses by date, paid or not.',
         },
@@ -23,19 +23,19 @@ export default function CompanyResultPanel({ figures, periodLabel }: { figures: 
             title: 'Result',
             lines: [
                 { label: 'Project revenue (excl. GST)', value: figures.projectRevenue },
-                { label: 'Less project spend', value: figures.projectSpend },
+                { label: 'Less project expenses', value: figures.projectSpend },
                 { label: 'Project result', value: figures.projectResult, subtotal: true },
-                { label: 'Less company overhead', value: figures.companyOverhead },
-                { label: 'Company result after overhead', value: figures.profitAfterOverhead, total: true },
+                { label: 'Less office & general expenses', value: figures.companyOverhead },
+                { label: 'Company result after office & general expenses', value: figures.profitAfterOverhead, total: true },
             ],
             note: 'Revenue is issued invoices without GST, so it is lower than Total Invoiced when GST is charged. A management figure, not statutory profit.',
         },
         {
             title: 'Cash',
             lines: [
-                { label: 'Project net cash flow', value: figures.projectNetCashFlow },
-                { label: 'Less overhead paid', value: figures.companyOverheadPaid },
-                { label: 'Cash flow after overhead', value: figures.companyNetCashFlowAfterOverhead, total: true },
+                { label: 'Cash in – cash out', value: figures.projectNetCashFlow },
+                { label: 'Less office & general expenses paid', value: figures.companyOverheadPaid },
+                { label: 'Cash in – cash out after office & general expenses', value: figures.companyNetCashFlowAfterOverhead, total: true },
             ],
             note: 'Money received minus money paid. Not a bank balance.',
         },
@@ -44,8 +44,8 @@ export default function CompanyResultPanel({ figures, periodLabel }: { figures: 
     return (
         <PremiumCard className="overflow-hidden print:break-inside-avoid">
             <div className="border-b border-[var(--border)] px-5 py-4">
-                <h2 className="text-base font-semibold text-[var(--text)]">Company result after overhead</h2>
-                <p className="mt-1 text-xs text-[var(--text-muted)]">{periodLabel}. Overhead is never added to a project's costs.</p>
+                <h2 className="text-base font-semibold text-[var(--text)]">Company result after office & general expenses</h2>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">{periodLabel}. Office & general expenses are never added to a project's costs.</p>
             </div>
             <div className="grid divide-y divide-[var(--border)] md:grid-cols-3 md:divide-x md:divide-y-0">
                 {groups.map((group) => (

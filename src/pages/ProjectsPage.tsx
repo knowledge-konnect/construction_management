@@ -9,7 +9,9 @@ import {
 } from '@/components/projects/ProjectDetailTabs';
 import DataTable, { CellStack, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, PageHeader, PremiumCard, StatusPill, TabList } from '@/components/ui/DesignSystem';
+import RowMenu from '@/components/ui/RowMenu';
 import { useCompany } from '@/context/CompanyContext';
+import { usePageLabel } from '@/context/PageLabelContext';
 import { useToast } from '@/context/ToastContext';
 import { BUSINESS_MODEL_OPTIONS, calculateProjectedMargin, getBusinessModelFormConfig, type BusinessModel } from '@/lib/businessModels';
 import type { Quotation } from '@/lib/models';
@@ -22,7 +24,7 @@ import { listMasterData, type MasterItem } from '@/services/masterData.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { listProjectStages } from '@/services/projectCost.service';
 import { createProjectResult, deleteProjectResult, getProject, listProjects, updateProjectResult, type ProjectRecord } from '@/services/project.service';
-import { Activity, CalendarClock, CheckCircle2, ChevronDown, Eye, FolderKanban, Info, MapPin, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Activity, CalendarClock, CheckCircle2, ChevronDown, Eye, FolderKanban, Info, MapPin, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -249,7 +251,7 @@ function getProjectFinancialSummary(project: ProjectRecord) {
     if (project.businessModel === 'property_development') {
         return {
             title: businessTypeLabel,
-            primary: `Projected sales: ${formatCurrency(project.projectedSalesValue ?? 0)}`,
+            primary: `Expected sales: ${formatCurrency(project.projectedSalesValue ?? 0)}`,
             secondary: `Expected project profit: ${expectedMargin === null ? 'N/A' : formatCurrency(expectedMargin)}`,
         };
     }
@@ -742,7 +744,7 @@ function ProjectFormLayout({
         : businessModelConfig.showProjectedSalesValue;
     const salesFieldLabel = form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development'
         ? 'Builder share expected sales value'
-        : businessModelConfig.projectedSalesLabel ?? 'Projected sales value';
+        : businessModelConfig.projectedSalesLabel ?? 'Expected sales value';
     const landFieldLabel = form.businessModel === 'property_development' && form.developmentArrangement === 'self'
         ? 'Land purchase cost'
         : businessModelConfig.landCostLabel ?? 'Land cost';
@@ -753,7 +755,7 @@ function ProjectFormLayout({
         ? 'Capture land investment, construction cost and expected property sales.'
         : 'Capture commercial assumptions used in margin and performance reporting.';
     const showProjectedMarginCard = businessModelConfig.showProjectedMargin;
-    const propertyDevelopmentInventoryNote = 'Flat inventory can be configured after project creation under Project Details → Project Inventory. You can add individual flat numbers, floors, towers and share allocations there.';
+    const propertyDevelopmentInventoryNote = 'Flats and units can be added after project creation under Project Details → Flats & Units. You can add individual flat numbers, floors, towers and the builder / landowner split there.';
 
     const cancelPath = mode === 'create' ? '/projects' : `/projects/${project?.id ?? ''}`;
 
@@ -983,7 +985,7 @@ function ProjectFormLayout({
                         </InputField>
 
                         {form.businessModel === 'property_development' ? (
-                            <InputField label="Development type" helper="Self-development hides JDA and landowner allocation. Joint development requires them.">
+                            <InputField label="Development type" helper="Self-development hides the Joint Development Agreement (JDA) and landowner flats. Joint development requires them.">
                                 <select
                                     value={form.developmentArrangement}
                                     onChange={(event) => {
@@ -1129,7 +1131,7 @@ function ProjectFormLayout({
                                     <p className="mt-1 text-xs text-[var(--text-muted)]">
                                         {isJointDevelopment
                                             ? 'Read-only estimate: Builder share expected sales value - estimated construction cost. Shows N/A when either value is missing.'
-                                            : 'Read-only estimate based on selected business model, budget and projected revenue inputs.'}
+                                            : 'Read-only estimate based on selected business model, budget and expected revenue inputs.'}
                                     </p>
                                 </div>
                             </div>
@@ -1138,13 +1140,13 @@ function ProjectFormLayout({
                 </SectionCard>
 
                 {form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development' ? (
-                    <SectionCard title="Property Development Allocation" description="These are project-level allocation figures used for JDA planning and reporting. Individual flat inventory records are added later under Project Details → Project Inventory.">
+                    <SectionCard title="Flat Distribution" description="How the flats of this project are divided between the builder and the landowner under the Joint Development Agreement (JDA). Individual flats and units are added later under Project Details → Flats & Units.">
                         <div className="grid gap-4 md:grid-cols-2">
-                            <InputField label="Total project flats" required helper="Project-level allocation total for the development.">
+                            <InputField label="Total project flats" required helper="Total number of flats in the development.">
                                 <input type="number" min="1" step="1" className={formFieldClass} placeholder="e.g. 120" value={form.totalProjectFlats} onChange={(event) => setForm((prev) => ({ ...prev, totalProjectFlats: event.target.value }))} />
                             </InputField>
 
-                            <InputField label="Builder share units" required helper="Project-level builder allocation count.">
+                            <InputField label="Builder's Flats" required helper="Number of flats that belong to the builder.">
                                 <input
                                     type="number"
                                     min="0"
@@ -1161,7 +1163,7 @@ function ProjectFormLayout({
                                 />
                             </InputField>
 
-                            <InputField label="Landowner share units" required helper="Project-level landowner allocation count, derived from the total and builder share.">
+                            <InputField label="Landowner's Flats" required helper="Number of flats that belong to the landowner, worked out from the total and the builder's flats.">
                                 <input type="number" min="0" step="1" readOnly className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm text-[var(--text)] shadow-sm outline-none" placeholder="Auto-calculated" value={form.landownerShareUnits} />
                             </InputField>
                         </div>
@@ -1172,7 +1174,7 @@ function ProjectFormLayout({
                 ) : null}
 
                 {form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development' ? (
-                    <SectionCard title="JDA Details" description="Capture landowner and agreement references for compliance and audits.">
+                    <SectionCard title="Joint Development Agreement (JDA) Details" description="Capture landowner and agreement references for compliance and audits.">
                         <div className="grid gap-4 md:grid-cols-2">
                             <InputField label="Landowner" required helper="Search and select the landowner party linked to this development agreement.">
                                 <LandownerPartySelector
@@ -1183,7 +1185,7 @@ function ProjectFormLayout({
                                 />
                             </InputField>
 
-                            <InputField label="JDA agreement number" helper="Agreement reference number from legal document.">
+                            <InputField label="JDA agreement number (Joint Development Agreement)" helper="Agreement reference number from legal document.">
                                 <input className={formFieldClass} placeholder="e.g. JDA-2026-014" value={form.jdaAgreementReference} onChange={(event) => setForm((prev) => ({ ...prev, jdaAgreementReference: event.target.value }))} />
                             </InputField>
 
@@ -1272,101 +1274,6 @@ function ProjectFormLayout({
 }
 
 /** "⋯" menu for less common row actions (keeps Delete one deliberate click away). */
-function RowMenu({
-    label,
-    items,
-}: {
-    label: string;
-    items: Array<{ label: string; icon: ReactNode; onSelect: () => void; danger?: boolean }>;
-}) {
-    const triggerRef = useRef<HTMLButtonElement | null>(null);
-    const menuRef = useRef<HTMLDivElement | null>(null);
-    const [open, setOpen] = useState(false);
-    const [position, setPosition] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
-
-    const toggle = () => {
-        if (!open && triggerRef.current) {
-            const rect = triggerRef.current.getBoundingClientRect();
-            const menuHeight = items.length * 40 + 8;
-            const placeAbove = rect.bottom + menuHeight + 8 > window.innerHeight;
-            setPosition({
-                top: placeAbove ? rect.top - menuHeight - 4 : rect.bottom + 4,
-                right: Math.max(8, window.innerWidth - rect.right),
-            });
-        }
-        setOpen((prev) => !prev);
-    };
-
-    useEffect(() => {
-        if (!open) return undefined;
-        const close = () => setOpen(false);
-        const onPointerDown = (event: MouseEvent) => {
-            const target = event.target as Node;
-            if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-            setOpen(false);
-        };
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                setOpen(false);
-                triggerRef.current?.focus();
-            }
-        };
-        menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-        document.addEventListener('mousedown', onPointerDown);
-        document.addEventListener('keydown', onKeyDown);
-        window.addEventListener('scroll', close, true);
-        window.addEventListener('resize', close);
-        return () => {
-            document.removeEventListener('mousedown', onPointerDown);
-            document.removeEventListener('keydown', onKeyDown);
-            window.removeEventListener('scroll', close, true);
-            window.removeEventListener('resize', close);
-        };
-    }, [open]);
-
-    return (
-        <>
-            <button
-                ref={triggerRef}
-                type="button"
-                aria-label={label}
-                aria-haspopup="menu"
-                aria-expanded={open}
-                onClick={toggle}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-            >
-                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-            </button>
-            {open ? (
-                <div
-                    ref={menuRef}
-                    role="menu"
-                    style={{ position: 'fixed', top: position.top, right: position.right }}
-                    className="z-[70] min-w-[170px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-pop)]"
-                >
-                    {items.map((item) => (
-                        <button
-                            key={item.label}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                                setOpen(false);
-                                item.onSelect();
-                            }}
-                            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none ${item.danger
-                                ? 'text-[var(--danger-fg)] hover:bg-[var(--danger-soft)] focus-visible:bg-[var(--danger-soft)]'
-                                : 'text-[var(--text)] hover:bg-[var(--surface-soft)] focus-visible:bg-[var(--surface-soft)]'}`}
-                        >
-                            <span aria-hidden="true">{item.icon}</span>
-                            {item.label}
-                        </button>
-                    ))}
-                </div>
-            ) : null}
-        </>
-    );
-}
-
 /** Select that matches the search field (input-shell) with a custom chevron instead of the browser's. */
 function FilterSelect({
     label,
@@ -1394,7 +1301,7 @@ function FilterSelect({
     );
 }
 
-/** Splits "Projected sales: ₹6,50,00,000" into its label and value so the amount can be emphasised. */
+/** Splits "Expected sales: ₹6,50,00,000" into its label and value so the amount can be emphasised. */
 function splitLabeledValue(text: string): { label: string; value: string } {
     const index = text.indexOf(': ');
     if (index === -1) return { label: '', value: text };
@@ -1412,6 +1319,7 @@ export default function ProjectsPage() {
     const [projectToDelete, setProjectToDelete] = useState<ProjectRecord | null>(null);
     const [deletingProject, setDeletingProject] = useState(false);
     const [search, setSearch] = useState('');
+    const [filtersOpen, setFiltersOpen] = useState(false);
     const [statusFilter, setStatusFilter] = useState<'all' | ProjectRecord['status']>('all');
     const [statusScopeFilter, setStatusScopeFilter] = useState<'all' | 'active'>('all');
     const [businessFilter, setBusinessFilter] = useState<'all' | BusinessModel>('all');
@@ -1619,7 +1527,7 @@ export default function ProjectsPage() {
                             <Link
                                 to={`/projects/${p.id}`}
                                 onClick={(event) => event.stopPropagation()}
-                                className="hover:underline focus-visible:underline focus-visible:outline-none"
+                                className="inline-flex min-h-[40px] items-center hover:underline focus-visible:underline focus-visible:outline-none md:min-h-0"
                             >
                                 {p.name}
                             </Link>
@@ -1637,7 +1545,7 @@ export default function ProjectsPage() {
             cell: (p) => {
                 const category = p.projectTypeSnapshot || 'Unspecified';
                 return (
-                    <div className="min-w-0 max-w-[220px]">
+                    <div className="min-w-0 max-w-[140px]">
                         <p className="truncate text-sm font-medium text-[var(--text)]" title={category}>{category}</p>
                         <p className="truncate text-xs text-[var(--text-muted)]">{getProjectFinancialSummary(p).title}</p>
                     </div>
@@ -1670,7 +1578,7 @@ export default function ProjectsPage() {
                 const primary = splitLabeledValue(summary.primary);
                 const secondary = splitLabeledValue(summary.secondary);
                 return (
-                    <dl className="min-w-[230px] space-y-0.5">
+                    <dl className="min-w-[190px] space-y-0.5">
                         <div className="flex items-baseline justify-between gap-4">
                             <dt className="text-xs text-[var(--text-muted)]">{primary.label}</dt>
                             <dd className="text-sm font-semibold tabular-nums text-[var(--text)]">{primary.value}</dd>
@@ -1690,7 +1598,7 @@ export default function ProjectsPage() {
             cell: (p) => {
                 const overdue = getTimelineNote(p)?.overdue ?? false;
                 return (
-                    <div className="min-w-[120px] space-y-1.5">
+                    <div className="min-w-[110px] space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                             <StatusPill label={statusLabelMap[p.status] ?? p.status} tone={statusToneMap[p.status] ?? 'neutral'} />
                             {overdue ? <StatusPill label="Overdue" tone="danger" /> : null}
@@ -1743,7 +1651,7 @@ export default function ProjectsPage() {
             />
 
             {/* Quick filters: one compact row instead of four tall cards */}
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                 {summaryCards.map((card) => (
                     <button
                         key={card.id}
@@ -1752,15 +1660,15 @@ export default function ProjectsPage() {
                         onClick={() => applyKpiFilter(card.id)}
                         title={loadError ? 'Unavailable while projects could not be loaded.' : card.note}
                         aria-pressed={card.active}
-                        className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-70 ${card.active
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-3 text-left transition-colors sm:gap-3 sm:px-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-70 ${card.active
                             ? 'border-[var(--primary)] bg-[var(--primary-soft)]'
                             : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--primary)]'}`}
                     >
                         <span className="flex min-w-0 items-center gap-3">
-                            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${card.active ? 'bg-[var(--surface)] text-[var(--primary)]' : 'bg-[var(--surface-soft)] text-[var(--text-secondary)]'}`}>
+                            <span className={`hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg sm:flex ${card.active ? 'bg-[var(--surface)] text-[var(--primary)]' : 'bg-[var(--surface-soft)] text-[var(--text-secondary)]'}`}>
                                 <card.icon className="h-[18px] w-[18px]" aria-hidden="true" />
                             </span>
-                            <span className="truncate text-sm font-medium text-[var(--text-secondary)]">{card.label}</span>
+                            <span className="text-sm font-medium leading-tight text-[var(--text-secondary)]">{card.label}</span>
                         </span>
                         <span className="text-xl font-bold tabular-nums tracking-[-0.02em] text-[var(--text)]">
                             {loading ? '…' : loadError ? '—' : String(card.value)}
@@ -1772,7 +1680,8 @@ export default function ProjectsPage() {
 
             <PremiumCard className="p-4">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
-                    <label className="block lg:flex-1">
+                    <div className="flex items-center gap-2 lg:contents">
+                    <label className="block flex-1 lg:flex-1">
                         <span className="sr-only">Search projects</span>
                         <span className="relative block">
                             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
@@ -1784,7 +1693,24 @@ export default function ProjectsPage() {
                             />
                         </span>
                     </label>
+                    <button
+                        type="button"
+                        onClick={() => setFiltersOpen((open) => !open)}
+                        aria-expanded={filtersOpen}
+                        aria-controls="project-filters"
+                        className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] lg:hidden"
+                    >
+                        <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                        Filters
+                        {[statusFilter, businessFilter, categoryFilter].filter((value) => value !== 'all').length > 0 ? (
+                            <span className="rounded-full bg-[var(--primary)] px-1.5 text-xs font-semibold leading-5 text-white">
+                                {[statusFilter, businessFilter, categoryFilter].filter((value) => value !== 'all').length}
+                            </span>
+                        ) : null}
+                    </button>
+                    </div>
 
+                    <div id="project-filters" className={`${filtersOpen ? 'flex' : 'hidden'} flex-col gap-3 lg:contents`}>
                     <FilterSelect
                         label="Status"
                         className="lg:w-52"
@@ -1823,6 +1749,7 @@ export default function ProjectsPage() {
                             <option key={category} value={category}>{category}</option>
                         ))}
                     </FilterSelect>
+                    </div>
                 </div>
                 {hasFiltersApplied ? (
                     <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--text-muted)]">
@@ -1851,6 +1778,7 @@ export default function ProjectsPage() {
                 rowKey={(project) => project.id}
                 onRowClick={(project) => navigate(`/projects/${project.id}`)}
                 loading={loading}
+                className="table-tight"
                 pagination={{ page, pageSize, onPageChange: setPage }}
                 empty={
                     nonDeletedProjects.length === 0
@@ -1996,6 +1924,7 @@ export function ProjectDetailPage() {
     }, [id]);
 
     const activeTab = searchParams.get('tab') || 'Overview';
+    usePageLabel(project?.name);
 
     if (loading) {
         return <SkeletonLoader variant="page" />;
@@ -2023,7 +1952,7 @@ export function ProjectDetailPage() {
         { id: 'Overview', label: 'Overview' },
         { id: 'Execution', label: 'Execution' },
         { id: 'Finance', label: 'Finance' },
-        ...(hasInventoryTab ? [{ id: 'Inventory', label: 'Inventory' }] : []),
+        ...(hasInventoryTab ? [{ id: 'Inventory', label: project.businessModel === 'material_supply' ? 'Materials' : 'Flats & Units' }] : []),
         { id: 'Documents', label: 'Documents' },
     ];
 
@@ -2095,12 +2024,15 @@ export function ProjectDetailPage() {
                                 <select
                                     id="project-status"
                                     aria-label="Change project status"
-                                    className="min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text)]"
-                                    value={project.status}
+                                    className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text-secondary)] md:min-h-[36px]"
+                                    value=""
                                     disabled={savingProjectStatus}
-                                    onChange={(event) => void handleProjectStatusChange(event.target.value as ProjectRecord['status'])}
+                                    onChange={(event) => {
+                                        if (event.target.value) void handleProjectStatusChange(event.target.value as ProjectRecord['status']);
+                                    }}
                                 >
-                                    {projectStatusTransitions.map((status) => (
+                                    <option value="" disabled>Change status…</option>
+                                    {projectStatusTransitions.filter((status) => status !== project.status).map((status) => (
                                         <option key={status} value={status}>{statusLabelMap[status]}</option>
                                     ))}
                                 </select>
@@ -2136,14 +2068,10 @@ export function ProjectDetailPage() {
                             Edit
                         </AppButton>
                         {canManage ? (
-                            <AppButton
-                                variant="danger"
-                                className="w-[136px] shrink-0 justify-center"
-                                onClick={() => setProjectToDelete(project)}
-                            >
-                                <Trash2 className="h-4 w-4" />
-                                Delete
-                            </AppButton>
+                            <RowMenu
+                                label={`More actions for ${project.name}`}
+                                items={[{ label: 'Delete project', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setProjectToDelete(project) }]}
+                            />
                         ) : null}
                     </div>
                 </div>

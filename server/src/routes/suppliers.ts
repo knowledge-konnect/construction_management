@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import {
     authorizeCompany,
     authorizeOwnedResource,
+    COMPANY_MANAGEMENT_ROLES,
     QUOTATION_ROLES,
 } from '../authz.js';
 import {
@@ -81,7 +82,7 @@ export function registerSupplierRoutes(app: FastifyInstance) {
         }
         const supplierValidationError = validateSupplierPayload({
             name: body?.name ?? 'placeholder',
-            mobile: body?.mobile,
+            mobile: body?.mobile === undefined ? '0000000000' : body.mobile,
             gstin: body?.gstin,
         });
         if (supplierValidationError && supplierValidationError !== 'Supplier name is required.') {
@@ -126,7 +127,7 @@ export function registerSupplierRoutes(app: FastifyInstance) {
                 const existing = await getSupplierRow(id);
                 return existing?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -134,6 +135,8 @@ export function registerSupplierRoutes(app: FastifyInstance) {
             await deleteSupplierRow(id);
             return reply.send({ ok: true });
         } catch (err: any) {
+            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            if (statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             app.log.error(err, 'Failed to delete supplier');
             return reply.status(500).send({ error: 'Failed to delete supplier.' });
         }

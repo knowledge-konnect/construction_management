@@ -8,7 +8,7 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
   const location = useLocation();
 
   if (loading) {
-    return <AppLoader fullscreen={false} message="Verifying your sign-in and preparing your workspace…" />;
+    return <AppLoader fullscreen={false} message="Getting things ready…" />;
   }
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location }} />;

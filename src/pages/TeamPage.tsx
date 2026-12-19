@@ -2,6 +2,7 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import { AppButton, Modal, PageHeader, StatusPill } from '@/components/ui/DesignSystem';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { Field, Select, TextInput } from '@/components/ui/Form';
+import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { addTeamMember, listTeamMembers, updateTeamMember, type TeamMember } from '@/services/team.service';
@@ -21,6 +22,7 @@ function RoleBadge({ role }: { role: TeamMember['role'] }) {
 
 export default function TeamPage() {
   const { company } = useCompany();
+  const { user } = useAuth();
   const { push } = useToast();
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,9 +34,14 @@ export default function TeamPage() {
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'admin' | 'staff'>('staff');
   const [pendingDeactivate, setPendingDeactivate] = useState<TeamMember | null>(null);
+  const [pendingRole, setPendingRole] = useState<{ member: TeamMember; role: 'admin' | 'staff' } | null>(null);
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
-  const canManage = company?.callerRole === 'owner' || company?.callerRole === 'admin';
+  const isOwner = company?.callerRole === 'owner';
+  const canManage = isOwner || company?.callerRole === 'admin';
+  // Admins manage staff only; changing or deactivating an admin, or adding one, is the owner's call.
+  const canManageMember = (m: TeamMember) => canManage && m.role !== 'owner' && m.userId !== user?.id && (isOwner || m.role === 'staff');
 
   const refresh = async () => {
     if (!company) return;
@@ -113,9 +120,13 @@ export default function TeamPage() {
     void refresh();
   };
 
-  const handleRoleChange = async (member: TeamMember, newRole: 'admin' | 'staff') => {
-    if (!company) return;
+  const confirmRoleChange = async () => {
+    if (!company || !pendingRole) return;
+    const { member, role: newRole } = pendingRole;
+    setPendingRole(null);
+    setUpdatingUserId(member.userId);
     const result = await updateTeamMember(company.companyId, member.userId, { role: newRole });
+    setUpdatingUserId(null);
     if (!result.ok) {
       push('error', result.error || 'Could not update role.');
       return;
@@ -142,10 +153,11 @@ export default function TeamPage() {
       header: 'Role',
       sortValue: (m) => m.role,
       cell: (m) =>
-        canManage && m.role !== 'owner' ? (
+        isOwner && m.role !== 'owner' && m.userId !== user?.id ? (
           <select
             value={m.role}
-            onChange={(e) => handleRoleChange(m, e.target.value as 'admin' | 'staff')}
+            onChange={(e) => setPendingRole({ member: m, role: e.target.value as 'admin' | 'staff' })}
+            disabled={updatingUserId === m.userId}
             onClick={(e) => e.stopPropagation()}
             aria-label={`Role for ${m.fullName || m.email}`}
             className="input-shell !min-h-[32px] !w-auto !rounded-lg !px-2.5 !py-1 text-xs capitalize"
@@ -170,7 +182,7 @@ export default function TeamPage() {
             header: 'Actions',
             kind: 'actions' as const,
             cell: (m: TeamMember) =>
-              m.role !== 'owner' ? (
+              canManageMember(m) ? (
                 <RowActions>
                   <RowActionButton
                     label={m.isActive ? 'Deactivate member' : 'Reactivate member'}
@@ -213,13 +225,13 @@ export default function TeamPage() {
               <Field label="Full Name">
                 <TextInput value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Optional" />
               </Field>
-              <Field label="Password" required>
-                <TextInput type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} required />
+              <Field label="Password" description="Required only for a new account. Leave blank if this person already has one.">
+                <TextInput type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} autoComplete="new-password" />
               </Field>
               <Field label="Role" required>
                 <Select value={role} onChange={(e) => setRole(e.target.value as 'admin' | 'staff')}>
                   <option value="staff">Staff — quotations &amp; customers</option>
-                  <option value="admin">Admin — company management too</option>
+                  {isOwner && <option value="admin">Admin — company management too</option>}
                 </Select>
               </Field>
             </div>
@@ -242,6 +254,15 @@ export default function TeamPage() {
         defaultSort={{ key: 'name', direction: 'asc' }}
         pagination={{ page, pageSize: TEAM_TABLE_PAGE_SIZE, onPageChange: setPage }}
         empty={{ icon: <User className="h-5 w-5" />, title: 'No team members yet', description: 'Add a team member to give them access to this company.' }}
+      />
+
+      <ConfirmDialog
+        open={!!pendingRole}
+        title="Change Team Member Role?"
+        message={`${pendingRole?.member.fullName || pendingRole?.member.email} will become ${pendingRole?.role === 'admin' ? 'an admin and be able to manage the company, team and access' : 'a staff member with limited access'}.`}
+        confirmLabel="Change role"
+        onConfirm={confirmRoleChange}
+        onCancel={() => setPendingRole(null)}
       />
 
       <ConfirmDialog

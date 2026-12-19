@@ -147,6 +147,8 @@ export default function ExpensesPage() {
 
     useEffect(() => {
         if (!selectedProjectId) return;
+        // The project list loads after the page opens; clearing now would drop a ?projectId= link before it can match.
+        if (projects.length === 0) return;
         if (projects.some((project) => project.id === selectedProjectId)) return;
         setSelectedProjectId('');
     }, [projects, selectedProjectId]);
@@ -321,7 +323,7 @@ export default function ExpensesPage() {
     const handleDelete = async () => {
         if (!deleteId) return;
         if (!voidReason.trim()) {
-            push('error', 'Enter a reason before voiding.');
+            push('error', 'Enter a reason before cancelling.');
             return;
         }
 
@@ -331,9 +333,9 @@ export default function ExpensesPage() {
         if (result.ok) {
             await refresh();
             if (detailsExpenseId === deleteId) setDetailsExpenseId(null);
-            push('success', deleteIsSupplier ? 'Supplier bill has been voided.' : 'Expense has been voided.');
+            push('success', deleteIsSupplier ? 'Supplier bill has been cancelled.' : 'Expense has been cancelled.');
         } else {
-            push('error', result.status === 409 || result.status === 400 ? result.error : deleteIsSupplier ? 'Unable to void this supplier bill right now. Please try again.' : 'Unable to void this expense right now. Please try again.');
+            push('error', result.status === 409 || result.status === 400 ? result.error : deleteIsSupplier ? 'Unable to cancel this supplier bill right now. Please try again.' : 'Unable to cancel this expense right now. Please try again.');
         }
     };
 
@@ -363,7 +365,7 @@ export default function ExpensesPage() {
             return;
         }
         if (selectedExpense.status === 'void') {
-            push('error', 'Payments cannot be recorded for a void bill.');
+            push('error', 'Payments cannot be recorded for a cancelled bill.');
             return;
         }
         if (selectedExpenseOutstandingAmount <= 0) {
@@ -377,7 +379,7 @@ export default function ExpensesPage() {
             return;
         }
         if (amount > selectedExpenseOutstandingAmount) {
-            push('error', `Amount cannot exceed the current balance due of ${formatCurrency(selectedExpenseOutstandingAmount)}.`);
+            push('error', `Amount cannot exceed the current pending amount of ${formatCurrency(selectedExpenseOutstandingAmount)}.`);
             return;
         }
         if (paymentSaving) return;
@@ -411,7 +413,7 @@ export default function ExpensesPage() {
         }
     };
 
-    const summaryTitle = workflow === 'supplier' ? 'Supplier Bills' : workflow === 'direct' ? 'Direct Expenses' : 'All Expenses';
+    const summaryTitle = workflow === 'supplier' ? 'Supplier Bills' : workflow === 'direct' ? 'Direct Expenses' : 'Project Expenses';
     const summaryDescription = workflow === 'supplier'
         ? 'Track supplier bills, payments, and balance due from real payment records.'
         : workflow === 'direct'
@@ -425,7 +427,7 @@ export default function ExpensesPage() {
     type ExpenseRow = (typeof visibleExpenses)[number];
     const statusPill = (expense: ExpenseRow) => (
         <StatusPill
-            label={expense.status === 'paid' ? 'Paid' : expense.status === 'partially_paid' ? 'Partially paid' : expense.status === 'void' ? 'Void' : 'Unpaid'}
+            label={expense.status === 'paid' ? 'Paid' : expense.status === 'partially_paid' ? 'Partially paid' : expense.status === 'void' ? 'Cancelled' : 'Unpaid'}
             tone={expense.status === 'paid' ? 'success' : expense.status === 'partially_paid' ? 'warning' : expense.status === 'void' ? 'neutral' : 'info'}
         />
     );
@@ -440,7 +442,7 @@ export default function ExpensesPage() {
         { key: 'dueDate', header: 'Due date', sortValue: (e) => (e.dueDate ? Date.parse(e.dueDate) || null : null), cell: (e) => <CellText>{e.dueDate}</CellText> },
         { key: 'billAmount', header: 'Bill amount', align: 'right', sortValue: (e) => e.billAmount, cell: (e) => amountCell(e.billAmount) },
         { key: 'paid', header: 'Paid', align: 'right', sortValue: (e) => getPaidAmount(e), cell: (e) => amountCell(getPaidAmount(e)) },
-        { key: 'balance', header: 'Balance due', align: 'right', sortValue: (e) => getOutstandingAmount(e), cell: (e) => amountCell(getOutstandingAmount(e)) },
+        { key: 'balance', header: 'Pending to Supplier', align: 'right', sortValue: (e) => getOutstandingAmount(e), cell: (e) => amountCell(getOutstandingAmount(e)) },
         { key: 'status', header: 'Status', cell: statusPill },
         {
             key: 'actions',
@@ -456,7 +458,7 @@ export default function ExpensesPage() {
                             onClick={(ev) => { ev.stopPropagation(); openRecordPaymentDialog(e); }}
                             disabled={!canRecordPayment}
                             aria-label="Record payment"
-                            title={e.status === 'void' ? 'Payments are disabled for void bills' : 'Record payment and view transactions'}
+                            title={e.status === 'void' ? 'Payments are disabled for cancelled bills' : 'Record payment and view transactions'}
                         >
                             <CreditCard className="h-3.5 w-3.5" />
                             Record payment
@@ -464,7 +466,7 @@ export default function ExpensesPage() {
                         <RowActionButton label="View bill and payments" icon={<Eye className="h-4 w-4" />} onClick={() => setDetailsExpenseId(e.id)} />
                         <RowActionButton label="Edit supplier bill" icon={<Pencil className="h-4 w-4" />} onClick={() => openEditModal(e)} />
                         <RowActionButton
-                            label={e.status === 'void' ? 'This bill is already void' : 'Void supplier bill'}
+                            label={e.status === 'void' ? 'This bill is already cancelled' : 'Cancel supplier bill'}
                             tone="danger"
                             icon={<Trash2 className="h-4 w-4" />}
                             disabled={e.status === 'void'}
@@ -506,7 +508,7 @@ export default function ExpensesPage() {
                     <RowActionButton label="View details" icon={<Eye className="h-4 w-4" />} onClick={() => setDetailsExpenseId(e.id)} />
                     <RowActionButton label="Edit expense" icon={<Pencil className="h-4 w-4" />} onClick={() => openEditModal(e)} />
                     <RowActionButton
-                        label={e.status === 'void' ? 'This expense is already void' : 'Void expense'}
+                        label={e.status === 'void' ? 'This expense is already cancelled' : 'Cancel expense'}
                         tone="danger"
                         icon={<Trash2 className="h-4 w-4" />}
                         disabled={e.status === 'void'}
@@ -589,7 +591,7 @@ export default function ExpensesPage() {
 
             <div className="grid gap-4 md:grid-cols-3">
                 <PremiumCard className="p-5">
-                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">{workflow === 'supplier' ? 'Billed' : 'Total Expenses'}</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">{workflow === 'supplier' ? 'Total Bills' : 'Total Expenses'}</p>
                     <div className="mt-4 flex items-center justify-between">
                         <p className="text-3xl font-semibold text-[var(--text)]">{formatCurrency(totals.totalBilled)}</p>
                         <WalletCards className="h-10 w-10 rounded-xl bg-[var(--primary-soft)] p-2 text-[var(--primary)]" />
@@ -607,12 +609,12 @@ export default function ExpensesPage() {
                 </PremiumCard>
 
                 <PremiumCard className="p-5">
-                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">{workflow === 'supplier' ? 'Outstanding' : 'Balance Due'}</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">{workflow === 'supplier' ? 'Pending to Supplier' : 'Pending Payment'}</p>
                     <div className="mt-4 flex items-center justify-between">
                         <p className="text-3xl font-semibold text-[var(--text)]">{formatCurrency(totals.totalOutstanding)}</p>
                         <CreditCard className="h-10 w-10 rounded-xl bg-[var(--surface-alt)] p-2 text-[var(--primary)]" />
                     </div>
-                    <p className="mt-2 text-sm text-[var(--text-muted)]">Pending amount after excluding voided records.</p>
+                    <p className="mt-2 text-sm text-[var(--text-muted)]">Pending amount after excluding cancelled records.</p>
                 </PremiumCard>
             </div>
 
@@ -620,7 +622,7 @@ export default function ExpensesPage() {
                 <div className="border-b border-[var(--border)] px-5 py-4">
                     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                         <div>
-                            <p className="text-base font-semibold text-[var(--text)]">{workflow === 'supplier' ? 'Supplier Bills' : workflow === 'direct' ? 'Direct Expenses' : 'All Expenses'}</p>
+                            <p className="text-base font-semibold text-[var(--text)]">{workflow === 'supplier' ? 'Supplier Bills' : workflow === 'direct' ? 'Direct Expenses' : 'Project Expenses'}</p>
                             <p className="mt-1 text-sm text-[var(--text-muted)]">Select a row to see its details{workflow === 'direct' ? '.' : ' and payment history.'}</p>
                         </div>
                         <label className="inline-flex items-center gap-2 text-sm text-[var(--text-secondary)]">
@@ -630,7 +632,7 @@ export default function ExpensesPage() {
                                 onChange={(event) => setShowVoided(event.target.checked)}
                                 className="h-4 w-4 rounded border-[var(--border-strong)] text-[var(--primary)] focus:ring-[var(--primary)]"
                             />
-                            Show voided records
+                            Show cancelled records
                         </label>
                     </div>
                 </div>
@@ -830,7 +832,7 @@ export default function ExpensesPage() {
 
             <ConfirmDialog
                 open={!!deleteId}
-                title={deleteIsSupplier ? 'Void supplier bill?' : 'Void expense?'}
+                title={deleteIsSupplier ? 'Cancel supplier bill?' : 'Cancel expense?'}
                 message={(
                     <>
                         <p>
@@ -842,7 +844,8 @@ export default function ExpensesPage() {
                     </>
                 )}
                 danger
-                confirmLabel={deleteIsSupplier ? 'Void supplier bill' : 'Void expense'}
+                confirmLabel={deleteIsSupplier ? 'Cancel supplier bill' : 'Cancel expense'}
+                cancelLabel={deleteIsSupplier ? 'Keep bill' : 'Keep expense'}
                 onConfirm={handleDelete}
                 onCancel={() => { setDeleteId(null); setVoidReason(''); }}
             />
@@ -872,7 +875,7 @@ export default function ExpensesPage() {
                                 ) : null}
                                 <p><span className="font-medium text-[var(--text)]">Bill amount:</span> {formatCurrency(selectedExpense.billAmount)}</p>
                                 <p><span className="font-medium text-[var(--text)]">Amount already paid:</span> {formatCurrency(selectedExpensePaidAmount)}</p>
-                                <p><span className="font-medium text-[var(--text)]">Balance due:</span> {formatCurrency(selectedExpenseOutstandingAmount)}</p>
+                                <p><span className="font-medium text-[var(--text)]">Pending to Supplier:</span> {formatCurrency(selectedExpenseOutstandingAmount)}</p>
                             </div>
                         </div>
 

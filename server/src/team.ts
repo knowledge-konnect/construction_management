@@ -1,5 +1,11 @@
 import { createUser, createUserProfile, findUserByEmail, hashPassword, supabaseAdmin } from './auth.js';
 import { ensureCompanyMembership, type CompanyRole } from './authz.js';
+import { revokeAllRefreshTokensForUser } from './tokens.js';
+
+const ADMIN_MANAGEMENT_MESSAGE = 'Only the company owner can add, change or deactivate admins.';
+function ownerOnly(): never {
+    throw Object.assign(new Error(ADMIN_MANAGEMENT_MESSAGE), { statusCode: 403 });
+}
 
 export interface TeamMember {
     userId: string;
@@ -69,10 +75,21 @@ export async function createOrLinkTeamMember(
     role: CompanyRole,
     password: string | undefined,
     fullName: string | null,
+    actorRole: CompanyRole,
 ): Promise<CreateOrLinkTeamMemberResult> {
+    // Admins manage staff only; granting the admin role is the owner's decision.
+    if (role === 'admin' && actorRole !== 'owner') ownerOnly();
+
     const existing = await findUserByEmail(email);
 
     if (existing) {
+        // External portal accounts are never converted into company members.
+        if (existing.role === 'client' || existing.role === 'investor') {
+            const err: any = new Error('This email belongs to a customer or investor account and cannot be added to the team.');
+            err.statusCode = 409;
+            throw err;
+        }
+
         const existingMembership = await supabaseAdmin
             .from('company_users')
             .select('company_id')
@@ -90,6 +107,14 @@ export async function createOrLinkTeamMember(
 
         if (rows.length === 1 && rows[0].company_id !== companyId) {
             const err: any = new Error('This user already belongs to another company.');
+            err.statusCode = 409;
+            throw err;
+        }
+
+        // ensureCompanyMembership upserts, so linking an existing member here would silently overwrite
+        // their role (the owner included) and reactivate them. Changing a member goes through updateTeamMember.
+        if (rows.length === 1) {
+            const err: any = new Error('This user is already a member of your company. Change their role or status from the team list.');
             err.statusCode = 409;
             throw err;
         }
@@ -128,6 +153,7 @@ export async function updateTeamMember(
     companyId: string,
     targetUserId: string,
     updates: { role?: 'admin' | 'staff'; isActive?: boolean },
+    actorRole: CompanyRole,
 ): Promise<void> {
     const { data: target, error: targetError } = await supabaseAdmin
         .from('company_users')
@@ -149,9 +175,22 @@ export async function updateTeamMember(
         throw err;
     }
 
+    // An admin cannot touch another admin, or promote anyone to admin.
+    if (actorRole !== 'owner' && (target.role === 'admin' || updates.role === 'admin')) ownerOnly();
+
     const patch: Record<string, unknown> = {};
+    if (updates.role !== undefined && updates.role !== 'admin' && updates.role !== 'staff') {
+        throw Object.assign(new Error('Role must be admin or staff.'), { statusCode: 400 });
+    }
+    if (updates.isActive !== undefined && typeof updates.isActive !== 'boolean') {
+        throw Object.assign(new Error('Status must be true or false.'), { statusCode: 400 });
+    }
     if (updates.role) patch.role = updates.role;
     if (updates.isActive !== undefined) patch.is_active = updates.isActive;
+
+    if (Object.keys(patch).length === 0) {
+        throw Object.assign(new Error('Nothing to update.'), { statusCode: 400 });
+    }
 
     const { error } = await supabaseAdmin
         .from('company_users')
@@ -159,4 +198,8 @@ export async function updateTeamMember(
         .eq('company_id', companyId)
         .eq('user_id', targetUserId);
     if (error) throw error;
+
+    // Authorization reads the membership on every request, so access stops at once. Revoking the refresh
+    // tokens also stops the deactivated member from silently minting new access tokens.
+    if (updates.isActive === false) await revokeAllRefreshTokensForUser(targetUserId);
 }

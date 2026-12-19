@@ -2,8 +2,10 @@ import BrandLogo from '@/components/BrandLogo';
 import Sidebar from '@/components/Sidebar';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
+import { PageLabelContext } from '@/context/PageLabelContext';
 import { getAvatarColor, getInitials } from '@/lib/avatar';
 import { ChevronDown, LogOut, Menu, Settings, UserRound } from 'lucide-react';
+import { useDialogFocus } from '@/lib/useDialogFocus';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
@@ -11,23 +13,36 @@ const routeLabels: Record<string, string> = {
   '/dashboard': 'Dashboard',
   '/projects': 'Projects',
   '/projects/new': 'Create Project',
-  '/access-management': 'Access Management',
+  '/access-management': 'Portal Access',
   '/quotations': 'Quotations',
-  '/parties': 'General Contacts',
+  '/parties': 'Contacts',
   '/customers': 'Customers',
   '/suppliers': 'Suppliers',
   '/investors': 'Investors',
-  '/expenses': 'Expenses',
-  '/client-receipts': 'Booking Receipts',
+  '/expenses': 'Project Expenses',
+  '/client-receipts': 'Flat Bookings',
   '/reports': 'Reports',
   '/team': 'Team',
   '/settings': 'Settings',
-  '/billing': 'Billing',
-  '/invoices': 'Finance',
+  '/billing': 'Plan & Subscription',
+  '/invoices': 'Invoices & Receipts',
+  '/receipts': 'Invoices & Receipts',
+  '/company-expenses': 'Office Expenses',
   '/profile': 'My profile',
-  '/flat-billing': 'Booking Receipts',
-  '/templates': 'Templates',
+  '/flat-billing': 'Flat Bookings',
+  '/templates': 'BOQ Templates',
+  '/investor-dashboard': 'Investor dashboard',
+  '/client-dashboard': 'Customer dashboard',
 };
+
+// Wording for the "new" / "edit" segment depends on the section it sits in.
+const actionLabels: { prefix: string; new: string; edit: string }[] = [
+  { prefix: '/quotations', new: 'New Quotation', edit: 'Edit Quotation' },
+  { prefix: '/flat-billing', new: 'New Flat Booking', edit: 'Edit Flat Booking' },
+  { prefix: '/projects', new: 'Create Project', edit: 'Edit Project' },
+];
+
+const BRAND = 'BuilderDocs';
 
 // Display names for roles. Adjust to the role values your backend returns.
 const roleLabels: Record<string, string> = {
@@ -35,7 +50,7 @@ const roleLabels: Record<string, string> = {
   admin: 'Admin',
   staff: 'Staff',
   user: 'Staff',
-  client: 'Client',
+  client: 'Customer',
   investor: 'Investor',
 };
 
@@ -54,10 +69,13 @@ function isIdSegment(segment: string) {
 
 function readCollapsed() {
   try {
-    return window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === 'true';
+    const stored = window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY);
+    if (stored !== null) return stored === 'true';
   } catch {
-    return false;
+    /* storage unavailable: fall through to the width-based default */
   }
+  // No saved choice yet: start on the icon rail on small laptops so the page keeps its width.
+  return window.innerWidth < 1280;
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -68,10 +86,14 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(() => (typeof window === 'undefined' ? false : readCollapsed()));
   const [accountOpen, setAccountOpen] = useState(false);
+  const [detailLabel, setDetailLabel] = useState<string | null>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerWasOpen = useRef(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const handleDrawerKeyDown = useDialogFocus(drawerRef, mobileOpen);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -136,6 +158,17 @@ export default function Layout({ children }: { children: ReactNode }) {
     setMobileOpen(false);
   }, [location.pathname]);
 
+  // New page: start at the top and put focus on the content so keyboard and screen-reader users land on it.
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    window.scrollTo(0, 0);
+    mainRef.current?.focus({ preventScroll: true });
+  }, [location.pathname]);
+
   useEffect(() => {
     try {
       window.localStorage.setItem(SIDEBAR_COLLAPSE_KEY, String(desktopCollapsed));
@@ -147,24 +180,45 @@ export default function Layout({ children }: { children: ReactNode }) {
   const breadcrumbs = useMemo(() => {
     const path = location.pathname.replace(/\/+$/, '') || '/dashboard';
     const segments = path.split('/').filter(Boolean);
-    const output: { label: string; to: string }[] = [{ label: 'BuilderDocs', to: '/dashboard' }];
+    const output: { label: string; to: string }[] = [{ label: BRAND, to: '/dashboard' }];
     let current = '';
 
     segments.forEach((segment) => {
       current += `/${segment}`;
+      const action = actionLabels.find((entry) => current.startsWith(`${entry.prefix}/`));
       const label = isIdSegment(segment)
-        ? 'Details'
-        : segment === 'new'
-          ? current.startsWith('/quotations') ? 'New Quotation' : 'Create Project'
-          : segment === 'edit'
-            ? current.startsWith('/quotations') ? 'Edit Quotation' : 'Edit Project'
+        ? detailLabel ?? 'Details'
+        : segment === 'new' && action
+          ? action.new
+          : segment === 'edit' && action
+            ? action.edit
             : routeLabels[current] ?? segment.replace(/-/g, ' ');
 
       output.push({ label: label.charAt(0).toUpperCase() + label.slice(1), to: current });
     });
 
     return output;
-  }, [location.pathname]);
+  }, [location.pathname, detailLabel]);
+
+  // Browser tab title: current page first, so several open tabs can be told apart.
+  useEffect(() => {
+    const original = document.title;
+    return () => {
+      document.title = original;
+    };
+  }, []);
+
+  useEffect(() => {
+    const pages = breadcrumbs.slice(1);
+    const last = pages[pages.length - 1];
+    const parent = pages[pages.length - 2];
+    const pageTitle = !last
+      ? 'Dashboard'
+      : last.label === 'Details' && parent
+        ? `${parent.label} details`
+        : last.label;
+    document.title = `${pageTitle} · ${BRAND}`;
+  }, [breadcrumbs]);
 
   const handleLogout = async () => {
     await logout();
@@ -182,6 +236,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const avatarColor = getAvatarColor(user?.id ?? user?.userName);
 
   return (
+    <PageLabelContext.Provider value={setDetailLabel}>
     <div className="min-h-screen overflow-x-hidden bg-[#FAF8F4] text-[var(--text)]">
       <aside
         className={`fixed inset-y-0 left-0 z-40 hidden h-screen transition-[width] duration-300 ease-out lg:flex ${desktopCollapsed ? 'w-[72px]' : 'w-[260px]'}`}
@@ -199,9 +254,17 @@ export default function Layout({ children }: { children: ReactNode }) {
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
-          <div className="absolute inset-0 bg-[#172127]/50" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-[85vw] max-w-[320px] shadow-2xl shadow-slate-900/10">
+        <div
+          ref={drawerRef}
+          tabIndex={-1}
+          onKeyDown={handleDrawerKeyDown}
+          className="fixed inset-0 z-50 outline-none lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          <div className="bd-backdrop absolute inset-0 bg-[#172127]/50" onClick={() => setMobileOpen(false)} />
+          <aside className="bd-drawer-panel absolute inset-y-0 left-0 w-[85vw] max-w-[320px] shadow-2xl shadow-slate-900/10">
             <Sidebar
               collapsed={false}
               isDrawer
@@ -223,7 +286,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               ref={menuButtonRef}
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-white text-[var(--text)] shadow-sm transition-colors hover:border-[#D8D2C4] hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] lg:hidden"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-white text-[var(--text)] shadow-sm transition-colors hover:border-[#D8D2C4] hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] lg:hidden"
               aria-label="Open menu"
               aria-expanded={mobileOpen}
             >
@@ -242,7 +305,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                       </span>
                     </li>
                   ) : (
-                    <li key={`${item.label}-${item.to}`} className="hidden shrink-0 items-center gap-2 sm:flex">
+                    <li key={`${item.label}-${item.to}`} className={`${index === breadcrumbs.length - 2 && index > 0 ? 'flex' : 'hidden sm:flex'} min-w-0 shrink-0 items-center gap-2`}>
                       <Link to={item.to} className="rounded-md transition-colors hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
                         {item.label}
                       </Link>
@@ -346,10 +409,13 @@ export default function Layout({ children }: { children: ReactNode }) {
 
         </header>
 
-        <main className="overflow-x-hidden px-3 py-4 sm:px-5 sm:py-5 lg:px-8 lg:py-7">
-          {children}
+        <main ref={mainRef} tabIndex={-1} className="overflow-x-hidden px-3 py-4 outline-none sm:px-5 sm:py-5 lg:px-8 lg:py-7">
+          <div key={location.pathname} className="bd-page-enter">
+            {children}
+          </div>
         </main>
       </div>
     </div>
+    </PageLabelContext.Provider>
   );
 }

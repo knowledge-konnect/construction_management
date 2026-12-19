@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import {
     authorizeCompany,
     authorizeOwnedResource,
+    COMPANY_MANAGEMENT_ROLES,
     QUOTATION_ROLES,
 } from '../authz.js';
 import {
@@ -11,7 +12,7 @@ import {
     listCustomersForCompany,
     updateCustomerRow,
 } from '../customers.js';
-import { isNonEmptyString, validateCustomerPayload } from '../validation.js';
+import { isNonEmptyString, isValidGSTIN, isValidMobile, validateCustomerPayload } from '../validation.js';
 import { buildCustomerStatement, parseStatementDate } from '../customerStatement.js';
 
 export function registerCustomerRoutes(app: FastifyInstance) {
@@ -105,10 +106,14 @@ export function registerCustomerRoutes(app: FastifyInstance) {
             return reply.status(400).send({ error: 'Customer name cannot be empty.' });
         }
         if (body?.email !== undefined) {
-            const validationError = validateCustomerPayload({ name: body.name ?? 'placeholder', email: body.email });
-            if (validationError && validationError !== 'Customer name is required.') {
-                return reply.status(400).send({ error: validationError });
-            }
+            const validationError = validateCustomerPayload({ name: body.name ?? 'placeholder', email: body.email, mobile: '0000000000' });
+            if (validationError) return reply.status(400).send({ error: validationError });
+        }
+        if (body?.mobile !== undefined && body.mobile !== null && body.mobile !== '' && !isValidMobile(body.mobile)) {
+            return reply.status(400).send({ error: 'Mobile number must be 10 digits.' });
+        }
+        if (body?.gstin !== undefined && !isValidGSTIN(body.gstin)) {
+            return reply.status(400).send({ error: 'Invalid GSTIN format.' });
         }
 
         const membership = await authorizeOwnedResource(
@@ -149,7 +154,7 @@ export function registerCustomerRoutes(app: FastifyInstance) {
                 const existing = await getCustomerRow(id);
                 return existing?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -157,6 +162,8 @@ export function registerCustomerRoutes(app: FastifyInstance) {
             await deleteCustomerRow(id, membership.userId);
             return reply.send({ ok: true });
         } catch (err: any) {
+            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            if (statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             app.log.error(err, 'Failed to delete customer');
             return reply.status(500).send({ error: 'Failed to delete customer.' });
         }

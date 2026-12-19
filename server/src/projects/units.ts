@@ -57,7 +57,7 @@ export function buildProjectUnitSummary(units: Array<{ share_type?: string | nul
 }
 export function assertProjectUnitCountsWithinProject(project: any, rows: Array<{ share_type?: string | null; status?: string | null; id?: string; flat_no?: string | null }>) {
     if (!project || project.business_model !== 'property_development') {
-        const error: any = new Error('Inventory is only supported for property development projects.');
+        const error: any = new Error('Flats and units are only supported for property development projects.');
         error.statusCode = 400;
         throw error;
     }
@@ -70,7 +70,7 @@ export function assertProjectUnitCountsWithinProject(project: any, rows: Array<{
 
     if (project.development_arrangement === 'self') {
         if (rows.some((row) => row.share_type === 'landowner')) {
-            const error: any = new Error('Self development inventory must use builder share type only.');
+            const error: any = new Error('Self development flats and units must use builder share type only.');
             error.statusCode = 400;
             throw error;
         }
@@ -86,7 +86,7 @@ export function assertProjectUnitCountsWithinProject(project: any, rows: Array<{
     }
 
     if (!Number.isFinite(totalProjectFlats) || totalProjectFlats <= 0) {
-        const error: any = new Error('Joint development projects require total_project_flats before inventory can be created.');
+        const error: any = new Error('Joint development projects require total_project_flats before flats and units can be created.');
         error.statusCode = 400;
         throw error;
     }
@@ -96,27 +96,27 @@ export function assertProjectUnitCountsWithinProject(project: any, rows: Array<{
     const totalCount = rows.length;
 
     if (totalCount > totalProjectFlats) {
-        const error: any = new Error('Inventory cannot exceed the agreed total project flats.');
+        const error: any = new Error('Flats and units cannot exceed the agreed total project flats.');
         error.statusCode = 400;
         throw error;
     }
     if (builderCount > builderShareUnits || landownerCount > landownerShareUnits) {
-        const error: any = new Error('Inventory exceeds the agreed builder or landowner allocation counts.');
+        const error: any = new Error('Flats and units exceed the agreed builder or landowner flat distribution counts.');
         error.statusCode = 400;
         throw error;
     }
     if (builderCount + landownerCount !== totalCount) {
-        const error: any = new Error('Inventory count does not match the registered builder and landowner allocations.');
+        const error: any = new Error('Flats and units count does not match the registered builder and landowner flat distribution.');
         error.statusCode = 400;
         throw error;
     }
     if (builderCount === builderShareUnits && landownerCount === landownerShareUnits && totalCount !== totalProjectFlats) {
-        const error: any = new Error('Inventory is complete only when both share counts exactly match the project allocation totals.');
+        const error: any = new Error('Flats and units are complete only when both share counts exactly match the project flat distribution totals.');
         error.statusCode = 400;
         throw error;
     }
     if (totalCount === totalProjectFlats && (builderCount !== builderShareUnits || landownerCount !== landownerShareUnits)) {
-        const error: any = new Error('Inventory is incomplete or inconsistent with the project allocation counts.');
+        const error: any = new Error('Flats and units are incomplete or inconsistent with the project flat distribution counts.');
         error.statusCode = 400;
         throw error;
     }
@@ -135,7 +135,7 @@ export async function listProjectUnitsForProject(projectId: string, companyId: s
     }
 
     if (project.business_model !== 'property_development') {
-        const error: any = new Error('Inventory is only supported for property development projects.');
+        const error: any = new Error('Flats and units are only supported for property development projects.');
         error.statusCode = 400;
         throw error;
     }
@@ -187,7 +187,7 @@ export async function assertProjectUnitNotLinkedToActiveBooking(unitId: string) 
     });
 
     if (activeBooking) {
-        const err: any = new Error('This unit is currently linked to an active booking and cannot be modified from the inventory API.');
+        const err: any = new Error('This unit is currently linked to an active booking and cannot be modified from the flats and units screen.');
         err.statusCode = 409;
         throw err;
     }
@@ -208,7 +208,7 @@ export async function createProjectUnitForProject(projectId: string, companyId: 
     }
 
     if (project.business_model !== 'property_development') {
-        const error: any = new Error('Project flat inventory is only supported for property development projects.');
+        const error: any = new Error('Project flats and units are only supported for property development projects.');
         error.statusCode = 400;
         throw error;
     }
@@ -228,7 +228,7 @@ export async function createProjectUnitForProject(projectId: string, companyId: 
     }
 
     if (project.development_arrangement === 'self' && shareType !== 'builder') {
-        const error: any = new Error('Self development inventory must be assigned to builder share type only.');
+        const error: any = new Error('Self development flats and units must be assigned to builder share type only.');
         error.statusCode = 400;
         throw error;
     }
@@ -334,12 +334,12 @@ export async function updateProjectUnitRow(id: string, companyId: string, payloa
         throw error;
     }
     if (project?.business_model !== 'property_development') {
-        const error: any = new Error('Project flat inventory is only supported for property development projects.');
+        const error: any = new Error('Project flats and units are only supported for property development projects.');
         error.statusCode = 400;
         throw error;
     }
     if (project?.development_arrangement === 'self' && nextShareType !== 'builder') {
-        const error: any = new Error('Self development inventory must be assigned to builder share type only.');
+        const error: any = new Error('Self development flats and units must be assigned to builder share type only.');
         error.statusCode = 400;
         throw error;
     }
@@ -396,13 +396,13 @@ export async function deleteProjectUnitRow(id: string, companyId: string) {
 
     const project = existing.project;
     if (project.business_model !== 'property_development') {
-        const error: any = new Error('Project flat inventory is only supported for property development projects.');
+        const error: any = new Error('Project flats and units are only supported for property development projects.');
         error.statusCode = 400;
         throw error;
     }
 
     if (existing.status !== 'available') {
-        const error: any = new Error('This unit cannot be deleted because it has a historical or allocation state and is protected from removal.');
+        const error: any = new Error('This unit cannot be deleted because it has a historical, allocated or booked state and is protected from removal.');
         error.statusCode = 400;
         throw error;
     }

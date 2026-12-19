@@ -36,6 +36,29 @@ export interface FlatBillingPayload {
     terms?: string[];
 }
 
+/** A cancelled booking holds no unit and owes nothing, so money figures must leave it out. */
+export function isCancelledBooking(row: any): boolean {
+    const details = Array.isArray(row?.booking_receipt_details) ? row.booking_receipt_details[0] : row?.booking_receipt_details;
+    return String(details?.booking_status ?? '').trim().toLowerCase() === 'cancelled';
+}
+
+const BOOKING_STATUS_TRANSITIONS: Record<string, string[]> = {
+    Draft: ['Draft', 'Confirmed', 'Cancelled'],
+    Confirmed: ['Confirmed', 'Completed', 'Cancelled', 'Draft'],
+    Completed: ['Completed', 'Cancelled'],
+    Cancelled: ['Cancelled', 'Draft'],
+};
+
+/** A new booking starts as Draft or Confirmed; an existing one may only move along BOOKING_STATUS_TRANSITIONS. */
+export function bookingStatusTransitionError(previous: string | null, next: string): string | null {
+    if (previous === null) {
+        return next === 'Draft' || next === 'Confirmed' ? null : `A new booking cannot start as ${next}.`;
+    }
+    return (BOOKING_STATUS_TRANSITIONS[previous] ?? []).includes(next)
+        ? null
+        : `A ${previous} booking cannot be changed to ${next}.`;
+}
+
 const SELECT_FLAT_BILLING = `*, customers(name,mobile,email,address), projects!fk_documents_project_company(name), booking_receipt_details(*), payment_schedules(*), document_terms(*)`;
 
 export async function listFlatBillingsForCompany(companyId: string, projectId?: string | null) {
@@ -143,19 +166,19 @@ async function ensureBookingInventoryConsistency(billing: FlatBillingPayload, co
     if (billing.floor) {
         const expectedFloor = formatInventoryFloorLabel(unit.floor == null ? null : Number(unit.floor));
         if (!expectedFloor || expectedFloor !== billing.floor.trim()) {
-            const err: any = new Error('Selected floor does not match the inventory floor for this unit.');
+            const err: any = new Error('Selected floor does not match the floor of this flat / unit.');
             err.statusCode = 400;
             throw err;
         }
     }
 }
 
-async function ensurePropertyDevelopmentBookingEligibility(projectId: string | null, companyId: string): Promise<void> {
+async function ensurePropertyDevelopmentBookingEligibility(projectId: string | null, companyId: string, keepProjectId: string | null = null): Promise<void> {
     if (!projectId) return;
 
     const { data: project, error: projectError } = await supabaseAdmin
         .from('projects')
-        .select('id, company_id, business_model')
+        .select('id, company_id, business_model, deleted_at')
         .eq('id', projectId)
         .maybeSingle();
 
@@ -170,8 +193,14 @@ async function ensurePropertyDevelopmentBookingEligibility(projectId: string | n
         err.statusCode = 403;
         throw err;
     }
+    // A deleted project takes no new bookings; a booking already on it may still be edited.
+    if (project.deleted_at && project.id !== keepProjectId) {
+        const err: any = new Error('This project has been deleted. Choose an active project.');
+        err.statusCode = 400;
+        throw err;
+    }
     if (project.business_model !== 'property_development') {
-        const err: any = new Error('Booking receipts are only allowed for property development projects.');
+        const err: any = new Error('Flat bookings are only allowed for property development projects.');
         err.statusCode = 403;
         throw err;
     }
@@ -216,6 +245,29 @@ async function cancelBookingUnitAssignment(documentId: string): Promise<void> {
 
     if (error) {
         const err: any = new Error(error.message || 'Unable to cancel booking unit assignment.');
+        err.statusCode = 409;
+        throw err;
+    }
+}
+
+/** One buyer cannot hold two open bookings (Draft, Confirmed or Completed) on the same unit. */
+async function ensureBuyerHasNoOtherBookingOnUnit(documentId: string, customerId: string | null, unitId: string | null): Promise<void> {
+    if (!customerId || !unitId) return;
+
+    const { data, error } = await supabaseAdmin
+        .from('booking_receipt_details')
+        .select('document_id, booking_status, documents!document_id(customer_id, is_deleted)')
+        .eq('project_unit_id', unitId)
+        .neq('document_id', documentId)
+        .in('booking_status', ['Draft', 'Confirmed', 'Completed']);
+    if (error) throw error;
+
+    const duplicate = (data ?? []).some((row: any) => {
+        const document = Array.isArray(row.documents) ? row.documents[0] : row.documents;
+        return document?.is_deleted !== true && document?.customer_id === customerId;
+    });
+    if (duplicate) {
+        const err: any = new Error('This buyer already has a booking for this flat. Open that booking instead of creating another.');
         err.statusCode = 409;
         throw err;
     }
@@ -302,43 +354,28 @@ export async function saveFlatBillingToDatabase(billing: FlatBillingPayload, com
     // company, and reject modifying an already soft-deleted receipt.
     const { data: existingDoc, error: existingDocError } = await supabaseAdmin
         .from('documents')
-        .select('id, company_id, document_number, customer_id, is_deleted')
+        .select('id, company_id, document_number, customer_id, is_deleted, document_type, project_id')
         .eq('id', billing.id)
         .maybeSingle();
 
     if (existingDocError) throw existingDocError;
 
+    // The id may belong to another document type (e.g. a quotation); never overwrite it as a booking.
+    if (existingDoc && existingDoc.document_type !== 'BookingReceipt') {
+        const err: any = new Error('This id belongs to a different type of document.');
+        err.statusCode = 409;
+        throw err;
+    }
     if (existingDoc && existingDoc.company_id !== companyId) {
-        const err: any = new Error('This receipt belongs to a different company.');
+        const err: any = new Error('This flat booking belongs to a different company.');
         err.statusCode = 403;
         throw err;
     }
     if (existingDoc?.is_deleted) {
-        const err: any = new Error('This receipt has been deleted and can no longer be modified.');
+        const err: any = new Error('This flat booking has been deleted and can no longer be modified.');
         err.statusCode = 409;
         throw err;
     }
-
-    const documentNumber = existingDoc
-        ? existingDoc.document_number
-        : await allocateDocumentNumber(companyId, 'BookingReceipt');
-
-    // Each booking is linked to its own buyer, so one apartment project can have many buyers.
-    const customerId = await resolveBookingCustomer(companyId, existingDoc?.customer_id ?? null, billing);
-
-    const areaSqft = toNullableNumber(billing.areaSqft);
-    const ratePerSqft = toNullableNumber(billing.ratePerSqft);
-    const agreementValue = toNullableNumber(billing.agreementValue) ?? (areaSqft !== null && ratePerSqft !== null ? Math.round(areaSqft * ratePerSqft * 100) / 100 : null);
-    const balanceDue = toNullableNumber(billing.balanceDue);
-    const dueDate = typeof billing.dueDate === 'string' && billing.dueDate.trim() ? billing.dueDate.trim() : null;
-    const paymentMode = typeof billing.paymentMode === 'string' && billing.paymentMode.trim() ? billing.paymentMode.trim() : null;
-    const grandTotal = agreementValue ?? 0;
-
-    if (billing.projectId) {
-        await ensurePropertyDevelopmentBookingEligibility(billing.projectId, companyId);
-    }
-
-    await ensureBookingInventoryConsistency(billing, companyId);
 
     const { data: previousDetails } = await supabaseAdmin
         .from('booking_receipt_details')
@@ -351,6 +388,35 @@ export async function saveFlatBillingToDatabase(billing: FlatBillingPayload, com
     const previousUnitId = typeof previousDetails?.project_unit_id === 'string' ? previousDetails.project_unit_id : null;
     const previousWasActive = previousStatus === 'Confirmed' || previousStatus === 'Completed';
     const nextIsActive = normalizedBookingStatus === 'Confirmed' || normalizedBookingStatus === 'Completed';
+
+    const transitionError = bookingStatusTransitionError(existingDoc ? (previousStatus ?? 'Draft') : null, normalizedBookingStatus);
+    if (transitionError) {
+        const err: any = new Error(transitionError);
+        err.statusCode = 409;
+        throw err;
+    }
+
+    // Check the project and unit before anything is written: no number is used and no customer created for a rejected save.
+    if (billing.projectId) {
+        await ensurePropertyDevelopmentBookingEligibility(billing.projectId, companyId, existingDoc?.project_id ?? null);
+    }
+    await ensureBookingInventoryConsistency(billing, companyId);
+
+    // Each booking is linked to its own buyer, so one apartment project can have many buyers.
+    const customerId = await resolveBookingCustomer(companyId, existingDoc?.customer_id ?? null, billing);
+    await ensureBuyerHasNoOtherBookingOnUnit(billing.id, customerId, billing.projectUnitId?.trim() || null);
+
+    const documentNumber = existingDoc
+        ? existingDoc.document_number
+        : await allocateDocumentNumber(companyId, 'BookingReceipt');
+
+    const areaSqft = toNullableNumber(billing.areaSqft);
+    const ratePerSqft = toNullableNumber(billing.ratePerSqft);
+    const agreementValue = toNullableNumber(billing.agreementValue) ?? (areaSqft !== null && ratePerSqft !== null ? Math.round(areaSqft * ratePerSqft * 100) / 100 : null);
+    const balanceDue = toNullableNumber(billing.balanceDue);
+    const dueDate = typeof billing.dueDate === 'string' && billing.dueDate.trim() ? billing.dueDate.trim() : null;
+    const paymentMode = typeof billing.paymentMode === 'string' && billing.paymentMode.trim() ? billing.paymentMode.trim() : null;
+    const grandTotal = agreementValue ?? 0;
 
     if (previousWasActive && (!nextIsActive || previousUnitId !== (billing.projectUnitId || null))) {
         await cancelBookingUnitAssignment(billing.id);
@@ -466,7 +532,7 @@ export async function saveFlatBillingToDatabase(billing: FlatBillingPayload, com
         if (error) throw new Error(`document_terms delete failed: ${error.message}`);
     }
 
-    const paymentRows = (billing.payments ?? []).map((p, idx) => ({
+    const paymentRows = (billing.payments ?? []).filter((p) => typeof p.stage === 'string' && p.stage.trim()).map((p, idx) => ({
         document_id: documentId,
         stage_name: p.stage,
         amount: p.amount,

@@ -2,7 +2,6 @@ import type { FastifyInstance } from 'fastify';
 import {
     authorizeCompany,
     COMPANY_MANAGEMENT_ROLES,
-    COMPANY_READ_ROLES,
 } from '../authz.js';
 import { createOrLinkTeamMember, listTeamMembers, updateTeamMember } from '../team.js';
 import { validateAddTeamMemberPayload } from '../validation.js';
@@ -13,7 +12,7 @@ export function registerTeamRoutes(app: FastifyInstance) {
 
         const membership = await authorizeCompany(request, reply, {
             requestedCompanyId: companyId,
-            allowedRoles: COMPANY_READ_ROLES,
+            allowedRoles: COMPANY_MANAGEMENT_ROLES,
         });
         if (!membership) return;
 
@@ -48,13 +47,13 @@ export function registerTeamRoutes(app: FastifyInstance) {
                 body.role!,
                 body.password,
                 body.fullName?.trim() || null,
+                membership.role,
             );
             return reply.status(201).send({ member: result });
         } catch (err: any) {
             app.log.error(err, 'Failed to add team member');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400) return reply.status(400).send({ error: err.message });
-            if (statusCode === 409) return reply.status(409).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 403 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to add team member.' });
         }
     });
@@ -78,13 +77,12 @@ export function registerTeamRoutes(app: FastifyInstance) {
         }
 
         try {
-            await updateTeamMember(membership.companyId, targetUserId, { role: body.role, isActive: body.isActive });
+            await updateTeamMember(membership.companyId, targetUserId, { role: body.role, isActive: body.isActive }, membership.role);
             return reply.send({ ok: true });
         } catch (err: any) {
             app.log.error(err, 'Failed to update team member');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 404) return reply.status(404).send({ error: err.message });
-            if (statusCode === 400) return reply.status(400).send({ error: err.message });
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to update team member.' });
         }
     });

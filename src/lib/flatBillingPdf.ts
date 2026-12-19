@@ -155,7 +155,7 @@ function drawTitleBanner(doc: jsPDF, y: number): number {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(...WHITE);
-  doc.text('BOOKING RECEIPT', PAGE_W / 2, y + 8.5, { align: 'center' });
+  doc.text('FLAT BOOKING', PAGE_W / 2, y + 8.5, { align: 'center' });
   return y + 12;
 }
 
@@ -404,7 +404,7 @@ function drawAmountSummary(doc: jsPDF, billing: FlatBilling, y: number): number 
   doc.setFontSize(9.5);
   const overAllocatedColor: [number, number, number] = [190, 18, 60];
   doc.setTextColor(...(balance > 0 ? ORANGE : balance < 0 ? overAllocatedColor : NAVY));
-  doc.text('Outstanding Balance:', labelX, y + 24);
+  doc.text('Pending from Customer:', labelX, y + 24);
   doc.text(fmtAmt(balance), valX, y + 24, { align: 'right' });
 
   y += boxH + 4;
@@ -595,6 +595,6 @@ export async function generateFlatBillingPDFImpl(billing: FlatBilling, settings:
 
   const name = (billing.buyerName || 'buyer').replace(/\s+/g, '_');
   const num = billing.receiptNumber.replace(/[/\\]/g, '-');
-  doc.save(`FlatReceipt-${num}-${name}.pdf`);
+  doc.save(`FlatBooking-${num}-${name}.pdf`);
 }
 

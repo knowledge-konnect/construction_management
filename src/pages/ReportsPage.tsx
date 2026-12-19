@@ -177,8 +177,8 @@ export default function ReportsPage() {
             ['Section', 'Reference', 'Date', 'Value', 'Status'],
             ...projectRows.map((row) => ['Project', row.project_number ?? row.name ?? '-', row.start_date ?? row.created_at ?? '-', Number(row.contract_amount ?? 0), row.status ?? '-']),
             ...expenses.map((row) => ['Expense', row.supplier_bill_number ?? row.description ?? '-', row.bill_date ?? row.created_at ?? '-', Number(row.bill_amount ?? 0), row.status ?? '-']),
-            ...receipts.map((row) => ['Collection', row.receipt_number ?? '-', row.received_date ?? row.created_at ?? '-', Number(row.amount ?? 0), row.voided_at ? 'void' : 'received']),
-            ...(companyExpenses?.expenses ?? []).map((row) => ['Company expense', row.description || row.category, row.expenseDate, row.amount, row.status]),
+            ...receipts.map((row) => ['Payment received', row.receipt_number ?? '-', row.received_date ?? row.created_at ?? '-', Number(row.amount ?? 0), row.voided_at ? 'cancelled' : 'received']),
+            ...(companyExpenses?.expenses ?? []).map((row) => ['Office & General expense', row.description || row.category, row.expenseDate, row.amount, row.status]),
         ];
 
         const blob = new Blob([toCsv(csvRows)], { type: 'text/csv;charset=utf-8;' });
@@ -248,16 +248,16 @@ export default function ReportsPage() {
 
             <div className="grid gap-4 md:grid-cols-4">
                 <Metric label="Accepted quotations" value={formatINR(summary?.quotationRevenue ?? 0)} />
-                <Metric label="Project spend" value={formatINR(summary?.expenseTotal ?? totals.expenseTotal)} />
-                <Metric label="Collections" value={formatINR(totals.receiptTotal)} />
-                <Metric label="Supplier outstanding" value={formatINR(totals.outstandingTotal)} />
+                <Metric label="Project expenses" value={formatINR(summary?.expenseTotal ?? totals.expenseTotal)} />
+                <Metric label="Payments received" value={formatINR(totals.receiptTotal)} />
+                <Metric label="Pending to Supplier" value={formatINR(totals.outstandingTotal)} />
             </div>
 
             <div className="grid gap-4 md:grid-cols-4">
                 <Metric label="Budgeted value" value={formatINR(financialHealth.budgetTotal)} />
                 <Metric label="Budget remaining" value={formatINR(financialHealth.remainingBudget)} />
                 <Metric label="Budget overrun" value={formatINR(financialHealth.budgetOverrun)} />
-                <Metric label="Collections pending" value={formatINR(financialHealth.collectionGap)} />
+                <Metric label="Pending from Customer" value={formatINR(financialHealth.collectionGap)} />
             </div>
 
             {summary && summary.companyOverhead !== undefined && <CompanyResultPanel figures={summary} periodLabel={resultPeriod} />}
@@ -282,10 +282,10 @@ export default function ReportsPage() {
             <div className="grid gap-6 xl:grid-cols-2">
                 <PremiumCard className="overflow-hidden">
                     <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Client follow-ups</h2>
+                        <h2 className="text-base font-semibold text-[var(--text)]">Customer follow-ups</h2>
                     </div>
                     {followUps.client.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No pending collection follow-ups.</div>
+                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No pending customer payments.</div>
                     ) : (
                         <div className="divide-y divide-[var(--border)]">
                             {followUps.client.map((item) => (
@@ -358,12 +358,12 @@ export default function ReportsPage() {
 
                 <PremiumCard className="overflow-hidden">
                     <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Collections ({receipts.length})</h2>
+                        <h2 className="text-base font-semibold text-[var(--text)]">Payments received ({receipts.length})</h2>
                     </div>
                     {loading ? (
                         <div className="px-5 py-4"><SkeletonLoader variant="table" rows={4} /></div>
                     ) : receipts.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No collections for selected filters.</div>
+                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No payments received for selected filters.</div>
                     ) : (
                         <div className="divide-y divide-[var(--border)]">
                             {receipts.slice(0, 8).map((row) => (
@@ -383,13 +383,13 @@ export default function ReportsPage() {
             {companyExpenses && (
                 <PremiumCard className="overflow-hidden">
                     <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Company expenses by category</h2>
+                        <h2 className="text-base font-semibold text-[var(--text)]">Office expenses by category</h2>
                         <p className="mt-1 text-xs text-[var(--text-muted)]">
                             {formatINR(companyExpenses.summary.total)} in total, {formatINR(companyExpenses.summary.unpaid)} still to pay.
                         </p>
                     </div>
                     {companyExpenses.byCategory.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No company expenses for selected filters.</div>
+                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No office & general expenses for selected filters.</div>
                     ) : (
                         <div className="divide-y divide-[var(--border)]">
                             {companyExpenses.byCategory.map((row) => (

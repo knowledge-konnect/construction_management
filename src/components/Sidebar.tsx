@@ -5,19 +5,21 @@ import {
     Building2,
     ChevronDown,
     ChevronLeft,
+    ClipboardList,
     Contact,
     Factory,
-    FileText,
     FolderKanban,
+    HardHat,
     IndianRupee,
     KeyRound,
+    Landmark,
     LayoutDashboard,
     LogOut,
+    PanelLeftOpen,
     ReceiptText,
     Settings,
     UserRound,
     Users,
-    Wallet,
     X,
 } from 'lucide-react';
 import { type FocusEvent, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,6 +37,8 @@ type NavItem = {
     match?: string[];
     /** If set, only these roles see the item. Server-side checks still apply. */
     roles?: string[];
+    /** Makes this a dropdown parent. Each child keeps its own route, roles and matching. */
+    children?: NavItem[];
 };
 
 type NavGroup = { title: string; items: NavItem[] };
@@ -45,73 +49,77 @@ const ADMIN_ROLES = ['owner', 'admin'];
 const navGroups: NavGroup[] = [
     {
         title: 'Overview',
+        items: [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+    },
+    {
+        title: 'Projects',
         items: [
-            { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-            { to: '/quotations', label: 'Quotations', icon: FileText },
             { to: '/projects', label: 'Projects', icon: FolderKanban },
+            { to: '/quotations', label: 'Quotations', icon: ClipboardList },
         ],
     },
     {
         title: 'Finance',
         items: [
-            // Was "Finance" inside the "Finance" group; renamed so the two labels no longer repeat.
-            { to: '/invoices', label: 'Invoices', icon: Wallet, match: ['/invoices', '/billing'] },
-            { to: '/expenses', label: 'Expenses', icon: IndianRupee },
-            { to: '/company-expenses', label: 'Company Expenses', icon: Building2, roles: ADMIN_ROLES },
-            { to: '/client-receipts', label: 'Booking Receipts', icon: ReceiptText, match: ['/client-receipts', '/flat-billing'] },
-            { to: '/reports', label: 'Reports', icon: BarChart3 },
+            // Label matches the page title and breadcrumb (and differs from the "Finance" group name).
+            { to: '/invoices', label: 'Invoices & Receipts', icon: ReceiptText, match: ['/invoices', '/billing'] },
+            {
+                to: '/expenses',
+                label: 'Expenses',
+                icon: IndianRupee,
+                children: [
+                    { to: '/expenses', label: 'Project Expenses', icon: HardHat },
+                    { to: '/company-expenses', label: 'Office Expenses', icon: Landmark, roles: ADMIN_ROLES },
+                ],
+            },
         ],
     },
     {
-        title: 'Contacts',
+        title: 'Operations',
+        items: [
+            { to: '/client-receipts', label: 'Flat Bookings', icon: Building2, match: ['/client-receipts', '/flat-billing'] },
+            { to: '/suppliers', label: 'Suppliers', icon: Factory },
+        ],
+    },
+    {
+        title: 'People',
         items: [
             { to: '/customers', label: 'Customers', icon: UserRound },
-            { to: '/suppliers', label: 'Suppliers', icon: Factory },
-            { to: '/investors', label: 'Investors', icon: Briefcase },
-            { to: '/parties', label: 'General Contacts', icon: Contact },
+            { to: '/investors', label: 'Investors', icon: Briefcase, roles: ADMIN_ROLES },
+            { to: '/parties', label: 'Contacts', icon: Contact },
         ],
     },
     {
-        title: 'Management',
+        title: 'Insights',
+        items: [{ to: '/reports', label: 'Reports', icon: BarChart3 }],
+    },
+    {
+        title: 'Administration',
         items: [
             { to: '/team', label: 'Team', icon: Users, roles: ADMIN_ROLES },
-            { to: '/access-management', label: 'Access Management', icon: KeyRound, roles: ADMIN_ROLES },
+            { to: '/access-management', label: 'Portal Access', icon: KeyRound, roles: ADMIN_ROLES },
+            { to: '/settings', label: 'Settings', icon: Settings, roles: ADMIN_ROLES },
         ],
     },
 ];
-
-/** Pinned above Log out so it is always reachable without scrolling or opening a group. */
-const footerNavItems: NavItem[] = [
-    { to: '/settings', label: 'Settings', icon: Settings, roles: ADMIN_ROLES },
-];
-
-/*
- * OPTIONAL later step (fewer items, no scrolling at all):
- * merge the contact pages into one tabbed "Contacts" page and use:
- *   { to: '/contacts', label: 'Contacts', icon: Contact,
- *     match: ['/contacts', '/customers', '/suppliers', '/investors', '/parties'] }
- * and merge Team / Access Management into the Settings page as tabs.
- */
-
-const GROUPS_KEY = 'builderdocs-sidebar-closed-groups';
-const DEFAULT_CLOSED_GROUPS = ['Management'];
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-function isRouteMatch(target: string, pathname: string) {
-    return pathname === target || pathname.startsWith(`${target}/`);
+const OPEN_PARENTS_KEY = 'builderdocs-sidebar-open-parents';
+
+function readOpenParents(): string[] {
+    try {
+        const parsed = JSON.parse(window.localStorage.getItem(OPEN_PARENTS_KEY) ?? 'null');
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
 }
 
-function readClosedGroups(): string[] {
-    try {
-        const raw = window.localStorage.getItem(GROUPS_KEY);
-        const parsed = raw ? JSON.parse(raw) : null;
-        return Array.isArray(parsed) ? parsed : DEFAULT_CLOSED_GROUPS;
-    } catch {
-        return DEFAULT_CLOSED_GROUPS;
-    }
+function isRouteMatch(target: string, pathname: string) {
+    return pathname === target || pathname.startsWith(`${target}/`);
 }
 
 // --ring is a 30% blue, which disappears on navy, so the sidebar uses a white ring instead.
@@ -152,49 +160,44 @@ export default function Sidebar({
     const navRef = useRef<HTMLElement>(null);
     const closeButtonRef = useRef<HTMLButtonElement>(null);
 
-    const [closedGroups, setClosedGroups] = useState<string[]>(() =>
-        typeof window === 'undefined' ? DEFAULT_CLOSED_GROUPS : readClosedGroups(),
-    );
+    const [openParents, setOpenParents] = useState<string[]>(() => (typeof window === 'undefined' ? [] : readOpenParents()));
     const [tip, setTip] = useState<{ label: string; top: number; left: number } | null>(null);
     const [moreBelow, setMoreBelow] = useState(false);
 
-    const isAllowed = (item: NavItem) => !item.roles || (role ? item.roles.includes(role.toLowerCase()) : false);
+    const isAllowed = useCallback(
+        (item: NavItem) => !item.roles || (role ? item.roles.includes(role.toLowerCase()) : false),
+        [role],
+    );
 
     // Role filtering: hide restricted items, then hide groups that end up empty.
     const visibleGroups = useMemo(
         () =>
             navGroups
-                .map((group) => ({
-                    ...group,
-                    items: group.items.filter((item) => !item.roles || (role ? item.roles.includes(role.toLowerCase()) : false)),
-                }))
+                .map((group) => ({ ...group, items: group.items.filter(isAllowed) }))
                 .filter((group) => group.items.length > 0),
-        [role],
+        [isAllowed],
     );
 
-    const visibleFooterItems = useMemo(
-        () => footerNavItems.filter((item) => !item.roles || (role ? item.roles.includes(role.toLowerCase()) : false)),
-        [role],
-    );
-
-    // Remember which groups are closed.
+    // Remember which dropdowns are open.
     useEffect(() => {
         try {
-            window.localStorage.setItem(GROUPS_KEY, JSON.stringify(closedGroups));
+            window.localStorage.setItem(OPEN_PARENTS_KEY, JSON.stringify(openParents));
         } catch {
-            /* storage unavailable; groups still work, just not remembered */
+            /* storage unavailable; dropdowns still work, just not remembered */
         }
-    }, [closedGroups]);
+    }, [openParents]);
 
-    // Always open the group that holds the current page.
+    // A dropdown opens by itself when one of its pages is the current page.
     useEffect(() => {
-        const activeGroup = visibleGroups.find((group) =>
-            group.items.some((item) => (item.match ?? [item.to]).some((p) => isRouteMatch(p, location.pathname))),
-        );
-        if (activeGroup) {
-            setClosedGroups((prev) => (prev.includes(activeGroup.title) ? prev.filter((t) => t !== activeGroup.title) : prev));
-        }
-    }, [location.pathname, visibleGroups]);
+        const toOpen = navGroups
+            .flatMap((group) => group.items)
+            .filter((item) => item.children?.some((child) => (child.match ?? [child.to]).some((p) => isRouteMatch(p, location.pathname))))
+            .map((item) => item.label);
+        if (toOpen.length > 0) setOpenParents((prev) => (toOpen.every((label) => prev.includes(label)) ? prev : [...new Set([...prev, ...toOpen])]));
+    }, [location.pathname]);
+
+    const toggleParent = (label: string) =>
+        setOpenParents((prev) => (prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label]));
 
     // Drawer: move focus into it when it opens.
     useEffect(() => {
@@ -224,10 +227,7 @@ export default function Sidebar({
             el.removeEventListener('scroll', updateMoreBelow);
             observer?.disconnect();
         };
-    }, [updateMoreBelow, closedGroups, collapsed, visibleGroups]);
-
-    const toggleGroup = (title: string) =>
-        setClosedGroups((prev) => (prev.includes(title) ? prev.filter((t) => t !== title) : [...prev, title]));
+    }, [updateMoreBelow, collapsed, visibleGroups]);
 
     // Custom tooltip for the collapsed rail. Fixed-positioned so the nav's overflow can't clip it,
     // and placed from the sidebar's real right edge instead of a hard-coded offset.
@@ -249,7 +249,7 @@ export default function Sidebar({
         </div>
     );
 
-    const renderNavLink = (item: NavItem) => {
+    const renderNavLink = (item: NavItem, nested = false) => {
         const Icon = item.icon;
         const active = (item.match ?? [item.to]).some((p) => isRouteMatch(p, location.pathname));
         const count = badges[item.to] ?? 0;
@@ -265,17 +265,27 @@ export default function Sidebar({
                 onBlur={hideTip}
                 aria-label={collapsed ? (count ? `${item.label}, ${count} need attention` : item.label) : undefined}
                 aria-current={active ? 'page' : undefined}
-                className={`group relative flex h-9 items-center gap-3 rounded-xl text-sm font-medium transition-colors duration-150 ${focusRing} ${collapsed ? 'justify-center px-0' : 'px-2.5'
+                className={`group relative flex ${isDrawer ? 'min-h-[2.75rem]' : 'min-h-[2rem]'} items-center ${nested ? 'gap-2.5' : 'gap-3'} rounded-xl py-1 text-sm font-medium transition-colors duration-150 ${focusRing} ${collapsed ? 'justify-center px-0' : 'px-2.5'
                     } ${active
-                        ? 'bg-[var(--primary-soft)] font-semibold text-[var(--primary-fg)]'
+                        ? 'bg-[rgba(201,161,91,0.14)] font-semibold text-white'
                         : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
                     }`}
             >
+                {active && (
+                    <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-[var(--accent-light)]" aria-hidden />
+                )}
                 <Icon
-                    className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-[var(--primary)]' : 'text-slate-300 group-hover:text-white'}`}
+                    className={`${nested ? 'h-4 w-4' : 'h-[18px] w-[18px]'} shrink-0 transition-colors ${active ? 'text-[var(--accent-light)]' : 'text-slate-300 group-hover:text-white'}`}
                     aria-hidden
                 />
-                {!collapsed && <span className="truncate">{item.label}</span>}
+                {/* Kept mounted and faded, so labels don't pop in or out while the rail animates. */}
+                <span
+                    title={item.label}
+                    className={`min-w-0 truncate whitespace-nowrap leading-tight transition-opacity duration-200 ${collapsed ? 'w-0 opacity-0' : 'opacity-100'}`}
+                    aria-hidden={collapsed || undefined}
+                >
+                    {item.label}
+                </span>
 
                 {count > 0 &&
                     (collapsed ? (
@@ -294,7 +304,45 @@ export default function Sidebar({
         );
     };
 
-    const showFooter = visibleFooterItems.length > 0 || Boolean(onLogout);
+    const renderEntry = (item: NavItem) => {
+        const children = item.children?.filter(isAllowed);
+        if (!children) return renderNavLink(item);
+        // Only one page the user may open: no dropdown needed, show it as a plain item.
+        if (children.length === 1) return renderNavLink({ ...children[0], label: item.label, icon: item.icon });
+        // Icon rail has no room for a dropdown: show the pages as their own icons.
+        if (collapsed) return children.map((child) => renderNavLink(child));
+
+        const open = openParents.includes(item.label);
+        const childActive = children.some((child) => (child.match ?? [child.to]).some((p) => isRouteMatch(p, location.pathname)));
+        const panelId = `nav-sub-${item.label.toLowerCase().replace(/\s+/g, '-')}`;
+
+        return (
+            <div key={item.label}>
+                <button
+                    type="button"
+                    onClick={() => toggleParent(item.label)}
+                    aria-expanded={open}
+                    aria-controls={panelId}
+                    className={`group flex w-full ${isDrawer ? 'min-h-[2.75rem]' : 'min-h-[2rem]'} items-center gap-3 rounded-xl px-2.5 py-1 text-left text-sm font-medium transition-colors duration-150 ${focusRing} ${childActive ? 'text-white' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
+                        }`}
+                >
+                    <item.icon
+                        className={`h-[18px] w-[18px] shrink-0 transition-colors ${childActive ? 'text-[var(--accent-light)]' : 'text-slate-300 group-hover:text-white'}`}
+                        aria-hidden
+                    />
+                    <span className="min-w-0 flex-1 truncate leading-tight">{item.label}</span>
+                    <ChevronDown className={`h-4 w-4 shrink-0 text-white/50 transition-transform duration-200 ${open ? '' : '-rotate-90'}`} aria-hidden />
+                </button>
+                {open && (
+                    <div id={panelId} className="ml-[1.4rem] mt-0.5 space-y-0.5 border-l border-white/10 pl-1.5">
+                        {children.map((child) => renderNavLink(child, true))}
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    const showFooter = Boolean(onLogout) || (collapsed && !isDrawer);
 
     return (
         <div ref={rootRef} className="flex h-full min-h-0 w-full flex-col bg-[var(--navy)] text-white">
@@ -321,7 +369,7 @@ export default function Sidebar({
                             {companyName}
                         </p>
                         {isDrawer ? (
-                            <button ref={closeButtonRef} type="button" onClick={onClose} className={iconButton} aria-label="Close navigation menu">
+                            <button ref={closeButtonRef} data-dialog-close type="button" onClick={onClose} className={`${iconButton} !h-10 !w-10`} aria-label="Close navigation menu">
                                 <X className="h-[18px] w-[18px]" />
                             </button>
                         ) : (
@@ -335,34 +383,23 @@ export default function Sidebar({
 
             {/* Scrollable list with a bottom fade that appears only while more items are hidden */}
             <div className="relative min-h-0 flex-1">
-                <nav ref={navRef} aria-label="Primary" className="no-scrollbar h-full overflow-y-auto overflow-x-hidden px-2 pb-3 pt-3">
+                <nav ref={navRef} aria-label="Primary" className="no-scrollbar h-full overflow-y-auto overflow-x-hidden px-2 pb-2 pt-2">
                     {visibleGroups.map((group, groupIndex) => {
-                        // On the icon rail there are no labels to click, so every group stays open.
-                        const open = collapsed || !closedGroups.includes(group.title);
-                        const groupId = `nav-group-${group.title.toLowerCase().replace(/\s+/g, '-')}`;
+                        const headingId = `nav-group-${group.title.toLowerCase().replace(/\s+/g, '-')}`;
 
                         return (
-                            <div key={group.title} className="mb-2 last:mb-0">
+                            <div key={group.title} role="group" aria-labelledby={headingId} className="mb-2 last:mb-0">
                                 {collapsed ? (
-                                    groupIndex > 0 && <div className="mx-2 mb-2 border-t border-white/10" aria-hidden />
+                                    <>
+                                        <span id={headingId} className="sr-only">{group.title}</span>
+                                        {groupIndex > 0 && <div className="mx-2 mb-2 border-t border-white/10" aria-hidden />}
+                                    </>
                                 ) : (
-                                    <button
-                                        type="button"
-                                        onClick={() => toggleGroup(group.title)}
-                                        aria-expanded={open}
-                                        aria-controls={groupId}
-                                        className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-semibold tracking-wide text-white/70 transition-colors hover:text-white ${focusRing}`}
-                                    >
+                                    <p id={headingId} className="px-2.5 pb-0.5 pt-0.5 text-[11px] font-semibold uppercase tracking-wider text-white/45">
                                         {group.title}
-                                        <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${open ? '' : '-rotate-90'}`} aria-hidden />
-                                    </button>
+                                    </p>
                                 )}
-
-                                {open && (
-                                    <div id={groupId} className="mt-0.5 space-y-0.5">
-                                        {group.items.filter(isAllowed).map(renderNavLink)}
-                                    </div>
-                                )}
+                                <div className="space-y-0.5">{group.items.map(renderEntry)}</div>
                             </div>
                         );
                     })}
@@ -373,10 +410,23 @@ export default function Sidebar({
                 />
             </div>
 
-            {/* Footer: Settings and Log out stay pinned at the bottom. The account menu in the top bar has Log out too. */}
+            {/* Footer: Log out (and the expand control on the collapsed rail) stay pinned at the bottom. Settings now lives under Administration. */}
             {showFooter && (
                 <div className="shrink-0 space-y-0.5 border-t border-white/10 p-2">
-                    {visibleFooterItems.map(renderNavLink)}
+                    {collapsed && !isDrawer && (
+                        <button
+                            type="button"
+                            onClick={onToggleCollapse}
+                            onMouseEnter={(e) => showTip(e, 'Expand sidebar')}
+                            onMouseLeave={hideTip}
+                            onFocus={(e) => showTip(e, 'Expand sidebar')}
+                            onBlur={hideTip}
+                            aria-label="Expand sidebar"
+                            className={`flex h-9 w-full items-center justify-center rounded-xl text-slate-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-white ${focusRing}`}
+                        >
+                            <PanelLeftOpen className="h-[18px] w-[18px]" aria-hidden />
+                        </button>
+                    )}
                     {onLogout && (
                         <button
                             type="button"
@@ -386,7 +436,7 @@ export default function Sidebar({
                             onFocus={(e) => showTip(e, 'Log out')}
                             onBlur={hideTip}
                             aria-label={collapsed ? 'Log out' : undefined}
-                            className={`flex h-9 w-full items-center gap-3 rounded-xl text-sm font-medium text-slate-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-white ${focusRing} ${collapsed ? 'justify-center px-0' : 'px-2.5'
+                            className={`flex ${isDrawer ? 'h-11' : 'h-9'} w-full items-center gap-3 rounded-xl text-sm font-medium text-slate-300 transition-colors duration-150 hover:bg-white/[0.07] hover:text-white ${focusRing} ${collapsed ? 'justify-center px-0' : 'px-2.5'
                                 }`}
                         >
                             <LogOut className="h-[18px] w-[18px] shrink-0" aria-hidden />

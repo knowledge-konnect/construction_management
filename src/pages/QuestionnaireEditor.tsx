@@ -93,10 +93,10 @@ export default function QuestionnaireEditor() {
     };
     try {
       questionnaireRepo.save({ userId: user.id, companyId: company.companyId }, rec);
-      push('success', 'Requirements sheet saved successfully.');
+      push('success', 'Customer requirements saved successfully.');
       navigate('/questionnaire');
     } catch {
-      push('error', 'We could not save this requirements sheet right now. Please try again.');
+      push('error', 'We could not save this customer requirements right now. Please try again.');
     }
   };
 
@@ -104,8 +104,8 @@ export default function QuestionnaireEditor() {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-[var(--text)]">{isExisting ? 'Edit Flat Sale Requirements' : 'New Flat Sale Requirements'}</h1>
-          <p className="text-sm text-[var(--text-muted)]">Capture client material and finish preferences.</p>
+          <h1 className="text-2xl font-bold text-[var(--text)]">{isExisting ? 'Edit Customer Requirements' : 'New Customer Requirements'}</h1>
+          <p className="text-sm text-[var(--text-muted)]">Capture customer material and finish preferences.</p>
         </div>
         <div className="flex items-center gap-2">
           <AppButton variant="secondary" onClick={() => navigate(-1)} className="!px-3 !py-2">
@@ -117,7 +117,7 @@ export default function QuestionnaireEditor() {
         </div>
       </div>
 
-      <SectionCard title="Requirements Details" description="Identify this requirements sheet for future reference.">
+      <SectionCard title="Customer Requirements Details" description="Identify these customer requirements for future reference.">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Field label="Title"><input type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Sharma House Preferences" className="w-full px-3 py-2 text-sm border rounded-lg bg-white text-[var(--text)] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--ring)] focus:border-[var(--primary)]" /></Field>
           <Field label="Customer Name"><input type="text" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="e.g. Mr. Sharma" className="w-full px-3 py-2 text-sm border rounded-lg bg-white text-[var(--text)] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--ring)] focus:border-[var(--primary)]" /></Field>

@@ -2,15 +2,16 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import CustomerStatementPanel from '@/components/CustomerStatementPanel';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, Modal, PageHeader } from '@/components/ui/DesignSystem';
-import { Field, Select, TextInput } from '@/components/ui/Form';
+import { Checkbox, Field, Select, TextInput } from '@/components/ui/Form';
 import { useToast } from '@/context/ToastContext';
 import { INDIAN_STATES } from '@/lib/constants';
 import { formatDate, isValidEmail, isValidMobile, isValidPincode } from '@/lib/utils';
 import {
-  createParty,
-  deleteParty,
+  createPartyResult,
+  deletePartyResult,
   listParties,
-  updateParty,
+  roleFlagsForPage,
+  updatePartyResult,
   type PartyRecord,
 } from '@/services/party.service';
 import { FileText, Pencil, Plus, Search, Trash2, User } from 'lucide-react';
@@ -23,6 +24,7 @@ const EMPTY_FORM = {
   name: '',
   entityType: 'person' as 'person' | 'business',
   primaryRole: 'customer' as ContactPrimaryRole,
+  isActive: true,
   email: '',
   mobile: '',
   address: '',
@@ -106,6 +108,7 @@ export default function CustomersPage() {
       name: party.name,
       entityType: party.entityType,
       primaryRole: currentRole,
+      isActive: party.isActive,
       email: party.email,
       mobile: party.mobile,
       address: party.address,
@@ -164,9 +167,7 @@ export default function CustomersPage() {
       entityType: form.entityType,
       contactPersonName: normalizedContactPerson || null,
       partyType: currentRole,
-      isCustomer: true,
-      isSupplier: false,
-      isInvestor: false,
+      ...roleFlagsForPage('customer', parties.find((candidate) => candidate.id === editingId)),
       email: normalizedEmail,
       mobile: normalizedMobile,
       address: normalizedAddress,
@@ -175,16 +176,17 @@ export default function CustomersPage() {
       pincode: normalizedPincode,
       gstin: normalizedGstin,
       notes: normalizedNotes,
+      isActive: form.isActive,
     };
 
     setIsSubmitting(true);
-    const result = editingId ? await updateParty(editingId, payload) : await createParty(payload);
+    const result = editingId ? await updatePartyResult(editingId, payload) : await createPartyResult(payload);
     setIsSubmitting(false);
 
-    if (!result) {
-      push('error', editingId
+    if (!result.ok) {
+      push('error', result.error || (editingId
         ? 'We could not update this customer right now. Please review the details and try again.'
-        : 'We could not create this customer right now. Please review the details and try again.');
+        : 'We could not create this customer right now. Please review the details and try again.'));
       return;
     }
 
@@ -195,13 +197,14 @@ export default function CustomersPage() {
 
   const handleDelete = async () => {
     if (!deleteId) return;
-    const ok = await deleteParty(deleteId);
+    const deleteResult = await deletePartyResult(deleteId);
+    const ok = deleteResult.ok;
     setDeleteId(null);
     if (ok) {
       push('success', 'Customer deleted successfully.');
       void refresh();
     } else {
-      push('error', 'We could not delete this customer right now. Please try again.');
+      push('error', deleteResult.error || 'We could not delete this customer right now. Please try again.');
     }
   };
 
@@ -326,6 +329,14 @@ export default function CustomersPage() {
                 </Select>
               </Field>
             </div>
+
+            {editingId && (
+              <Checkbox
+                label="Active (inactive contacts cannot be picked on new records; use this instead of deleting one that is in use)"
+                checked={form.isActive}
+                onChange={(checked) => setForm({ ...form, isActive: checked })}
+              />
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <AppButton variant="secondary" onClick={closeForm}>Cancel</AppButton>

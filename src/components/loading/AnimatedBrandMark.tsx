@@ -1,13 +1,12 @@
 // The loading-screen version of the BuilderDocs mark (see public/builderdocs-mark-transparent.svg):
-// buildings rise into place, then the document appears and its lines draw themselves in —
+// the building rises into place, then the document beside it appears and its lines draw themselves in —
 // "we build it, then we document it," looping. Pure CSS (keyframes in index.css), so it
 // degrades to the plain fully-built mark if animations aren't supported, and respects
 // prefers-reduced-motion (see the dedicated override in index.css) by showing the same
 // fully-built, static mark instead of animating.
 //
 // Every transform-origin below is an absolute point in this SVG's own 512x512 coordinate
-// space (each building's horizontal center on the y=402 ground line; the document's
-// approximate center), not transform-box:fill-box — fill-box's bounding-box computation
+// space (the building's horizontal center and the document's left edge, both on the y=420 ground line), not transform-box:fill-box — fill-box's bounding-box computation
 // on a <g> with multiple children is an inconsistently-supported corner of the CSS
 // Transforms spec across browsers, and a plain absolute coordinate has no such dependency.
 //
@@ -28,57 +27,36 @@ export default function AnimatedBrandMark({ className = 'h-14 w-14' }: { classNa
       {/* Fades the whole built scene in, holds it, fades it out — the seam the loop resets
           on. Reduced-motion/no-animation fallback: opacity 1 (see base style + override). */}
       <g className="bd-mark-cycle" style={{ opacity: 1 }}>
-        {/* Each building rises from the ground line (y=402) on its own staggered timing.
-            transform-origin uses an absolute point in the SVG's own coordinate space
-            (this building's horizontal center, on the ground line) rather than
-            transform-box:fill-box — fill-box's bounding-box computation on a <g> with
-            multiple children is inconsistently supported across browsers; a plain
-            absolute coordinate has no such dependency and anchors reliably everywhere. */}
-        <g
-          className="bd-mark-building bd-mark-rise-1"
-          style={{ transformOrigin: '105px 402px', transform: 'scaleY(1)' }}
-        >
-          <path d="M52 190 158 128v274H52V190Z" fill="#8C6B38" />
-          <path d="M205 145h20v24h-20z" fill="#FFFFFF" />
-        </g>
+        {/* The building rises from the ground line (y=420) first. transform-origin uses an
+            absolute point in the SVG's own coordinate space (the building's horizontal
+            center, on the ground line) rather than transform-box:fill-box. */}
         <g
           className="bd-mark-building bd-mark-rise-2"
-          style={{ transformOrigin: '230px 402px', transform: 'scaleY(1)' }}
+          style={{ transformOrigin: '162px 420px', transform: 'scaleY(1)' }}
         >
-          <path d="M174 112 286 48v354H174V112Z" fill="#1E2A32" />
-          <path d="M248 87h20v24h-20zm-43 66h20v24h-20z" fill="#FFFFFF" />
-        </g>
-        <g
-          className="bd-mark-building bd-mark-rise-3"
-          style={{ transformOrigin: '341px 402px', transform: 'scaleY(1)' }}
-        >
-          <path d="M302 166 380 121v281h-78V166Z" fill="#1E2A32" />
-          <path d="M291 96h20v24h-20z" fill="#FFFFFF" />
+          <path d="M73.6 187.6L251.4 91.8L251.4 420.2L73.6 420.2Z" fill="#1E2A32" />
+          <path d="M98.7 230.9H148.8V290.2H98.7ZM176.2 230.9H226.4V290.2H176.2ZM98.7 322.1H148.8V381.4H98.7ZM176.2 322.1H226.4V381.4H176.2Z" fill="#FAF8F4" />
         </g>
 
-        {/* The document: appears (scale + fade in) once the buildings are up, then its
-            three lines draw themselves in, left edge to right. */}
-        <g className="bd-mark-doc" style={{ transformOrigin: '328px 320px', opacity: 1, transform: 'scale(1)' }}>
-          <path d="M232 174h158l82 82v171c0 27-21 48-48 48H232c-27 0-48-21-48-48V222c0-27 21-48 48-48Z" fill="#8C6B38" />
-          <path d="M232 198h148l74 74v155c0 14-11 25-25 25H232c-14 0-25-11-25-25V223c0-14 11-25 25-25Z" fill="#FFFFFF" />
-          <path d="M380 198v56c0 27 21 48 48 48h44v-48l-92-56Z" fill="#8C6B38" />
+        {/* The document shares the building's wall: it appears (scale + fade in) once the
+            building is up, then its two lines draw themselves in, left edge to right.
+            pathLength=100 lets the keyframes use one dash length for every line. */}
+        <g className="bd-mark-doc" style={{ transformOrigin: '251px 420px', opacity: 1, transform: 'scale(1)' }}>
+          <path d="M251.4 173.9L360.9 173.9L438.4 251.4L438.4 420.2L251.4 420.2Z" fill="#C9A15B" />
+          <path d="M360.9 173.9L360.9 251.4L438.4 251.4Z" fill="#8C6B38" />
           <path
-            d="M252 310h94"
-            fill="none" stroke="#8C6B38" strokeWidth={20} strokeLinecap="round"
+            d="M285.6 313H404.2"
+            pathLength={100}
+            fill="none" stroke="#1E2A32" strokeWidth={20.5} strokeLinecap="round"
             className="bd-mark-line bd-mark-draw-1"
-            style={{ strokeDasharray: 94, strokeDashoffset: 0 }}
+            style={{ strokeDasharray: 100, strokeDashoffset: 0 }}
           />
           <path
-            d="M252 359h124"
-            fill="none" stroke="#8C6B38" strokeWidth={20} strokeLinecap="round"
+            d="M285.6 363.2H367.7"
+            pathLength={100}
+            fill="none" stroke="#1E2A32" strokeWidth={20.5} strokeLinecap="round"
             className="bd-mark-line bd-mark-draw-2"
-            style={{ strokeDasharray: 124, strokeDashoffset: 0 }}
-          />
-          <path
-            d="M252 408h82"
-            fill="none" stroke="#8C6B38" strokeWidth={20} strokeLinecap="round"
-            className="bd-mark-line bd-mark-draw-3"
-            style={{ strokeDasharray: 82, strokeDashoffset: 0 }}
+            style={{ strokeDasharray: 100, strokeDashoffset: 0 }}
           />
         </g>
       </g>

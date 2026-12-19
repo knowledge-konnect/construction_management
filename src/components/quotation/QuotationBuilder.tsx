@@ -26,10 +26,10 @@ import { useNavigate } from 'react-router-dom';
 
 const steps: StepDef[] = [
   { key: 'project', label: 'Project' },
-  { key: 'questionnaire', label: 'Requirements' },
+  { key: 'questionnaire', label: 'Customer Requirements' },
   { key: 'boq', label: 'BOQ' },
   { key: 'specs', label: 'Specifications' },
-  { key: 'commercial', label: 'Commercial' },
+  { key: 'commercial', label: 'Pricing & Tax' },
   { key: 'payment', label: 'Payment' },
   { key: 'terms', label: 'Terms' },
   { key: 'preview', label: 'Preview' },

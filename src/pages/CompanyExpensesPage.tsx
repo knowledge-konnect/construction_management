@@ -93,7 +93,7 @@ export default function CompanyExpensesPage() {
             setExpenses([]);
             setSummary({ total: 0, paid: 0, unpaid: 0 });
             if (result.status === 403) setForbidden(true);
-            else push('error', result.error || 'Could not load company expenses.');
+            else push('error', result.error || 'Could not load office & general expenses.');
         }
         setLoading(false);
     };
@@ -103,7 +103,7 @@ export default function CompanyExpensesPage() {
     useEffect(() => {
         if (!company) return;
         void listCompanyExpenseCategories().then(setCategories);
-        // Only methods a company expense can store; a method with another code could not be saved.
+        // Only methods a office & general expense can store; a method with another code could not be saved.
         void listMasterData('paymentMethods').then((rows) => setPaymentMethods(rows.filter((m) => PAYMENT_METHODS.some((p) => p.value === m.code))));
     }, [company?.companyId]);
 
@@ -163,7 +163,7 @@ export default function CompanyExpensesPage() {
         const result = editing ? await updateCompanyExpenseResult(editing.id, payload) : await createCompanyExpenseResult(payload);
         setSaving(false);
         if (!result.ok) { push('error', result.error || 'We could not save this expense right now.'); return; }
-        push('success', editing ? 'Company expense updated.' : 'Company expense added.');
+        push('success', editing ? 'Office expense updated.' : 'Office expense added.');
         setModalOpen(false);
         setEditing(null);
         await refresh();
@@ -176,7 +176,7 @@ export default function CompanyExpensesPage() {
         setCancelId(null);
         setCancelReason('');
         if (!result.ok) { push('error', result.error || 'We could not cancel this expense right now.'); return; }
-        push('success', 'Company expense cancelled. It stays in the history.');
+        push('success', 'Office expense cancelled. It stays in the history.');
         await refresh();
     };
 
@@ -212,8 +212,8 @@ export default function CompanyExpensesPage() {
     if (forbidden) {
         return (
             <div className="space-y-6">
-                <PageHeader title="Company Expenses" />
-                <PremiumCard className="p-6 text-sm text-[var(--text-muted)]">Only the company owner or an admin can see company expenses.</PremiumCard>
+                <PageHeader title="Office Expenses" />
+                <PremiumCard className="p-6 text-sm text-[var(--text-muted)]">Only the company owner or an admin can see office expenses.</PremiumCard>
             </div>
         );
     }
@@ -221,7 +221,7 @@ export default function CompanyExpensesPage() {
     return (
         <div className="space-y-6">
             <PageHeader
-                title="Company Expenses"
+                title="Office Expenses"
                 actions={<AppButton onClick={openCreate}><Plus className="h-4 w-4" /> Add expense</AppButton>}
             />
             <p className="text-sm text-[var(--text-muted)]">
@@ -255,7 +255,7 @@ export default function CompanyExpensesPage() {
 
             <div className="grid gap-4 md:grid-cols-3">
                 {[
-                    { label: 'Total', value: summary.total, icon: <Building2 className="h-10 w-10 rounded-xl bg-[var(--primary-soft)] p-2 text-[var(--primary)]" />, hint: 'Company expenses in this period, excluding cancelled.' },
+                    { label: 'Total', value: summary.total, icon: <Building2 className="h-10 w-10 rounded-xl bg-[var(--primary-soft)] p-2 text-[var(--primary)]" />, hint: 'Office expenses in this period, excluding cancelled.' },
                     { label: 'Paid', value: summary.paid, icon: <CheckCircle2 className="h-10 w-10 rounded-xl bg-[var(--success-soft)] p-2 text-[var(--success-fg)]" />, hint: 'Overhead already paid.' },
                     { label: 'Unpaid', value: summary.unpaid, icon: <Clock className="h-10 w-10 rounded-xl bg-[var(--surface-alt)] p-2 text-[var(--primary)]" />, hint: 'Still to be paid.' },
                 ].map((card) => (
@@ -273,18 +273,18 @@ export default function CompanyExpensesPage() {
             <PremiumCard className="overflow-hidden">
                 <DataTable
                     bare
-                    caption="Company expenses"
+                    caption="Office expenses"
                     columns={columns}
                     rows={expenses}
                     rowKey={(e) => e.id}
                     rowTone={(e) => (e.status === 'void' ? 'muted' : undefined)}
                     loading={loading}
-                    empty={{ title: 'No company expenses in this period', description: 'Add rent, salaries, utilities and other office costs here.' }}
+                    empty={{ title: 'No office & general expenses in this period', description: 'Add rent, salaries, utilities and other office costs here.' }}
                 />
             </PremiumCard>
 
             {modalOpen && (
-                <Modal eyebrow="Company expense" title={editing ? 'Edit company expense' : 'Add company expense'} onClose={() => setModalOpen(false)} size="lg">
+                <Modal eyebrow="Office expense" title={editing ? 'Edit office expense' : 'Add office expense'} onClose={() => setModalOpen(false)} size="lg">
                     <div className="space-y-4">
                         <div className="grid gap-3 md:grid-cols-2">
                             <label className="block">
@@ -397,7 +397,7 @@ export default function CompanyExpensesPage() {
 
             <ConfirmDialog
                 open={!!cancelId}
-                title="Cancel this company expense?"
+                title="Cancel this office & general expense?"
                 message={(
                     <>
                         <p>The expense stays in the history marked as cancelled and no longer counts in the totals. It cannot be changed again.</p>

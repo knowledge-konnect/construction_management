@@ -286,7 +286,7 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
       key: 'status',
       header: 'Status',
       cell: (q) => (
-        <div className="relative inline-block">
+        <div className="relative inline-flex min-h-[40px] items-center md:min-h-0">
           {statusUpdatingId === q.id ? (
             <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

@@ -161,6 +161,8 @@ export interface ProjectInvestorRecord {
     canApprovePayments: boolean;
     canViewClientReceipts: boolean;
     isActive: boolean;
+    invitationStatus?: 'none' | 'pending' | 'accepted' | 'revoked';
+    invitationExpiresAt?: string | null;
     createdAt?: string;
     updatedAt?: string;
 }
@@ -175,6 +177,8 @@ export interface InvestorContributionRecord {
     notes?: string | null;
     createdAt?: string;
     updatedAt?: string;
+    voidedAt?: string | null;
+    voidReason?: string | null;
 }
 export interface ProjectAttachmentRecord {
     id: string;
@@ -196,4 +200,12 @@ export interface ProjectClientAccessRecord {
     invitedAt?: string;
     invitationExpiresAt?: string | null;
     revokedAt?: string | null;
+}
+
+export interface ContributionHistoryEvent {
+    type: 'created' | 'edited' | 'voided';
+    at: string | null;
+    by: string | null;
+    changes?: Array<{ field: 'amount' | 'contributionDate' | 'referenceNumber' | 'notes'; from: string | number | null; to: string | number | null }>;
+    reason?: string | null;
 }

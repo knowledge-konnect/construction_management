@@ -125,7 +125,7 @@ export async function validateExpenseCategoryForCompany(companyId: string, categ
         throw err;
     }
     if (data.applies_to === 'company') {
-        const err: any = new Error('Selected category is for company expenses, not project expenses.');
+        const err: any = new Error('Selected category is for office & general expenses, not project expenses.');
         err.statusCode = 400;
         throw err;
     }
@@ -257,7 +257,7 @@ export async function updateProjectExpenseRow(id: string, companyId: string, pay
     }
 
     if (existing.status === 'void' || existing.voided_at) {
-        throw expenseError('A voided bill cannot be edited.', 409);
+        throw expenseError('A cancelled bill cannot be edited.', 409);
     }
     const requestedType = payload.expenseType !== undefined || payload.expense_type !== undefined
         ? normalizeProjectExpenseType(payload.expenseType ?? payload.expense_type)

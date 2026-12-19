@@ -1009,8 +1009,8 @@ export async function cancelInvoiceRow(id: string, companyId: string) {
         const allocatedAmount = allocationSummary.get(String(id))?.paid_amount ?? 0;
         if (allocatedAmount > 0) {
             const err: any = new Error(
-                'This invoice has payments applied to it and cannot be cancelled directly. ' +
-                'Remove all payment applications from this invoice first, then cancel it.',
+                'This invoice has payments adjusted against it and cannot be cancelled directly. ' +
+                'Remove all payment adjustments from this invoice first, then cancel it.',
             );
             err.statusCode = 409;
             throw err;
@@ -1057,7 +1057,7 @@ export async function deleteInvoiceRow(id: string, companyId: string) {
     const allocationSummary = await getInvoicePaymentSummaryByInvoiceIds([String(id)]);
     const allocatedAmount = allocationSummary.get(String(id))?.paid_amount ?? 0;
     if (allocatedAmount > 0) {
-        const err: any = new Error('Invoices with payment allocations cannot be deleted because payment history must be preserved.');
+        const err: any = new Error('Invoices with payments adjusted against them cannot be deleted because payment history must be preserved.');
         err.statusCode = 409;
         throw err;
     }

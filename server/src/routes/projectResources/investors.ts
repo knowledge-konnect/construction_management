@@ -1,13 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { supabaseAdmin } from '../../auth.js';
-import { authorizeCompany, authorizeOwnedResource, COMPANY_MANAGEMENT_ROLES, QUOTATION_ROLES } from '../../authz.js';
-import { createInvestorContributionForInvestor, createProjectInvestorForProject, deleteInvestorContributionRow, deleteProjectInvestorRow, getInvestorContributionRowById, getProjectInvestorCompanyIdById, getProjectInvestorRowById, listInvestorContributionsForInvestor, listProjectInvestorsForProject, updateInvestorContributionRow, updateProjectInvestorRow } from '../../projects.js';
+import { acceptInvestorInvitation, getInvestorInvitationPreview, publicInvitationRow, inviteProjectInvestor, revokeProjectInvestorAccess } from '../../projects/investorInvitations.js';
+import { requireAuth } from '../../authz.js';
+import { authorizeCompany, authorizeOwnedResource, COMPANY_MANAGEMENT_ROLES } from '../../authz.js';
+import { createInvestorContributionForInvestor, createProjectInvestorForProject, deleteInvestorContributionRow, deleteProjectInvestorRow, getInvestorContributionHistory, getInvestorContributionRowById, getProjectInvestorCompanyIdById, getProjectInvestorRowById, listInvestorContributionsForInvestor, listProjectInvestorsForProject, updateInvestorContributionRow, updateProjectInvestorRow } from '../../projects.js';
 import { readVoidReason } from '../../dbConflict.js';
 
 export function registerInvestorsRoutes(app: FastifyInstance) {
     // ─── Investors ─────────────────────────────────────────────────────────────
     app.get('/api/project-investors', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
         const projectId = (request.query as { projectId?: string }).projectId;
@@ -15,7 +17,7 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
 
         try {
             const investors = await listProjectInvestorsForProject(projectId, membership.companyId);
-            return reply.send({ investors });
+            return reply.send({ investors: investors.map(publicInvitationRow) });
         } catch (err: any) {
             app.log.error(err, 'Failed to list project investors');
             return reply.status(500).send({ error: 'Failed to load project investors.' });
@@ -35,7 +37,7 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
 
         try {
             const investor = await createProjectInvestorForProject(payload.projectId, membership.companyId, payload, membership.userId);
-            return reply.status(201).send({ investor });
+            return reply.status(201).send({ investor: publicInvitationRow(investor) });
         } catch (err: any) {
             app.log.error(err, 'Failed to create project investor');
             if (err?.code === '42703' && String(err?.message ?? '').includes('party_id')) {
@@ -72,7 +74,7 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
 
         try {
             const investor = await updateProjectInvestorRow(id, membership.companyId, payload ?? {});
-            return reply.send({ investor });
+            return reply.send({ investor: publicInvitationRow(investor) });
         } catch (err: any) {
             app.log.error(err, 'Failed to update project investor');
             if (err?.code === '42703' && String(err?.message ?? '').includes('party_id')) {
@@ -112,16 +114,70 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
             return reply.status(500).send({ error: 'Failed to delete project investor.' });
         }
     });
+    // ─── Portal invitations (copy-link; no email is sent) ──────────────────────
+    const investorCompanyId = async (id: string) => getProjectInvestorCompanyIdById(id);
+    const invitationError = (reply: any, err: any, fallback: string) => {
+        const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+        if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) return reply.status(statusCode).send({ error: err.message });
+        return reply.status(500).send({ error: fallback });
+    };
+    app.post('/api/project-investors/:id/invite', async (request, reply) => {
+        const { id } = request.params as { id: string };
+        const membership = await authorizeOwnedResource(request, reply, () => investorCompanyId(id), { allowedRoles: COMPANY_MANAGEMENT_ROLES });
+        if (!membership) return;
+        try {
+            const { token, expiresAt, investor } = await inviteProjectInvestor(id, membership.companyId, membership.userId);
+            return reply.send({ invitation: { token, expiresAt }, investor });
+        } catch (err: any) {
+            app.log.error(err, 'Failed to invite investor');
+            return invitationError(reply, err, 'Failed to create the invitation.');
+        }
+    });
+    app.post('/api/project-investors/:id/revoke-access', async (request, reply) => {
+        const { id } = request.params as { id: string };
+        const membership = await authorizeOwnedResource(request, reply, () => investorCompanyId(id), { allowedRoles: COMPANY_MANAGEMENT_ROLES });
+        if (!membership) return;
+        try {
+            const investor = await revokeProjectInvestorAccess(id, membership.companyId);
+            return reply.send({ investor });
+        } catch (err: any) {
+            app.log.error(err, 'Failed to revoke investor access');
+            return invitationError(reply, err, 'Failed to revoke access.');
+        }
+    });
+    app.get('/api/invitations/:token', { config: { rateLimit: { max: 30, timeWindow: '15 minutes' } } }, async (request, reply) => {
+        try {
+            return reply.send(await getInvestorInvitationPreview((request.params as { token: string }).token));
+        } catch (err: any) {
+            if (err?.statusCode !== 400) app.log.error(err, 'Failed to read invitation');
+            return invitationError(reply, err, 'Failed to read the invitation.');
+        }
+    });
+    app.post('/api/invitations/:token/accept', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
+        const userId = requireAuth(request, reply);
+        if (!userId) return;
+        try {
+            const result = await acceptInvestorInvitation((request.params as { token: string }).token, userId);
+            return reply.send({ ok: true, ...result });
+        } catch (err: any) {
+            if (err?.statusCode !== 400) app.log.error(err, 'Failed to accept invitation');
+            return invitationError(reply, err, 'Failed to accept the invitation.');
+        }
+    });
+
     // ─── Investor contributions ────────────────────────────────────────────────
     app.get('/api/investor-contributions', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
-        const investorId = (request.query as { investorId?: string }).investorId;
+        const query = request.query as { investorId?: string; includeVoided?: string };
+        const investorId = query.investorId;
         if (!investorId) return reply.status(400).send({ error: 'Investor is required.' });
+        // Voided entries carry audit detail, so only owner/admin may list them.
+        const includeVoided = query.includeVoided === 'true' && (COMPANY_MANAGEMENT_ROLES as readonly string[]).includes(membership.role);
 
         try {
-            const contributions = await listInvestorContributionsForInvestor(investorId, membership.companyId);
+            const contributions = await listInvestorContributionsForInvestor(investorId, membership.companyId, includeVoided);
             return reply.send({ contributions });
         } catch (err: any) {
             app.log.error(err, 'Failed to list investor contributions');
@@ -164,6 +220,29 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
             return reply.status(500).send({ error: 'Failed to load investor contributions.' });
         }
     });
+    app.get('/api/investor-contributions/:id/history', async (request, reply) => {
+        const { id } = request.params as { id: string };
+        const membership = await authorizeOwnedResource(
+            request,
+            reply,
+            async () => {
+                const row = await getInvestorContributionRowById(id);
+                return row?.project?.company_id ?? null;
+            },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
+        );
+        if (!membership) return;
+
+        try {
+            const history = await getInvestorContributionHistory(id, membership.companyId);
+            return reply.send({ history });
+        } catch (err: any) {
+            app.log.error(err, 'Failed to load investor contribution history');
+            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            if (statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            return reply.status(500).send({ error: 'Failed to load contribution history.' });
+        }
+    });
     app.post('/api/investor-contributions', async (request, reply) => {
         const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
@@ -179,7 +258,7 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
             app.log.error(err, 'Failed to create investor contribution');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (statusCode === 400 || statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
-            return reply.status(500).send({ error: err.message || 'Failed to save investor contribution.' });
+            return reply.status(500).send({ error: 'Failed to save investor contribution.' });
         }
     });
     app.put('/api/investor-contributions/:id', async (request, reply) => {
@@ -199,7 +278,7 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            const contribution = await updateInvestorContributionRow(id, membership.companyId, payload ?? {});
+            const contribution = await updateInvestorContributionRow(id, membership.companyId, payload ?? {}, membership.userId);
             return reply.send({ contribution });
         } catch (err: any) {
             app.log.error(err, 'Failed to update investor contribution');

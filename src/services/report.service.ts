@@ -62,6 +62,12 @@ export interface DashboardReport extends CompanyResultFigures {
     projectCashOut?: number;
     /** Collections minus supplier bill payments and paid direct expenses. Not a bank balance. */
     projectNetCashFlow?: number;
+    /** Gross balance of issued invoices past their due date. Customer advances are not netted. Absent on older servers. */
+    customerOverdue?: { amount: number; count: number };
+    /** Supplier bills with a balance past their due date. Absent on older servers. */
+    supplierOverdue?: { amount: number; count: number };
+    /** Customers with an amount pending, largest first. dueInvoices counts invoices past their due date. */
+    defaulters?: DefaulterReportRow[];
     projectSummaries: DashboardProjectSummary[];
 }
 
@@ -156,7 +162,10 @@ export interface DefaulterReportRow {
     unappliedAdvances?: number;
     netOutstanding?: number;
     invoices: number;
+    /** Invoices with a balance past their due date (India calendar day). */
     dueInvoices: number;
+    /** Gross balance of those overdue invoices. Advances are not netted. */
+    overdueAmount?: number;
 }
 
 export interface CompanyReceiptRow {
@@ -243,8 +252,48 @@ export interface DashboardBookingReceipt {
     outstandingAmount: number;
 }
 
+export type UpcomingKind = 'customer_invoice' | 'supplier_bill' | 'stage_end' | 'po_delivery' | 'flat_instalment';
+
+export interface DashboardUpcomingItem {
+    kind: UpcomingKind;
+    /** Calendar day, YYYY-MM-DD. */
+    date: string;
+    title: string;
+    subtitle: string | null;
+    /** Money still to be received or paid; null when the item is not an amount. */
+    amount: number | null;
+    percent: number | null;
+    projectId: string | null;
+}
+
+export interface DashboardRecentInvoice {
+    id: string;
+    number: string | null;
+    date: string | null;
+    amount: number;
+    customerName: string | null;
+    projectId: string | null;
+}
+
+/** Flat sales (property development only). Kept apart from invoices and receipts. */
+export interface DashboardFlatSales {
+    bookings: number;
+    agreementValue: number;
+    paid: number;
+    balanceDue: number;
+    /** Unpaid instalments past their due date on confirmed or completed bookings. Absent on older servers. */
+    overdue?: { amount: number; count: number };
+}
+
 export interface DashboardFullResponse {
     dashboard: DashboardReport;
+    /** The next 14 days. Absent on older servers. */
+    upcoming?: DashboardUpcomingItem[];
+    recentInvoices?: DashboardRecentInvoice[];
+    /** null (or absent) unless the scope contains a property-development project. */
+    flatSales?: DashboardFlatSales | null;
+    /** The calendar day the server used for "overdue" and "coming up", in India time. */
+    asOf?: string;
     projectProgress: ProjectProgressSummary[];
     projectStages?: DashboardStage[];
     pendingSupplierPayments: PendingSupplierPayment[];

@@ -1,7 +1,7 @@
 import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
 import type { ServiceResult } from '@/services/serviceResult';
 import { toServiceResult } from '@/services/serviceResult';
-import { InvestorContributionRecord, ProjectInvestorRecord } from './types';
+import { ContributionHistoryEvent, InvestorContributionRecord, ProjectInvestorRecord } from './types';
 
 export function mapInvestorRow(row: any): ProjectInvestorRecord {
     return {
@@ -18,6 +18,8 @@ export function mapInvestorRow(row: any): ProjectInvestorRecord {
         canApprovePayments: Boolean(row.can_approve_payments),
         canViewClientReceipts: Boolean(row.can_view_client_receipts),
         isActive: Boolean(row.is_active ?? true),
+        invitationStatus: row.invitation_status ?? 'none',
+        invitationExpiresAt: row.invitation_expires_at ?? null,
         createdAt: row.created_at ?? undefined,
         updatedAt: row.updated_at ?? undefined,
     };
@@ -34,6 +36,8 @@ export function mapContributionRow(row: any): InvestorContributionRecord {
         notes: row.notes ?? null,
         createdAt: row.created_at ?? undefined,
         updatedAt: row.updated_at ?? undefined,
+        voidedAt: row.voided_at ?? null,
+        voidReason: row.void_reason ?? null,
     };
 }
 export async function listProjectInvestors(projectId: string): Promise<ProjectInvestorRecord[]> {
@@ -80,8 +84,8 @@ export async function deleteProjectInvestorResult(id: string): Promise<ServiceRe
     }
     return { ok: true, data: true, status: base.status };
 }
-export async function listInvestorContributions(investorId: string): Promise<InvestorContributionRecord[]> {
-    const { data, error } = await apiGet<{ contributions?: any[] }>(`/api/investor-contributions?investorId=${encodeURIComponent(investorId)}`);
+export async function listInvestorContributions(investorId: string, includeVoided = false): Promise<InvestorContributionRecord[]> {
+    const { data, error } = await apiGet<{ contributions?: any[] }>(`/api/investor-contributions?investorId=${encodeURIComponent(investorId)}${includeVoided ? '&includeVoided=true' : ''}`);
     if (error || !data?.contributions) {
         console.warn('Failed to load investor contributions', error);
         return [];
@@ -121,4 +125,29 @@ export async function deleteInvestorContributionResult(id: string, reason?: stri
         return { ok: false, error: base.error, status: base.status };
     }
     return { ok: true, data: true, status: base.status };
+}
+export async function getContributionHistory(id: string): Promise<ContributionHistoryEvent[] | null> {
+    const { data, error } = await apiGet<{ history?: ContributionHistoryEvent[] }>(`/api/investor-contributions/${encodeURIComponent(id)}/history`);
+    if (error || !data?.history) {
+        console.warn('Failed to load contribution history', error);
+        return null;
+    }
+    return data.history;
+}
+
+export type InvestorInvitationLink = { token: string; expiresAt: string };
+export async function inviteProjectInvestor(id: string): Promise<ServiceResult<InvestorInvitationLink>> {
+    const result = toServiceResult(await apiPost<{ invitation: InvestorInvitationLink }>(`/api/project-investors/${encodeURIComponent(id)}/invite`, {}));
+    return result.ok ? { ok: true, data: result.data.invitation, status: result.status } : result;
+}
+export async function revokeProjectInvestorAccess(id: string): Promise<ServiceResult<true>> {
+    const result = toServiceResult(await apiPost<{ investor: unknown }>(`/api/project-investors/${encodeURIComponent(id)}/revoke-access`, {}));
+    return result.ok ? { ok: true, data: true, status: result.status } : result;
+}
+export type InvestorInvitationPreview = { projectName: string; maskedEmail: string; expiresAt: string };
+export async function getInvestorInvitationPreview(token: string): Promise<ServiceResult<InvestorInvitationPreview>> {
+    return toServiceResult(await apiGet<InvestorInvitationPreview>(`/api/invitations/${encodeURIComponent(token)}`));
+}
+export async function acceptInvestorInvitation(token: string): Promise<ServiceResult<{ projectId: string }>> {
+    return toServiceResult(await apiPost<{ projectId: string }>(`/api/invitations/${encodeURIComponent(token)}/accept`, {}));
 }

@@ -194,7 +194,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
             return reply.send({ allocations });
         } catch (err: any) {
             app.log.error(err, 'Failed to list receipt allocations');
-            return reply.status(500).send({ error: 'Failed to load receipt allocations.' });
+            return reply.status(500).send({ error: 'Failed to load receipt adjustments.' });
         }
     });
 
@@ -233,7 +233,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
                 return reply.status(statusCode).send({ error: err.message });
             }
-            return reply.status(500).send({ error: 'Failed to allocate receipt.' });
+            return reply.status(500).send({ error: 'Failed to adjust receipt against invoice.' });
         }
     });
 
@@ -264,7 +264,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
             if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
-            return reply.status(500).send({ error: 'Failed to remove payment allocation.' });
+            return reply.status(500).send({ error: 'Failed to remove the adjustment against the invoice.' });
         }
     });
 }

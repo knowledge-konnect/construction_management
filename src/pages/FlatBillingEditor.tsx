@@ -140,7 +140,7 @@ function validate(b: BillingDraft, projectUnitsList: ProjectUnitRecord[] = []): 
     }
   }
   if (b.floor && allowedFloorLabels.size > 0 && !allowedFloorLabels.has(b.floor)) {
-    e.floor = 'Selected floor is not available in this project inventory';
+    e.floor = 'Selected floor is not available in this project\'s flats and units';
   }
   if (!b.buyerName.trim()) e.buyerName = 'Buyer name is required';
   if (!b.buyerPhone.trim()) e.buyerPhone = 'Phone is required';
@@ -349,13 +349,19 @@ export default function FlatBillingEditor() {
     setIsSaving(true);
     const now = new Date().toISOString();
     const rec: FlatBilling = { id: id || uuid(), ...billing, createdAt: now, updatedAt: now };
-    const result = await saveFlatBilling(rec, company.companyId, user.id);
-    setIsSaving(false);
+    let result: Awaited<ReturnType<typeof saveFlatBilling>>;
+    try {
+      result = await saveFlatBilling(rec, company.companyId, user.id);
+    } catch {
+      result = { ok: false, error: 'Could not save the flat booking. Please try again.' };
+    } finally {
+      setIsSaving(false);
+    }
     if (!result.ok) {
-      push('error', result.error || 'Could not save the receipt. It has been cached locally — please retry.');
+      push('error', result.error || 'Could not save the flat booking. It has been cached locally — please retry.');
       return;
     }
-    push('success', 'Booking receipt saved successfully.');
+    push('success', 'Flat booking saved successfully.');
     navigate('/flat-billing');
   };
 
@@ -368,7 +374,7 @@ export default function FlatBillingEditor() {
     try {
       const { generateFlatBillingPDFImpl } = await import('@/lib/flatBillingPdf');
       await generateFlatBillingPDFImpl(rec, settings);
-      push('success', 'Booking receipt PDF downloaded successfully.');
+      push('success', 'Flat booking PDF downloaded successfully.');
     } catch {
       push('error', 'Failed to generate PDF. Please try again.');
     } finally {
@@ -389,7 +395,7 @@ export default function FlatBillingEditor() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[28px] font-bold tracking-[-0.04em] text-[#1E2A32] sm:text-[2rem]">
-            {isExisting ? 'Edit Booking Receipt' : 'Create Booking Receipt'}
+            {isExisting ? 'Edit Flat Booking' : 'Create Flat Booking'}
           </h1>
           <p className="mt-1 text-sm text-[#66717A]">Capture the booking agreement and planned installment schedule.</p>
         </div>
@@ -400,13 +406,13 @@ export default function FlatBillingEditor() {
           <AppButton variant="secondary" onClick={() => void handleDownload()} loading={isGeneratingPdf} loadingText="Generating PDF…">
             <Download className="w-4 h-4" /> Download PDF
           </AppButton>
-          <AppButton onClick={handleSave} loading={isSaving} loadingText="Saving receipt…">
+          <AppButton onClick={handleSave} loading={isSaving} loadingText="Saving booking…">
             <Save className="w-4 h-4" /> Save
           </AppButton>
         </div>
       </div>
 
-      {isGeneratingPdf && <DocumentGenerationLoader label="Generating booking receipt PDF…" />}
+      {isGeneratingPdf && <DocumentGenerationLoader label="Generating flat booking PDF…" />}
 
       <div className="mb-6 rounded-[24px] border border-blue-200 bg-[linear-gradient(135deg,#EAF0F4_0%,#F3EFE7_100%)] px-4 py-3 text-sm text-blue-800 shadow-sm">
         This booking form records the booking agreement and planned installment schedule. Actual money received is tracked separately in the existing Payments Received workflow.
@@ -422,7 +428,7 @@ export default function FlatBillingEditor() {
           <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#1E2A32]">{formatINR(scheduledAmount)}</p>
         </div>
         <div className="rounded-2xl border border-[#D8D2C4] bg-white p-4 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Outstanding</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Pending from Customer</p>
           <p className={`mt-2 text-2xl font-bold tracking-[-0.04em] ${outstandingBalance > 0 ? 'text-amber-600' : outstandingBalance < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
             {formatINR(outstandingBalance)}
           </p>
@@ -456,14 +462,14 @@ export default function FlatBillingEditor() {
               </div>
             </div>
             <p className="mt-3 text-xs text-white/50">
-              These details come from Settings and appear on every receipt. To change them, edit the Settings page.
+              These details come from Settings and appear on every flat booking document. To change them, edit the Settings page.
             </p>
           </div>
         </div>
 
-        <SectionCard title="Receipt Details">
+        <SectionCard title="Booking Details">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-            <Field label="Receipt Number" error={errors.receiptNumber}>
+            <Field label="Booking Number" error={errors.receiptNumber}>
               <TextInput value={billing.receiptNumber} onChange={(v) => update({ receiptNumber: v })} placeholder="e.g. DOC-RCP-00001" />
             </Field>
             <Field label="Booking ID">
@@ -495,10 +501,10 @@ export default function FlatBillingEditor() {
                 ))}
               </select>
               {!isPropertyDevelopmentEnabled && (
-                <p className="mt-1 text-xs text-amber-600">Booking receipts are available only for property development projects when that business model is enabled.</p>
+                <p className="mt-1 text-xs text-amber-600">Flat bookings are available only for property development projects when that business model is enabled.</p>
               )}
               {isPropertyDevelopmentEnabled && eligibleProjects.length === 0 && (
-                <p className="mt-1 text-xs text-amber-600">There are no eligible property-development projects with flat inventory for this company yet.</p>
+                <p className="mt-1 text-xs text-amber-600">There are no eligible property-development projects with flats and units for this company yet.</p>
               )}
             </Field>
             <Field label="Flat / Unit" error={errors.projectUnitId ?? errors.flatNo}>
@@ -526,7 +532,7 @@ export default function FlatBillingEditor() {
                 ))}
               </select>
               {billing.projectId && !isLoadingProjectUnits && projectUnits.length === 0 && (
-                <p className="mt-1 text-xs text-amber-600">Add flat inventory to this project before creating a booking receipt.</p>
+                <p className="mt-1 text-xs text-amber-600">Add flats and units to this project before creating a flat booking.</p>
               )}
             </Field>
             <Field label="Date" error={errors.date}>
@@ -571,7 +577,7 @@ export default function FlatBillingEditor() {
                     : isLoadingProjectUnits
                       ? '-- Loading floors --'
                       : projectFloorOptions.length === 0
-                        ? '-- No floors in inventory --'
+                        ? '-- No floors in flats and units --'
                         : '-- Select Floor --'
                 }
                 className={!billing.projectId || isLoadingProjectUnits || projectFloorOptions.length === 0 ? 'bg-slate-100 text-slate-500' : ''}
@@ -586,7 +592,7 @@ export default function FlatBillingEditor() {
             <Field label="Agreement Value (Rs.)">
               <TextInput type="number" value={billing.agreementValue || String(flatTotal)} onChange={(v) => update({ agreementValue: v })} placeholder="e.g. 4750000" />
             </Field>
-            <Field label="Balance Due (Rs.)">
+            <Field label="Pending from Customer (Rs.)">
               <TextInput type="number" value={billing.balanceDue || ''} onChange={(v) => update({ balanceDue: v })} placeholder="e.g. 3750000" />
             </Field>
             <Field label="Payment Mode">
@@ -662,7 +668,7 @@ export default function FlatBillingEditor() {
                       />
                     </td>
                     <td className="px-2 py-1.5 text-center">
-                      <button aria-label="Remove payment row" onClick={() => removePaymentRow(row.id)} className="p-1 text-red-400 hover:text-red-600">
+                      <button aria-label="Remove payment row" onClick={() => removePaymentRow(row.id)} className="p-3 text-red-400 hover:text-red-600 md:p-1">
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </td>
@@ -679,7 +685,7 @@ export default function FlatBillingEditor() {
                 <span className="font-semibold text-emerald-600">{formatINR(scheduledAmount)}</span>
               </div>
               <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <span className="text-slate-500">Outstanding Balance:</span>
+                <span className="text-slate-500">Pending from Customer:</span>
                 <span className={`font-semibold ${outstandingBalance > 0 ? 'text-amber-600' : outstandingBalance < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
                   {formatINR(outstandingBalance)}
                 </span>
@@ -695,7 +701,7 @@ export default function FlatBillingEditor() {
             <p className="mt-2 text-xs text-red-600">{errors.payments}</p>
           )}
 
-          <button onClick={addPaymentRow} className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-[#8C6B38] hover:underline">
+          <button onClick={addPaymentRow} className="mt-1 inline-flex min-h-[40px] items-center gap-1.5 text-sm font-medium text-[#8C6B38] hover:underline">
             <Plus className="w-4 h-4" /> Add Row
           </button>
         </SectionCard>

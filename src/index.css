@@ -2,6 +2,40 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Inter (app text) and Manrope (headings, wordmark) are self-hosted in public/fonts (SIL OFL), so no third-party font request is made. */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/inter-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('/fonts/manrope-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('/fonts/manrope-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /* ==========================================================================
    Builder Docs Real Estate palette and semantic status colours.
    Old variable names are kept so existing var(--...) usages keep working.
@@ -23,6 +57,8 @@
     --primary-fg: #73572D;
     --primary-soft: #F3EFE7;
     --ring: #8C6B38;
+    /* Lighter gold for bars, markers and dark surfaces only. Too light for text on white. */
+    --accent-light: #C9A15B;
 
     /* text */
     --text: #1E2A32;
@@ -359,6 +395,13 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Tighter side padding for wide tables (Projects list) so the actions column stays in view on laptops. */
+  .table-tight .data-table thead th,
+  .table-tight .data-table tbody td {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
   /* Dashboard-specific compact financial table sizing to avoid desktop overflow. */
   .project-summary-table .data-table thead th,
   .project-summary-table .data-table tbody td {
@@ -373,6 +416,12 @@
     .project-summary-table .data-table thead th:not(:first-child),
     .project-summary-table .data-table tbody td:not(:first-child) {
       white-space: nowrap;
+    }
+
+    /* Longer column titles (e.g. "Pending before advances") wrap instead of running into the next column. */
+    .project-summary-table .data-table thead th:not(:first-child) {
+      white-space: normal;
+      line-height: 1.25;
     }
   }
 
@@ -536,22 +585,13 @@
    reduced-motion override below) just shows the plain, fully-built mark.
    ========================================================================== */
 @keyframes bd-mark-cycle {
+  0% {
+    opacity: 0;
+  }
 
-  0%,
+  10%,
   100% {
-    opacity: 0;
-  }
-
-  6% {
     opacity: 1;
-  }
-
-  80% {
-    opacity: 1;
-  }
-
-  92% {
-    opacity: 0;
   }
 }
 
@@ -609,7 +649,7 @@
 
   0%,
   48% {
-    stroke-dashoffset: 94;
+    stroke-dashoffset: 100;
   }
 
   58% {
@@ -621,7 +661,7 @@
 
   0%,
   54% {
-    stroke-dashoffset: 124;
+    stroke-dashoffset: 100;
   }
 
   64% {
@@ -641,44 +681,128 @@
   }
 }
 
-/* All eight pieces share one cycle length so they stay in sync — change this once to
-   speed up or slow down the whole build-and-draw sequence. The keyframe PERCENTAGES
-   (above) control the pacing between buildings/document/lines; this only controls how
-   long one full loop takes. */
+/* All pieces share one duration so they stay in sync. The sequence plays once and then
+   holds on the finished mark (the inline base styles are the built state). */
 :root {
-  --bd-mark-cycle: 4.8s;
+  --bd-mark-cycle: 1.8s;
 }
 
 .bd-mark-cycle {
-  animation: bd-mark-cycle var(--bd-mark-cycle) ease-in-out infinite;
+  animation: bd-mark-cycle var(--bd-mark-cycle) ease-in-out 1;
 }
 
 .bd-mark-rise-1 {
-  animation: bd-mark-rise-1 var(--bd-mark-cycle) ease-out infinite;
+  animation: bd-mark-rise-1 var(--bd-mark-cycle) ease-out 1;
 }
 
 .bd-mark-rise-2 {
-  animation: bd-mark-rise-2 var(--bd-mark-cycle) ease-out infinite;
+  animation: bd-mark-rise-2 var(--bd-mark-cycle) ease-out 1;
 }
 
 .bd-mark-rise-3 {
-  animation: bd-mark-rise-3 var(--bd-mark-cycle) ease-out infinite;
+  animation: bd-mark-rise-3 var(--bd-mark-cycle) ease-out 1;
 }
 
 .bd-mark-doc {
-  animation: bd-mark-doc-appear var(--bd-mark-cycle) ease-out infinite;
+  animation: bd-mark-doc-appear var(--bd-mark-cycle) ease-out 1;
 }
 
 .bd-mark-draw-1 {
-  animation: bd-mark-draw-1 var(--bd-mark-cycle) ease-out infinite;
+  animation: bd-mark-draw-1 var(--bd-mark-cycle) ease-out 1;
 }
 
 .bd-mark-draw-2 {
-  animation: bd-mark-draw-2 var(--bd-mark-cycle) ease-out infinite;
+  animation: bd-mark-draw-2 var(--bd-mark-cycle) ease-out 1;
 }
 
 .bd-mark-draw-3 {
-  animation: bd-mark-draw-3 var(--bd-mark-cycle) ease-out infinite;
+  animation: bd-mark-draw-3 var(--bd-mark-cycle) ease-out 1;
+}
+
+/* Loader mounted again in the same session: show the finished mark, don't replay the build. */
+.bd-mark-still .bd-mark-cycle,
+.bd-mark-still .bd-mark-building,
+.bd-mark-still .bd-mark-doc,
+.bd-mark-still .bd-mark-line {
+  animation: none !important;
+}
+
+/* Thin gold indeterminate bar used under the loader mark and as the route-loading bar. */
+@keyframes bd-progress {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.bd-progress-bar {
+  animation: bd-progress 1.2s ease-in-out infinite;
+}
+
+/* Skeletons: cream shimmer instead of a pulsing grey. */
+@keyframes bd-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.skeleton {
+  background-color: var(--surface-muted);
+  background-image: linear-gradient(90deg, transparent 25%, rgba(201, 161, 91, 0.16) 50%, transparent 75%);
+  background-size: 200% 100%;
+  animation: bd-shimmer 1.6s linear infinite;
+}
+
+/* Page enter and mobile drawer: short, subtle. */
+@keyframes bd-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.bd-page-enter {
+  animation: bd-page-in 0.18s ease-out both;
+}
+
+@keyframes bd-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@keyframes bd-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.bd-drawer-panel {
+  animation: bd-drawer-in 0.2s ease-out both;
+}
+
+.bd-backdrop {
+  animation: bd-fade-in 0.2s ease-out both;
 }
 
 /* ==========================================================================

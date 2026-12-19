@@ -36,7 +36,7 @@ export function registerCompanyExpenseRoutes(app: FastifyInstance) {
             });
             return reply.send(result);
         } catch (err: any) {
-            return sendError(app, reply, err, 'Failed to list company expenses', 'Failed to load company expenses.');
+            return sendError(app, reply, err, 'Failed to list office & general expenses', 'Failed to load office & general expenses.');
         }
     });
 
@@ -46,7 +46,7 @@ export function registerCompanyExpenseRoutes(app: FastifyInstance) {
         try {
             return reply.send({ categories: await listCompanyExpenseCategories(membership.companyId) });
         } catch (err: any) {
-            return sendError(app, reply, err, 'Failed to list company expense categories', 'Failed to load categories.');
+            return sendError(app, reply, err, 'Failed to list office & general expense categories', 'Failed to load categories.');
         }
     });
 
@@ -58,7 +58,7 @@ export function registerCompanyExpenseRoutes(app: FastifyInstance) {
             const expense = await createCompanyExpense(membership.companyId, membership.userId, body?.expense ?? body ?? {});
             return reply.status(201).send({ expense });
         } catch (err: any) {
-            return sendError(app, reply, err, 'Failed to create company expense', 'Failed to save company expense.');
+            return sendError(app, reply, err, 'Failed to create office & general expense', 'Failed to save office & general expense.');
         }
     });
 
@@ -71,7 +71,7 @@ export function registerCompanyExpenseRoutes(app: FastifyInstance) {
             const expense = await updateCompanyExpense(id, membership.companyId, membership.userId, body?.expense ?? body ?? {});
             return reply.send({ expense });
         } catch (err: any) {
-            return sendError(app, reply, err, 'Failed to update company expense', 'Failed to update company expense.');
+            return sendError(app, reply, err, 'Failed to update office & general expense', 'Failed to update office & general expense.');
         }
     });
 
@@ -83,7 +83,7 @@ export function registerCompanyExpenseRoutes(app: FastifyInstance) {
             await voidCompanyExpense(id, membership.companyId, membership.userId, (request.body as { reason?: unknown } | null)?.reason);
             return reply.send({ ok: true });
         } catch (err: any) {
-            return sendError(app, reply, err, 'Failed to cancel company expense', 'Failed to cancel company expense.');
+            return sendError(app, reply, err, 'Failed to cancel office & general expense', 'Failed to cancel office & general expense.');
         }
     });
 }

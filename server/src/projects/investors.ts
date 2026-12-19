@@ -1,6 +1,100 @@
 import { supabaseAdmin } from '../auth.js';
-import { ensureExternalUserAccount } from './shared.js';
+import { assertInvestorUserId } from './shared.js';
+import {
+    contactError,
+    investmentPercentageError,
+    investmentTotalError,
+    normalizeEmailValue,
+    normalizeMobileStrict,
+} from '../contactRules.js';
+import { isValidEmail } from '../validation.js';
+
+/** Active investors of a project (optionally without one) so a new share can be checked against 100%. */
+async function otherInvestorPercentages(projectId: string, companyId: string, excludeId?: string | null): Promise<Array<number | null>> {
+    let query = supabaseAdmin
+        .from('project_investors')
+        .select('id, investment_percentage')
+        .eq('project_id', projectId)
+        .eq('company_id', companyId)
+        .eq('is_active', true);
+    if (excludeId) query = query.neq('id', excludeId);
+    const { data, error } = await query;
+    if (error) throw error;
+    return (data ?? []).map((row: any) => (row.investment_percentage === null ? null : Number(row.investment_percentage)));
+}
+
+async function assertInvestorTotal(projectId: string, companyId: string, percentage: number | null, excludeId?: string | null) {
+    if (percentage === null) return;
+    const message = investmentTotalError(await otherInvestorPercentages(projectId, companyId, excludeId), percentage);
+    if (message) throw contactError(message, 400);
+}
+
+/**
+ * An investor's email grants portal access, so it must come from a contact of this company: the linked contact's own
+ * email, or (without a link) the email of an active investor contact. Nothing else can be typed in through the API.
+ */
+async function assertInvestorEmailAllowed(companyId: string, partyId: string | null, email: string | null) {
+    if (!email) return;
+    if (partyId) {
+        const { data: party, error } = await supabaseAdmin
+            .from('parties')
+            .select('email')
+            .eq('id', partyId)
+            .eq('company_id', companyId)
+            .maybeSingle();
+        if (error) throw error;
+        if (normalizeEmailValue(party?.email) !== email) throw contactError("The investor's email must match the linked contact's email.", 400);
+        return;
+    }
+    const { data: contacts, error } = await supabaseAdmin
+        .from('parties')
+        .select('id')
+        .eq('company_id', companyId)
+        .eq('is_investor', true)
+        .eq('is_active', true)
+        .eq('is_deleted', false)
+        .ilike('email', email.replace(/[\\%_]/g, (ch) => `\\${ch}`));
+    if (error) throw error;
+    if ((contacts ?? []).length === 0) throw contactError('Investor access can only be granted to an active investor contact of this company.', 400);
+}
+
+function parseInvestmentPercentage(value: unknown): number | null {
+    const message = investmentPercentageError(value);
+    if (message) throw contactError(message, 400);
+    return value === null || value === undefined || value === '' ? null : Number(value);
+}
+
 import { voidAuditFields, type VoidActor } from '../dbConflict.js';
+
+const MAX_CONTRIBUTION_AMOUNT = 999_999_999_999;
+
+function badRequest(message: string) {
+    const error: any = new Error(message);
+    error.statusCode = 400;
+    return error;
+}
+
+/** Positive amount rounded to paise, within the numeric(18,2) column. */
+function parseContributionAmount(value: unknown): number {
+    const amount = Number(value ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) throw badRequest('Contribution amount must be greater than zero.');
+    const rounded = Math.round(amount * 100) / 100;
+    if (rounded <= 0) throw badRequest('Contribution amount must be greater than zero.');
+    if (rounded > MAX_CONTRIBUTION_AMOUNT) throw badRequest('Contribution amount is too large.');
+    return rounded;
+}
+
+/** A real calendar date (YYYY-MM-DD), not in the future (1 day of slack for time zones). */
+function parseContributionDate(value: unknown): string {
+    const text = typeof value === 'string' ? value.trim() : '';
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    const parsed = match ? new Date(`${text}T00:00:00Z`) : null;
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) {
+        throw badRequest('Contribution date must be a valid date.');
+    }
+    if (parsed.getTime() > Date.now() + 36 * 60 * 60 * 1000) throw badRequest('Contribution date cannot be in the future.');
+    return text;
+}
 
 export async function listProjectInvestorsForProject(projectId: string, companyId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
@@ -102,7 +196,11 @@ export async function createProjectInvestorForProject(projectId: string, company
         throw error;
     }
 
+    const pct = payload?.investmentPercentage !== undefined ? (parseInvestmentPercentage(payload.investmentPercentage) ?? 0) : null;
+    if (payload?.email && !isValidEmail(String(payload.email).trim())) throw contactError('Invalid email address.', 400);
+
     const partyId = payload?.partyId ?? payload?.party_id ?? null;
+    let inactivePartyInvestorId: string | null = null;
     if (partyId) {
         const { data: party, error: partyError } = await supabaseAdmin
             .from('parties')
@@ -137,24 +235,28 @@ export async function createProjectInvestorForProject(projectId: string, company
             error.statusCode = 409;
             throw error;
         }
+        // A removed investor is only deactivated, and (project, party) is unique: bring that row back instead of inserting.
+        if (existingPartyInvestor) inactivePartyInvestorId = String(existingPartyInvestor.id);
     }
 
     const name = String(payload?.name ?? '').trim();
-    const email = payload?.email ? String(payload.email).trim().toLowerCase() : null;
-    const phone = payload?.phone ? String(payload.phone).trim() : null;
-    const normalizedUserId = payload?.userId ?? null;
+    const email = normalizeEmailValue(payload?.email);
+    await assertInvestorEmailAllowed(companyId, partyId ? String(partyId) : null, email);
+    const phone = normalizeMobileStrict(payload?.phone);
+    if (payload?.isActive !== false) await assertInvestorTotal(projectId, companyId, pct, null);
+    const normalizedUserId = payload?.userId ? String(payload.userId) : null;
+    if (normalizedUserId) await assertInvestorUserId(normalizedUserId);
     const isPartyLinkedInvestor = Boolean(partyId);
 
-    // Project-finance investor linking (party-based) must not require an app account.
-    // Access-oriented flows can still provide userId/email and rely on account checks.
+    // Adding an investor never requires an app account: portal access is granted later by an invitation,
+    // which links the account when the investor accepts with this exact email.
     if (email && !isPartyLinkedInvestor) {
-        const existingUser = await ensureExternalUserAccount(email, 'investor');
         const { data: existingInvestor, error: investorLookupError } = await supabaseAdmin
             .from('project_investors')
             .select('*')
             .eq('project_id', projectId)
             .eq('company_id', companyId)
-            .or(`email.eq.${email},user_id.eq.${existingUser.id}`)
+            .eq('email', email)
             .maybeSingle();
 
         if (investorLookupError) throw investorLookupError;
@@ -168,11 +270,10 @@ export async function createProjectInvestorForProject(projectId: string, company
             const { data: updated, error: reactivateError } = await supabaseAdmin
                 .from('project_investors')
                 .update({
-                    user_id: existingUser.id,
                     name,
                     email,
                     phone,
-                    investment_percentage: payload?.investmentPercentage !== undefined ? Number(payload.investmentPercentage ?? 0) : existingInvestor.investment_percentage,
+                    investment_percentage: pct !== null ? pct : existingInvestor.investment_percentage,
                     can_view_financials: Boolean(payload?.canViewFinancials ?? existingInvestor.can_view_financials),
                     can_approve_payments: Boolean(payload?.canApprovePayments ?? existingInvestor.can_approve_payments),
                     can_view_client_receipts: Boolean(payload?.canViewClientReceipts ?? existingInvestor.can_view_client_receipts),
@@ -186,6 +287,28 @@ export async function createProjectInvestorForProject(projectId: string, company
             if (reactivateError) throw reactivateError;
             return updated;
         }
+    }
+
+    if (inactivePartyInvestorId) {
+        const { data: restored, error: restoreError } = await supabaseAdmin
+            .from('project_investors')
+            .update({
+                name,
+                email,
+                phone,
+                investment_percentage: pct,
+                can_view_financials: Boolean(payload?.canViewFinancials),
+                can_approve_payments: Boolean(payload?.canApprovePayments),
+                can_view_client_receipts: Boolean(payload?.canViewClientReceipts),
+                is_active: true,
+                updated_at: new Date().toISOString(),
+            })
+            .eq('id', inactivePartyInvestorId)
+            .eq('company_id', companyId)
+            .select('*')
+            .single();
+        if (restoreError) throw restoreError;
+        return restored;
     }
 
     const investorMasterId = await ensureInvestorMasterForCompany(companyId, {
@@ -205,7 +328,7 @@ export async function createProjectInvestorForProject(projectId: string, company
             name,
             email,
             phone,
-            investment_percentage: payload?.investmentPercentage !== undefined ? Number(payload.investmentPercentage ?? 0) : null,
+            investment_percentage: pct,
             can_view_financials: Boolean(payload?.canViewFinancials),
             can_approve_payments: Boolean(payload?.canApprovePayments),
             can_view_client_receipts: Boolean(payload?.canViewClientReceipts),
@@ -233,9 +356,25 @@ export async function updateProjectInvestorRow(id: string, companyId: string, pa
     const updates: Record<string, unknown> = {};
     const nextPartyId = payload?.partyId ?? payload?.party_id;
     if (payload.name !== undefined) updates.name = String(payload.name ?? '').trim();
-    if (payload.email !== undefined) updates.email = payload.email ?? null;
-    if (payload.phone !== undefined) updates.phone = payload.phone ?? null;
-    if (payload.userId !== undefined) updates.user_id = payload.userId ?? null;
+    // Contact details are re-validated only when they change, so an old record with a legacy format can still be saved.
+    if (payload.email !== undefined) {
+        const nextEmail = normalizeEmailValue(payload.email);
+        if (String(nextEmail ?? '').toLowerCase() !== String(existing.email ?? '').toLowerCase()) {
+            if (nextEmail && !isValidEmail(nextEmail)) throw contactError('Invalid email address.', 400);
+            const linkedPartyId = nextPartyId !== undefined ? (nextPartyId ? String(nextPartyId) : null) : (existing.party_id ?? null);
+            await assertInvestorEmailAllowed(companyId, linkedPartyId, nextEmail);
+            updates.email = nextEmail;
+        }
+    }
+    if (payload.phone !== undefined) {
+        const rawPhone = payload.phone ? String(payload.phone).trim() : null;
+        if (rawPhone !== (existing.phone ?? null)) updates.phone = normalizeMobileStrict(rawPhone);
+    }
+    if (payload.userId !== undefined) {
+        const nextUserId = payload.userId ? String(payload.userId) : null;
+        if (nextUserId && nextUserId !== (existing.user_id ?? null)) await assertInvestorUserId(nextUserId);
+        updates.user_id = nextUserId;
+    }
     if (nextPartyId !== undefined) {
         const normalizedPartyId = nextPartyId ? String(nextPartyId) : null;
         if (normalizedPartyId) {
@@ -276,7 +415,14 @@ export async function updateProjectInvestorRow(id: string, companyId: string, pa
         }
         updates.party_id = normalizedPartyId;
     }
-    if (payload.investmentPercentage !== undefined) updates.investment_percentage = payload.investmentPercentage !== null ? Number(payload.investmentPercentage ?? 0) : null;
+    if (payload.investmentPercentage !== undefined) {
+        const nextPercentage = payload.investmentPercentage !== null ? (parseInvestmentPercentage(payload.investmentPercentage) ?? 0) : null;
+        updates.investment_percentage = nextPercentage;
+        const staysActive = payload.isActive !== undefined ? Boolean(payload.isActive) : existing.is_active !== false;
+        if (staysActive && nextPercentage !== Number(existing.investment_percentage ?? NaN)) {
+            await assertInvestorTotal(existing.project_id, companyId, nextPercentage, id);
+        }
+    }
     if (payload.canViewFinancials !== undefined) updates.can_view_financials = Boolean(payload.canViewFinancials);
     if (payload.canApprovePayments !== undefined) updates.can_approve_payments = Boolean(payload.canApprovePayments);
     if (payload.canViewClientReceipts !== undefined) updates.can_view_client_receipts = Boolean(payload.canViewClientReceipts);
@@ -314,18 +460,20 @@ export async function deleteProjectInvestorRow(id: string, companyId: string) {
         .eq('company_id', companyId);
     if (error) throw error;
 }
-export async function listInvestorContributionsForInvestor(investorId: string, companyId: string) {
+export async function listInvestorContributionsForInvestor(investorId: string, companyId: string, includeVoided = false) {
     const investor = await getProjectInvestorRowById(investorId);
     if (!investor) return [];
     if (investor.project?.company_id !== companyId) return [];
-    if (investor.is_active === false) return [];
+    // Contributions of a removed investor are still received money and still count in reports, so they stay listed.
 
-    const { data, error } = await supabaseAdmin
+    const query = supabaseAdmin
         .from('project_investor_contributions')
         .select('*')
         .eq('project_investor_id', investorId)
-        .is('voided_at', null)
+        .eq('company_id', companyId)
         .order('contribution_date', { ascending: false });
+    // Voided entries are audit material: only listed when asked for (owner/admin, see the route).
+    const { data, error } = await (includeVoided ? query : query.is('voided_at', null));
     if (error) throw error;
     return data ?? [];
 }
@@ -362,15 +510,11 @@ export async function createInvestorContributionForInvestor(investorId: string, 
         throw error;
     }
 
-    const amount = Number(payload?.amount ?? 0);
-    if (!Number.isFinite(amount) || amount <= 0) {
-        const error: any = new Error('Contribution amount must be greater than zero.');
-        error.statusCode = 400;
-        throw error;
-    }
+    if (investor.is_active === false) throw badRequest('This investor has been removed from the project. Re-add the investor to record new contributions.');
 
-    const contributionDate =
-        typeof payload?.contributionDate === 'string' ? payload.contributionDate.trim() : payload?.contributionDate;
+    const amount = parseContributionAmount(payload?.amount);
+    const hasDate = payload?.contributionDate !== undefined && payload?.contributionDate !== null && String(payload.contributionDate).trim() !== '';
+    const contributionDate = hasDate ? parseContributionDate(payload.contributionDate) : null;
 
     try {
         const { data, error } = await supabaseAdmin
@@ -399,7 +543,7 @@ export async function createInvestorContributionForInvestor(investorId: string, 
         throw error;
     }
 }
-export async function updateInvestorContributionRow(id: string, companyId: string, payload: any) {
+export async function updateInvestorContributionRow(id: string, companyId: string, payload: any, userId?: string) {
     const existing = await getInvestorContributionRowById(id);
     if (!existing) {
         const error: any = new Error('Contribution not found.');
@@ -412,31 +556,31 @@ export async function updateInvestorContributionRow(id: string, companyId: strin
         throw error;
     }
     if (existing.voided_at) {
-        const error: any = new Error('A voided contribution cannot be edited.');
+        const error: any = new Error('A cancelled contribution cannot be edited.');
         error.statusCode = 409;
         throw error;
     }
 
     const updates: Record<string, unknown> = {};
     if (payload.amount !== undefined) {
-        const amount = Number(payload.amount ?? 0);
-        if (!Number.isFinite(amount) || amount <= 0) {
-            const error: any = new Error('Contribution amount must be greater than zero.');
-            error.statusCode = 400;
-            throw error;
-        }
-        updates.amount = amount;
+        updates.amount = parseContributionAmount(payload.amount);
     }
-    if (payload.contributionDate !== undefined) updates.contribution_date = payload.contributionDate ?? null;
+    if (payload.contributionDate !== undefined) updates.contribution_date = parseContributionDate(payload.contributionDate);
     if (payload.referenceNumber !== undefined) updates.reference_number = payload.referenceNumber ?? null;
     if (payload.notes !== undefined) updates.notes = payload.notes ?? null;
 
-    const { data, error } = await supabaseAdmin
+    const runUpdate = (values: Record<string, unknown>) => supabaseAdmin
         .from('project_investor_contributions')
-        .update(updates)
+        .update(values)
         .eq('id', id)
+        .eq('company_id', companyId)
+        .is('voided_at', null)
         .select('*')
         .single();
+
+    // updated_by / updated_at come from migration 0055; until it is applied, edits still work (without the audit stamp).
+    let { data, error } = await runUpdate({ ...updates, updated_at: new Date().toISOString(), updated_by: userId ?? null });
+    if (error && error.code === '42703') ({ data, error } = await runUpdate(updates));
     if (error) throw error;
     return data;
 }
@@ -462,4 +606,62 @@ export async function deleteInvestorContributionRow(id: string, companyId: strin
         .eq('id', id)
         .eq('company_id', companyId);
     if (error) throw error;
+}
+
+export type ContributionHistoryEvent = {
+    type: 'created' | 'edited' | 'voided';
+    at: string | null;
+    by: string | null;
+    changes?: Array<{ field: 'amount' | 'contributionDate' | 'referenceNumber' | 'notes'; from: string | number | null; to: string | number | null }>;
+    reason?: string | null;
+};
+
+async function resolveActorNames(userIds: string[]): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    const ids = [...new Set(userIds)];
+    if (ids.length === 0) return names;
+    const [users, profiles] = await Promise.all([
+        supabaseAdmin.from('users').select('id, email').in('id', ids),
+        supabaseAdmin.from('user_profiles').select('user_id, full_name').in('user_id', ids),
+    ]);
+    if (users.error) throw users.error;
+    if (profiles.error) throw profiles.error;
+    for (const row of users.data ?? []) names.set(String(row.id), String(row.email ?? 'Unknown user'));
+    for (const row of profiles.data ?? []) if (row.full_name) names.set(String(row.user_id), String(row.full_name));
+    return names;
+}
+
+/** Who did what to a contribution, oldest first: recorded, each edit (old to new values) and the void. */
+export async function getInvestorContributionHistory(id: string, companyId: string): Promise<ContributionHistoryEvent[]> {
+    const existing = await getInvestorContributionRowById(id);
+    if (!existing) throw Object.assign(new Error('Contribution not found.'), { statusCode: 404 });
+    if (existing.project?.company_id !== companyId || existing.company_id !== companyId) {
+        throw Object.assign(new Error('This contribution belongs to a different company.'), { statusCode: 403 });
+    }
+
+    const { data: edits, error: editsError } = await supabaseAdmin
+        .from('project_investor_contribution_edits')
+        .select('old_amount, new_amount, old_contribution_date, new_contribution_date, old_reference_number, new_reference_number, old_notes, new_notes, edited_by, edited_at')
+        .eq('contribution_id', id)
+        .eq('company_id', companyId)
+        .order('edited_at', { ascending: true });
+    if (editsError) throw editsError;
+
+    const userIds = [existing.created_by, existing.voided_by, ...(edits ?? []).map((row: any) => row.edited_by)].filter(Boolean) as string[];
+    const names = await resolveActorNames(userIds);
+    const actor = (userId: string | null | undefined) => (userId ? names.get(userId) ?? 'Unknown user' : null);
+
+    const events: ContributionHistoryEvent[] = [{ type: 'created', at: existing.created_at ?? null, by: actor(existing.created_by) }];
+    for (const row of (edits ?? []) as any[]) {
+        const changes: NonNullable<ContributionHistoryEvent['changes']> = [];
+        if (Number(row.old_amount) !== Number(row.new_amount)) changes.push({ field: 'amount', from: Number(row.old_amount), to: Number(row.new_amount) });
+        if (row.old_contribution_date !== row.new_contribution_date) changes.push({ field: 'contributionDate', from: row.old_contribution_date, to: row.new_contribution_date });
+        if ((row.old_reference_number ?? null) !== (row.new_reference_number ?? null)) changes.push({ field: 'referenceNumber', from: row.old_reference_number ?? null, to: row.new_reference_number ?? null });
+        if ((row.old_notes ?? null) !== (row.new_notes ?? null)) changes.push({ field: 'notes', from: row.old_notes ?? null, to: row.new_notes ?? null });
+        events.push({ type: 'edited', at: row.edited_at ?? null, by: actor(row.edited_by), changes });
+    }
+    if (existing.voided_at) {
+        events.push({ type: 'voided', at: existing.voided_at, by: actor(existing.voided_by), reason: existing.void_reason ?? null });
+    }
+    return events;
 }

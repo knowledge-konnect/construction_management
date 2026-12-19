@@ -7,17 +7,33 @@ import { useToast } from '@/context/ToastContext';
 import { formatDate, formatINR } from '@/lib/utils';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { getProject } from '@/services/project.service';
-import { createInvestorContribution, createProjectInvestorResult, deleteInvestorContributionResult, deleteProjectInvestor, listInvestorContributions, listProjectInvestors, updateInvestorContribution, updateProjectInvestor, type InvestorContributionRecord, type ProjectInvestorRecord } from '@/services/projectCost.service';
-import { ArrowUpRight, FileText, Pencil, Plus, Trash2, Users } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { createInvestorContribution, createProjectInvestorResult, deleteInvestorContributionResult, deleteProjectInvestor, getContributionHistory, inviteProjectInvestor, listInvestorContributions, listProjectInvestors, revokeProjectInvestorAccess, updateInvestorContribution, updateProjectInvestor, type ContributionHistoryEvent, type InvestorContributionRecord, type ProjectInvestorRecord } from '@/services/projectCost.service';
+import { ArrowUpRight, Ban, FileText, History, Link2, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Field, asInputDate, inputClass, parseNumber, parseOptionalNumber } from './shared';
 
+// Investor contacts, shares and contributions are limited to owners and admins on the server, so staff get a notice
+// instead of a panel that would only show an empty list.
 export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
+    const { company } = useCompany();
+    if (company?.callerRole !== 'owner' && company?.callerRole !== 'admin') {
+        return <p className="text-sm text-[var(--text-muted)]">Investor details are visible to company owners and admins only.</p>;
+    }
+    return <InvestorsPanelContent projectId={projectId} />;
+}
+
+function InvestorsPanelContent({ projectId }: { projectId: string }) {
     const { company } = useCompany();
     const canManageInvestors = company?.callerRole === 'owner' || company?.callerRole === 'admin';
     const [investors, setInvestors] = useState<ProjectInvestorRecord[]>([]);
     const [selectedInvestorId, setSelectedInvestorId] = useState('');
     const [contributions, setContributions] = useState<InvestorContributionRecord[]>([]);
+    const [inviteLink, setInviteLink] = useState<{ url: string; expiresAt: string; name: string; email: string | null; phone: string | null } | null>(null);
+    const [revokeAccessId, setRevokeAccessId] = useState<string | null>(null);
+    const [showVoided, setShowVoided] = useState(false);
+    const [historyFor, setHistoryFor] = useState<InvestorContributionRecord | null>(null);
+    const [history, setHistory] = useState<ContributionHistoryEvent[] | null>(null);
+    const [historyLoading, setHistoryLoading] = useState(false);
     const [contributionModalOpen, setContributionModalOpen] = useState(false);
     const [editingContribution, setEditingContribution] = useState<InvestorContributionRecord | null>(null);
     const [deleteContributionId, setDeleteContributionId] = useState<string | null>(null);
@@ -93,12 +109,18 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
         }
     };
 
+    const latestInvestorRef = useRef('');
+    latestInvestorRef.current = selectedInvestorId;
+
     const loadContributions = async (investorId: string) => {
         if (!investorId) {
             setContributions([]);
             return;
         }
-        setContributions(await listInvestorContributions(investorId));
+        const requested = investorId;
+        const rows = await listInvestorContributions(investorId, canManageInvestors && showVoided);
+        // Ignore a slow response for an investor that is no longer selected.
+        if (requested === latestInvestorRef.current) setContributions(rows);
     };
 
     useEffect(() => {
@@ -107,7 +129,38 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
 
     useEffect(() => {
         void loadContributions(selectedInvestorId);
-    }, [selectedInvestorId]);
+    }, [selectedInvestorId, showVoided]);
+
+    const handleInvite = async (investor: ProjectInvestorRecord) => {
+        const result = await inviteProjectInvestor(investor.id);
+        if (!result.ok) {
+            push('error', result.error);
+            return;
+        }
+        setInviteLink({ url: `${window.location.origin}/invite/${result.data.token}`, expiresAt: result.data.expiresAt, name: investor.name, email: investor.email ?? null, phone: investor.phone ?? null });
+        await loadInvestors();
+    };
+
+    const handleRevokeAccess = async () => {
+        if (!revokeAccessId) return;
+        const result = await revokeProjectInvestorAccess(revokeAccessId);
+        setRevokeAccessId(null);
+        if (!result.ok) {
+            push('error', result.error);
+            return;
+        }
+        push('success', 'Portal access revoked.');
+        await loadInvestors();
+    };
+
+    const openHistory = async (row: InvestorContributionRecord) => {
+        setHistoryFor(row);
+        setHistory(null);
+        setHistoryLoading(true);
+        const events = await getContributionHistory(row.id);
+        setHistory(events);
+        setHistoryLoading(false);
+    };
 
     useEffect(() => {
         if (!linkModalOpen) return;
@@ -351,22 +404,22 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
 
     const handleContributionDelete = async () => {
         if (!canManageInvestors) {
-            push('error', 'You do not have permission to void contributions.');
+            push('error', 'You do not have permission to cancel contributions.');
             return;
         }
         if (!deleteContributionId) return;
         if (!contributionVoidReason.trim()) {
-            push('error', 'Enter a reason before voiding this contribution.');
+            push('error', 'Enter a reason before cancelling this contribution.');
             return;
         }
         const result = await deleteInvestorContributionResult(deleteContributionId, contributionVoidReason.trim());
         setDeleteContributionId(null);
         setContributionVoidReason('');
         if (!result.ok) {
-            push('error', 'Could not void this contribution right now. Please try again.');
+            push('error', 'Could not cancel this contribution right now. Please try again.');
             return;
         }
-        push('success', 'Contribution voided. It no longer counts in investor funding.');
+        push('success', 'Contribution cancelled. It no longer counts in investor funding.');
         await loadInvestors();
         await loadContributions(selectedInvestorId);
     };
@@ -376,7 +429,7 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
     const agreedSharePercentage = activeInvestors.reduce((sum, item) => sum + Number(item.investmentPercentage ?? 0), 0);
     const agreedInvestmentAmount = projectContractValue > 0 ? (projectContractValue * agreedSharePercentage) / 100 : 0;
     const projectContributionTotal = Object.values(contributionTotalsByInvestorId).reduce((sum, amount) => sum + Number(amount ?? 0), 0);
-    const contributionTotal = contributions.reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
+    const contributionTotal = contributions.filter((row) => !row.voidedAt).reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
 
     if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading investors...</div>;
 
@@ -386,8 +439,9 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
         kind: 'actions',
         cell: (row) => (
             <RowActions>
-                <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openContributionEdit(row)} />
-                <RowActionButton label="Void" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteContributionId(row.id)} />
+                <RowActionButton label="History" icon={<History className="h-4 w-4" />} onClick={() => void openHistory(row)} />
+                {row.voidedAt ? null : <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openContributionEdit(row)} />}
+                {row.voidedAt ? null : <RowActionButton label="Cancel" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteContributionId(row.id)} />}
             </RowActions>
         ),
     };
@@ -398,6 +452,8 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
         kind: 'actions',
         cell: (investor) => (
             <RowActions>
+                {investor.isActive && investor.invitationStatus !== 'accepted' ? <RowActionButton label={investor.invitationStatus === 'pending' ? 'Resend invite' : 'Invite to portal'} icon={<Link2 className="h-4 w-4" />} onClick={() => void handleInvite(investor)} /> : null}
+                {investor.isActive && investor.invitationStatus !== 'revoked' ? <RowActionButton label="Revoke access" tone="danger" icon={<Ban className="h-4 w-4" />} onClick={() => setRevokeAccessId(investor.id)} /> : null}
                 <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openEditTerms(investor)} />
                 <RowActionButton label="Delete" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteId(investor.id)} />
             </RowActions>
@@ -409,6 +465,7 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
         { key: 'amount', header: 'Amount', align: 'right', cell: (row) => <span className="font-medium text-[var(--text)]">{formatINR(Number(row.amount ?? 0))}</span> },
         { key: 'reference', header: 'Reference', cell: (row) => <CellText>{row.referenceNumber || '-'}</CellText> },
         { key: 'notes', header: 'Notes', cell: (row) => <CellText>{row.notes || '-'}</CellText> },
+        ...(showVoided ? [{ key: 'state', header: 'Status', cell: (row: InvestorContributionRecord) => <StatusPill label={row.voidedAt ? 'Cancelled' : 'Active'} tone={row.voidedAt ? 'neutral' : 'success'} /> }] : []),
         ...(canManageInvestors ? [contributionActionsColumn] : []),
     ];
 
@@ -422,6 +479,11 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
                 : '-'}</CellText>
         },
         { key: 'status', header: 'Status', cell: (investor) => <StatusPill label={investor.isActive ? 'Active' : 'Inactive'} tone={investor.isActive ? 'success' : 'neutral'} /> },
+        ...(canManageInvestors ? [{ key: 'portal', header: 'Portal access', cell: (investor: ProjectInvestorRecord) => {
+            const expired = investor.invitationStatus === 'pending' && investor.invitationExpiresAt && new Date(investor.invitationExpiresAt).getTime() <= Date.now();
+            const label = expired ? 'Invite expired' : investor.invitationStatus === 'pending' ? 'Invited' : investor.invitationStatus === 'accepted' ? 'Accepted' : investor.invitationStatus === 'revoked' ? 'Revoked' : investor.userId ? 'Linked' : 'Not invited';
+            return <StatusPill label={label} tone={label === 'Accepted' || label === 'Linked' ? 'success' : 'neutral'} />;
+        } }] : []),
         ...(canManageInvestors ? [investorActionsColumn] : []),
     ];
 
@@ -471,6 +533,11 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
                         <p className="mt-1 text-sm text-[var(--text-muted)]">Track contribution history and capital inflow by investor.</p>
                     </div>
                     <div className="flex items-center gap-2">
+                        {canManageInvestors ? (
+                            <label className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+                                <input type="checkbox" checked={showVoided} onChange={(event) => setShowVoided(event.target.checked)} /> Show cancelled
+                            </label>
+                        ) : null}
                         {canManageInvestors ? <AppButton variant="primary" onClick={openContributionCreate}><Plus className="h-4 w-4" /> Add contribution</AppButton> : null}
                     </div>
                 </div>
@@ -570,6 +637,36 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
                 onCancel={() => setDeleteId(null)}
             />
 
+            {canManageInvestors && inviteLink && (
+                <Modal eyebrow="Investor" title={`Invitation for ${inviteLink.name}`} onClose={() => setInviteLink(null)} size="lg">
+                    <div className="space-y-3 text-sm text-[var(--text-secondary)]">
+                        <p>Send this link to the investor, and ask them to sign up or sign in with <span className="font-medium text-[var(--text)]">{inviteLink.email ?? 'the email on their record'}</span>. It works once, only for the email address on their record, and expires on {formatDate(inviteLink.expiresAt)}. It will not be shown again.</p>
+                        <input readOnly className={inputClass} value={inviteLink.url} onFocus={(event) => event.currentTarget.select()} />
+                        <div className="flex justify-end gap-2">
+                            <AppButton variant="secondary" onClick={() => setInviteLink(null)}>Close</AppButton>
+                            <AppButton variant="secondary" onClick={() => window.open(whatsAppShareUrl(inviteLink, company?.settings?.companyName), '_blank', 'noopener,noreferrer')}>Share on WhatsApp</AppButton>
+                            <AppButton variant="primary" onClick={() => { void (navigator.clipboard?.writeText(inviteLink.url) ?? Promise.reject(new Error('no clipboard'))).then(() => push('success', 'Invitation link copied.'), () => push('error', 'Could not copy automatically. Select the link above and copy it.')); }}>Copy link</AppButton>
+                        </div>
+                    </div>
+                </Modal>
+            )}
+
+            <ConfirmDialog
+                open={canManageInvestors && !!revokeAccessId}
+                title="Revoke portal access?"
+                message="The investor can no longer open this project in their portal. Contributions and records are kept, and you can invite them again later."
+                danger
+                confirmLabel="Revoke access"
+                onConfirm={handleRevokeAccess}
+                onCancel={() => setRevokeAccessId(null)}
+            />
+
+            {canManageInvestors && historyFor && (
+                <Modal eyebrow="Contribution" title="Contribution history" onClose={() => setHistoryFor(null)} size="lg">
+                    <ContributionHistory loading={historyLoading} events={history} />
+                </Modal>
+            )}
+
             {canManageInvestors && contributionModalOpen && (
                 <Modal eyebrow="Contribution" title={editingContribution ? 'Edit contribution' : 'Add contribution'} onClose={() => setContributionModalOpen(false)} size="lg">
                     <form onSubmit={handleContributionSave} className="space-y-4">
@@ -606,7 +703,7 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
 
             <ConfirmDialog
                 open={canManageInvestors && !!deleteContributionId}
-                title="Void contribution?"
+                title="Cancel contribution?"
                 message={(
                     <>
                         <p>The contribution stops counting in investor funding and disappears from the investor's portal. It is kept in your records with the reason.</p>
@@ -614,10 +711,54 @@ export function ProjectInvestorsPanel({ projectId }: { projectId: string }) {
                     </>
                 )}
                 danger
-                confirmLabel="Void contribution"
+                confirmLabel="Cancel contribution" cancelLabel="Keep contribution"
                 onConfirm={handleContributionDelete}
                 onCancel={() => { setDeleteContributionId(null); setContributionVoidReason(''); }}
             />
         </>
     );
+}
+
+const FIELD_LABELS = { amount: 'Amount', contributionDate: 'Date', referenceNumber: 'Reference', notes: 'Notes' } as const;
+
+function formatHistoryValue(field: keyof typeof FIELD_LABELS, value: string | number | null) {
+    if (value === null || value === '') return '-';
+    if (field === 'amount') return formatINR(Number(value));
+    if (field === 'contributionDate') return formatDate(String(value));
+    return String(value);
+}
+
+function ContributionHistory({ loading, events }: { loading: boolean; events: ContributionHistoryEvent[] | null }) {
+    if (loading) return <p className="text-sm text-[var(--text-muted)]">Loading history...</p>;
+    if (!events) return <p className="text-sm text-[var(--danger)]">Could not load the history. Please try again.</p>;
+    return (
+        <ol className="space-y-3">
+            {events.map((event, index) => (
+                <li key={index} className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm">
+                    <p className="font-medium text-[var(--text)]">
+                        {event.type === 'created' ? 'Recorded' : event.type === 'edited' ? 'Edited' : 'Cancelled'}
+                        <span className="font-normal text-[var(--text-muted)]"> · {event.by ?? 'Unknown'} · {event.at ? new Date(event.at).toLocaleString() : '-'}</span>
+                    </p>
+                    {event.changes?.map((change) => (
+                        <p key={change.field} className="mt-1 text-[var(--text-secondary)]">{FIELD_LABELS[change.field]}: {formatHistoryValue(change.field, change.from)} → {formatHistoryValue(change.field, change.to)}</p>
+                    ))}
+                    {event.type === 'voided' ? <p className="mt-1 text-[var(--text-secondary)]">Reason: {event.reason || '-'}</p> : null}
+                </li>
+            ))}
+        </ol>
+    );
+}
+
+/** A WhatsApp message with the link prefilled. The admin still presses Send; nothing is sent automatically. */
+function whatsAppShareUrl(invite: { url: string; expiresAt: string; name: string; email: string | null; phone: string | null }, companyName?: string | null) {
+    const message = [
+        `Hello ${invite.name},`,
+        `${companyName ? `${companyName} has` : 'You have been'} invited you to follow your investment in the Builder Docs investor portal.`,
+        `Open this link: ${invite.url}`,
+        invite.email ? `Sign up or sign in with this email: ${invite.email}` : 'Sign up or sign in with the email address we have for you.',
+        `The link works once and expires on ${formatDate(invite.expiresAt)}. Please do not forward it.`,
+    ].join('\n');
+    const digits = (invite.phone ?? '').replace(/\D/g, '');
+    const number = digits.length === 10 ? `91${digits}` : digits.length >= 11 && digits.length <= 15 ? digits : '';
+    return `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
 }

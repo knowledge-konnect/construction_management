@@ -56,34 +56,20 @@ export interface PartyInput {
     isActive?: boolean;
 }
 
+/**
+ * A contact may hold several roles. Explicit flags are used as given; the single-role partyType is only a
+ * hint for callers that do not send flags ('general' means no role).
+ */
 function normalizeRoleSelection(input: Partial<PartyInput>): { role: PartyRoleType; isCustomer: boolean; isSupplier: boolean; isInvestor: boolean } {
-    const explicitRole = input.partyType;
-    const hasExplicitFlags = Boolean(input.isCustomer || input.isSupplier || input.isInvestor);
-    const normalizedRole = explicitRole && ['customer', 'supplier', 'investor', 'general'].includes(explicitRole)
-        ? explicitRole
-        : input.isCustomer
-            ? 'customer'
-            : input.isSupplier
-                ? 'supplier'
-                : input.isInvestor
-                    ? 'investor'
-                    : 'general';
-
-    const resolvedRole: PartyRoleType = normalizedRole === 'general' && hasExplicitFlags
-        ? input.isCustomer
-            ? 'customer'
-            : input.isSupplier
-                ? 'supplier'
-                : 'investor'
-        : normalizedRole;
-
-    return {
-        role: resolvedRole,
-        isCustomer: resolvedRole === 'customer',
-        isSupplier: resolvedRole === 'supplier',
-        isInvestor: resolvedRole === 'investor',
-    };
+    const hasFlags = input.isCustomer !== undefined || input.isSupplier !== undefined || input.isInvestor !== undefined;
+    const isCustomer = hasFlags ? Boolean(input.isCustomer) : input.partyType === 'customer';
+    const isSupplier = hasFlags ? Boolean(input.isSupplier) : input.partyType === 'supplier';
+    const isInvestor = hasFlags ? Boolean(input.isInvestor) : input.partyType === 'investor';
+    const role: PartyRoleType = isCustomer ? 'customer' : isSupplier ? 'supplier' : isInvestor ? 'investor' : 'general';
+    return { role, isCustomer, isSupplier, isInvestor };
 }
+
+export { roleFlagsForPage } from '@/lib/partyRoles';
 
 function normalizeParty(row: any): PartyRecord {
     const isCustomer = Boolean(row.is_customer ?? false);

@@ -12,7 +12,8 @@ import { companyOverheadByCategory } from '../companyOverhead.js';
 import { listCompanyExpenses } from '../companyExpenses.js';
 import { computeStageProgress } from '../projects/projectRules.js';
 import { pendingSupplierBills, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from '../projects/expenseMath.js';
-import { listFlatBillingsForCompany } from '../flatBilling.js';
+import { isCancelledBooking, listFlatBillingsForCompany } from '../flatBilling.js';
+import { addDays, dashboardToday } from '../dashboardInsights.js';
 import {
     getProjectRowById,
     listProjectExpensesForCompany,
@@ -33,6 +34,7 @@ export function externalCollectionsReport(rows: any[], fromDate: Date | null, to
 import {
     buildCompanyFinancialReport,
     buildCompanyResultFromSource,
+    buildDashboardExtras,
     buildMonthlySeriesFromSource,
     getCompanyFinancialMonthlySeries,
     getCompanyFinancialReport,
@@ -172,10 +174,11 @@ export function registerReportRoutes(app: FastifyInstance) {
             const projectIds = scopedProjectRows.map((row: any) => String(row.id));
 
             // Stages and progress fetched in parallel with report/monthly build (synchronous from source)
-            const [stagesData, progressData, flatBillings] = await Promise.all([
+            const asOf = dashboardToday();
+            const [stagesData, progressData, flatBillings, purchaseOrders] = await Promise.all([
                 fetchAllRowsForIds(projectIds, (ids, from, to) => supabaseAdmin
                     .from('project_stages')
-                    .select('id, project_id, name, sequence_number, status, completion_percentage', { count: 'exact' })
+                    .select('id, project_id, name, sequence_number, status, completion_percentage, planned_end_date', { count: 'exact' })
                     .in('project_id', ids)
                     .order('sequence_number', { ascending: true })
                     .order('id', { ascending: true })
@@ -188,10 +191,23 @@ export function registerReportRoutes(app: FastifyInstance) {
                     .order('id', { ascending: true })
                     .range(from, to)),
                 listFlatBillingsForCompany(membership.companyId, projectId ?? null),
+                // Approved purchase orders due for delivery in the next 14 days: only what "Coming up" needs.
+                fetchAllRows((from, to) => {
+                    let query = supabaseAdmin
+                        .from('purchase_orders')
+                        .select('id, project_id, po_number, status, expected_delivery_date', { count: 'exact' })
+                        .eq('company_id', membership.companyId)
+                        .eq('status', 'approved')
+                        .gte('expected_delivery_date', asOf)
+                        .lte('expected_delivery_date', addDays(asOf, 14));
+                    if (projectId) query = query.eq('project_id', projectId);
+                    return query.order('id', { ascending: true }).range(from, to);
+                }),
             ]);
 
             // Build financial report and monthly series from the same source — no extra DB calls
-            const report = buildCompanyFinancialReport(source, projectId ?? null);
+            const report = buildCompanyFinancialReport(source, projectId ?? null, asOf);
+            const extras = buildDashboardExtras(source, { projectId: projectId ?? null, stages: stagesData, purchaseOrders, bookings: flatBillings ?? [], asOf });
             const monthlyArr = buildMonthlySeriesFromSource(source, projectId ?? null);
 
             // Project progress
@@ -260,6 +276,11 @@ export function registerReportRoutes(app: FastifyInstance) {
                     projectTypeSnapshot: p.project_type_snapshot ?? null,
                 })),
                 bookingReceipts: [],
+                // New, additive: the next 14 days, latest issued invoices, and flat sales (null unless property development).
+                upcoming: extras.upcoming,
+                recentInvoices: extras.recentInvoices,
+                flatSales: extras.flatSales,
+                asOf,
             });
         } catch (err: any) {
             app.log.error(err, 'Failed to generate full dashboard report');
@@ -480,12 +501,12 @@ export function registerReportRoutes(app: FastifyInstance) {
                 });
             } catch (err: any) {
                 app.log.error(err, 'Failed to generate supplier outstanding report');
-                return reply.status(500).send({ error: 'Failed to generate supplier outstanding report.' });
+                return reply.status(500).send({ error: 'Failed to generate pending-to-supplier report.' });
             }
         }
 
         const projectId = (request.query as { projectId?: string }).projectId ?? null;
-        const projectScope = await getProjectScopedAccessForRead(request, reply, 'supplier outstanding report', projectId, {
+        const projectScope = await getProjectScopedAccessForRead(request, reply, 'pending-to-supplier report', projectId, {
             requireFinancialAccess: true,
         });
         if (!projectScope) return;
@@ -517,7 +538,7 @@ export function registerReportRoutes(app: FastifyInstance) {
             });
         } catch (err: any) {
             app.log.error(err, 'Failed to generate project-scoped supplier outstanding report');
-            return reply.status(500).send({ error: 'Failed to generate supplier outstanding report.' });
+            return reply.status(500).send({ error: 'Failed to generate pending-to-supplier report.' });
         }
     });
 
@@ -625,6 +646,7 @@ export function registerReportRoutes(app: FastifyInstance) {
             let bookingReceiptOutstanding = 0;
             if (membership) {
                 for (const row of flatBillings ?? []) {
+                    if (isCancelledBooking(row)) continue;
                     const details = Array.isArray((row as any).booking_receipt_details)
                         ? (row as any).booking_receipt_details[0]
                         : (row as any).booking_receipt_details;
@@ -766,9 +788,9 @@ export function registerReportRoutes(app: FastifyInstance) {
             const { expenses, summary } = await listCompanyExpenses(membership.companyId, { from: from || null, to: to || null });
             return reply.send({ expenses, summary, byCategory: companyOverheadByCategory(expenses) });
         } catch (err: any) {
-            app.log.error(err, 'Failed to generate company expenses report');
+            app.log.error(err, 'Failed to generate office & general expenses report');
             if (err?.statusCode === 400) return reply.status(400).send({ error: err.message });
-            return reply.status(500).send({ error: 'Failed to generate company expenses report.' });
+            return reply.status(500).send({ error: 'Failed to generate office & general expenses report.' });
         }
     });
 

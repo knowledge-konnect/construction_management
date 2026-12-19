@@ -387,12 +387,12 @@ export async function updateReceiptRow(id: string, companyId: string, payload: a
     }
 
     if (existing.voidedAt) {
-        const err: any = new Error('This receipt has been voided and can no longer be changed.');
+        const err: any = new Error('This receipt has been cancelled and can no longer be changed.');
         err.statusCode = 409;
         throw err;
     }
     if (existing.allocatedAmount > 0) {
-        const err: any = new Error('Receipts with payment allocations are read-only and cannot be edited or deleted.');
+        const err: any = new Error('Receipts adjusted against invoices are read-only and cannot be edited or deleted.');
         err.statusCode = 400;
         throw err;
     }
@@ -472,12 +472,12 @@ export async function deleteReceiptRow(id: string, companyId: string, actor?: Vo
         throw err;
     }
     if (existing.voidedAt) {
-        const err: any = new Error('This receipt has been voided and can no longer be changed.');
+        const err: any = new Error('This receipt has been cancelled and can no longer be changed.');
         err.statusCode = 409;
         throw err;
     }
     if (existing.allocatedAmount > 0) {
-        const err: any = new Error('Receipts with payment allocations are read-only and cannot be edited or deleted.');
+        const err: any = new Error('Receipts adjusted against invoices are read-only and cannot be edited or deleted.');
         err.statusCode = 400;
         throw err;
     }
@@ -497,7 +497,7 @@ export async function deleteReceiptRow(id: string, companyId: string, actor?: Vo
 
 export async function removeReceiptAllocation(receiptId: string, allocationId: string, companyId: string, actor: VoidActor) {
     if (!actor.reason) {
-        const err: any = new Error('A reason is required to remove a payment allocation.');
+        const err: any = new Error('A reason is required to remove an adjustment against an invoice.');
         err.statusCode = 400;
         throw err;
     }
@@ -511,7 +511,7 @@ export async function removeReceiptAllocation(receiptId: string, allocationId: s
         .maybeSingle();
     if (lookupError) throw lookupError;
     if (!allocation) {
-        const err: any = new Error('Payment allocation not found for this receipt.');
+        const err: any = new Error('Adjustment against an invoice not found for this receipt.');
         err.statusCode = 404;
         throw err;
     }
@@ -523,7 +523,7 @@ export async function removeReceiptAllocation(receiptId: string, allocationId: s
         p_reason: actor.reason,
     });
     if (error) {
-        const err: any = new Error(typeof error.message === 'string' ? error.message : 'Failed to remove payment allocation.');
+        const err: any = new Error(typeof error.message === 'string' ? error.message : 'Failed to remove the adjustment against the invoice.');
         err.statusCode = error.code === 'P0002' ? 404 : error.code === '22023' ? 400 : error.code === 'P0001' ? 409 : 500;
         throw err;
     }
@@ -598,14 +598,14 @@ export async function createReceiptAllocationForInvoice(receiptId: string, invoi
 
     // A receipt with no customer could otherwise be applied to any customer's invoice.
     if (!receipt.customerId) {
-        const err: any = new Error('Add the customer to this receipt before applying it to an invoice.');
+        const err: any = new Error('Add the customer to this receipt before adjusting it against an invoice.');
         err.statusCode = 400;
         throw err;
     }
 
     const desiredAmount = Math.max(0, parseNumber(requestedAmount, 0));
     if (desiredAmount <= 0) {
-        const err: any = new Error('Allocation amount must be greater than zero.');
+        const err: any = new Error('Adjustment amount must be greater than zero.');
         err.statusCode = 400;
         throw err;
     }
@@ -618,7 +618,7 @@ export async function createReceiptAllocationForInvoice(receiptId: string, invoi
     });
 
     if (error) {
-        const message = typeof error?.message === 'string' ? error.message : 'Failed to allocate receipt.';
+        const message = typeof error?.message === 'string' ? error.message : 'Failed to adjust receipt against invoice.';
         const err: any = new Error(message);
         err.statusCode = 400;
         throw err;

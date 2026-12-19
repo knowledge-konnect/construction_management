@@ -1,5 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
-import { useEffect, useId, type ReactNode } from 'react';
+import { useDialogFocus } from '@/lib/useDialogFocus';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 interface Props {
   open: boolean;
@@ -23,6 +24,8 @@ export default function ConfirmDialog({
   onCancel,
 }: Props) {
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const handleDialogKeyDown = useDialogFocus(dialogRef, open);
 
   useEffect(() => {
     if (!open) return;
@@ -39,9 +42,12 @@ export default function ConfirmDialog({
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1E2A32]/50 p-4" onClick={onCancel}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={handleDialogKeyDown}
         onClick={(event) => event.stopPropagation()}
         className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-white p-5 shadow-xl sm:p-6"
       >
@@ -60,6 +66,7 @@ export default function ConfirmDialog({
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <button
             type="button"
+            data-autofocus
             onClick={onCancel}
             className="rounded-xl border border-[var(--border)] bg-white px-4 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           >

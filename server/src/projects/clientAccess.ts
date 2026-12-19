@@ -1,5 +1,12 @@
 import { supabaseAdmin } from '../auth.js';
+import { assertCustomerMatchesProject } from '../customerProjectMatch.js';
 import { ensureExternalUserAccount } from './shared.js';
+
+// Never return invitation_token_hash to a browser.
+function withoutTokenHash<T extends Record<string, any>>(row: T): Omit<T, 'invitation_token_hash'> {
+    const { invitation_token_hash: _hash, ...rest } = row;
+    return rest;
+}
 
 export async function listProjectClientAccessForProject(projectId: string, companyId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
@@ -19,12 +26,12 @@ export async function listProjectClientAccessForProject(projectId: string, compa
         .order('invited_at', { ascending: false });
 
     if (error) throw error;
-    return data ?? [];
+    return (data ?? []).map(withoutTokenHash);
 }
 export async function createProjectClientAccessForProject(projectId: string, companyId: string, payload: any, userId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
         .from('projects')
-        .select('id, company_id')
+        .select('id, company_id, business_model, customer_id')
         .eq('id', projectId)
         .eq('company_id', companyId)
         .maybeSingle();
@@ -36,12 +43,62 @@ export async function createProjectClientAccessForProject(projectId: string, com
         throw error;
     }
 
+    // Outside apartment projects (which verify buyers by booking), the project's customer is who may be given access.
+    if (project.business_model !== 'property_development' && !project.customer_id) {
+        const error: any = new Error('Assign a customer to this project before granting client access.');
+        error.statusCode = 400;
+        throw error;
+    }
+
     const email = String(payload?.email ?? '').trim().toLowerCase();
     if (!email) {
         const error: any = new Error('Client email is required.');
         error.statusCode = 400;
         throw error;
     }
+
+    // The email must belong to one of this company's active customer contacts, and that customer must be
+    // the project's customer (or, on an apartment project, hold a booking on it).
+    const { data: customerContacts, error: contactLookupError } = await supabaseAdmin
+        .from('parties')
+        .select('id')
+        .eq('company_id', companyId)
+        .eq('is_customer', true)
+        .eq('is_active', true)
+        .eq('is_deleted', false)
+        .ilike('email', email.replace(/[\\%_]/g, (ch) => `\\${ch}`));
+    if (contactLookupError) throw contactLookupError;
+    if ((customerContacts ?? []).length === 0) {
+        const error: any = new Error('Client access can only be granted to an active customer contact of this company.');
+        error.statusCode = 400;
+        throw error;
+    }
+
+    const { data: customerRecords, error: customerLookupError } = await supabaseAdmin
+        .from('customers')
+        .select('id')
+        .eq('company_id', companyId)
+        .eq('is_deleted', false)
+        .in('party_id', (customerContacts ?? []).map((row: any) => row.id));
+    if (customerLookupError) throw customerLookupError;
+    if ((customerRecords ?? []).length === 0) {
+        const error: any = new Error('This contact has no customer record, so its project cannot be verified.');
+        error.statusCode = 400;
+        throw error;
+    }
+
+    let projectMatchError: any = null;
+    for (const record of customerRecords ?? []) {
+        try {
+            await assertCustomerMatchesProject(companyId, projectId, String(record.id));
+            projectMatchError = null;
+            break;
+        } catch (err: any) {
+            if (err?.statusCode !== 400) throw err;
+            projectMatchError = err;
+        }
+    }
+    if (projectMatchError) throw projectMatchError;
 
     const existingUser = await ensureExternalUserAccount(email, 'client');
 
@@ -73,7 +130,7 @@ export async function createProjectClientAccessForProject(projectId: string, com
                 .single();
 
             if (updateError) throw updateError;
-            return updated;
+            return withoutTokenHash(updated);
         }
 
         const error: any = new Error('This client already has access to this project.');
@@ -99,7 +156,7 @@ export async function createProjectClientAccessForProject(projectId: string, com
         .single();
 
     if (error) throw error;
-    return data;
+    return withoutTokenHash(data);
 }
 export async function revokeProjectClientAccessRow(id: string, companyId: string) {
     const { data, error } = await supabaseAdmin

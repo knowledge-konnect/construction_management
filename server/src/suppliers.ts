@@ -1,4 +1,14 @@
 import { supabaseAdmin } from './auth.js';
+import { assertUnused, type UsageItem } from './partyDependencies.js';
+import {
+    contactError,
+    duplicateContactMessage,
+    findDuplicateContact,
+    gstStateCodeFromGstin,
+    normalizeGstinValue,
+    normalizeMobileStrict,
+    sanitizeSearchTerm,
+} from './contactRules.js';
 
 export interface SupplierPayload {
     name: string;
@@ -17,7 +27,7 @@ export async function listSuppliersForCompany(
         .select('*')
         .eq('company_id', companyId);
 
-    const search = (options.search ?? '').trim();
+    const search = sanitizeSearchTerm(options.search);
     if (search) {
         query = query.or(`name.ilike.%${search}%,mobile.ilike.%${search}%,gstin.ilike.%${search}%`);
     }
@@ -49,31 +59,15 @@ export async function getSupplierRow(id: string) {
 
 export async function createSupplierForCompany(companyId: string, payload: SupplierPayload) {
     const normalizedName = String(payload.name ?? '').trim();
-    const normalizedMobile = payload.mobile ? payload.mobile.replace(/\D/g, '').slice(0, 10) : null;
-    const normalizedGstin = payload.gstin ? payload.gstin.replace(/\s+/g, '').toUpperCase() : null;
+    const normalizedMobile = normalizeMobileStrict(payload.mobile);
+    const normalizedGstin = normalizeGstinValue(payload.gstin);
 
-    if (!normalizedName) {
-        const err: any = new Error('Supplier name is required.');
-        err.statusCode = 400;
-        throw err;
-    }
+    if (!normalizedName) throw contactError('Supplier name is required.', 400);
 
-    const { data: duplicates, error: duplicateError } = await supabaseAdmin
-        .from('suppliers')
-        .select('id, name, mobile, gstin')
-        .eq('company_id', companyId)
-        .or(
-            normalizedMobile || normalizedGstin
-                ? `name.ilike.%${normalizedName}%,mobile.eq.${normalizedMobile ?? ''},gstin.eq.${normalizedGstin ?? ''}`
-                : `name.ilike.%${normalizedName}%`,
-        );
-
-    if (duplicateError) throw duplicateError;
-    if (duplicates && duplicates.length > 0) {
-        const err: any = new Error('A supplier with the same name, mobile or GSTIN already exists in this company.');
-        err.statusCode = 409;
-        throw err;
-    }
+    const duplicate = await findDuplicateContact({
+        table: 'suppliers', companyId, name: normalizedName, gstin: normalizedGstin, skipDeletedFilter: true,
+    });
+    if (duplicate) throw contactError(duplicateContactMessage('supplier', duplicate.field), 409);
 
     const { data, error } = await supabaseAdmin
         .from('suppliers')
@@ -83,7 +77,7 @@ export async function createSupplierForCompany(companyId: string, payload: Suppl
             mobile: normalizedMobile,
             gstin: normalizedGstin,
             gst_registration_type: payload.gst_registration_type ?? null,
-            gst_state_code: payload.gst_state_code ?? null,
+            gst_state_code: payload.gst_state_code ?? gstStateCodeFromGstin(normalizedGstin),
         })
         .select('*')
         .single();
@@ -108,37 +102,27 @@ export async function updateSupplierRow(id: string, payload: Partial<SupplierPay
 
     const updates: Record<string, unknown> = {};
     if (payload.name !== undefined) updates.name = String(payload.name ?? '').trim();
-    if (payload.mobile !== undefined) updates.mobile = payload.mobile ? payload.mobile.replace(/\D/g, '').slice(0, 10) : null;
-    if (payload.gstin !== undefined) updates.gstin = payload.gstin ? payload.gstin.replace(/\s+/g, '').toUpperCase() : null;
+    if (payload.mobile !== undefined) updates.mobile = normalizeMobileStrict(payload.mobile);
+    if (payload.gstin !== undefined) updates.gstin = normalizeGstinValue(payload.gstin);
     if (payload.gst_registration_type !== undefined) updates.gst_registration_type = payload.gst_registration_type ?? null;
     if (payload.gst_state_code !== undefined) updates.gst_state_code = payload.gst_state_code ?? null;
 
     if (updates.name !== undefined && !String(updates.name).trim()) {
-        const err: any = new Error('Supplier name is required.');
-        err.statusCode = 400;
-        throw err;
+        throw contactError('Supplier name is required.', 400);
     }
 
-    const nextName = String((updates.name ?? existing.name) ?? '').trim();
-    const nextMobile = (updates.mobile ?? existing.mobile ?? null) as string | null;
-    const nextGstin = (updates.gstin ?? existing.gstin ?? null) as string | null;
-
-    const duplicateFilters = [`name.ilike.%${nextName}%`];
-    if (nextMobile) duplicateFilters.push(`mobile.eq.${nextMobile}`);
-    if (nextGstin) duplicateFilters.push(`gstin.eq.${nextGstin}`);
-
-    const { data: duplicates, error: duplicateError } = await supabaseAdmin
-        .from('suppliers')
-        .select('id')
-        .eq('company_id', existing.company_id)
-        .neq('id', id)
-        .or(duplicateFilters.join(','));
-
-    if (duplicateError) throw duplicateError;
-    if (duplicates && duplicates.length > 0) {
-        const err: any = new Error('A supplier with the same name, mobile or GSTIN already exists in this company.');
-        err.statusCode = 409;
-        throw err;
+    const changedName = updates.name !== undefined && String(updates.name).toLowerCase() !== String(existing.name ?? '').trim().toLowerCase();
+    const changedGstin = updates.gstin !== undefined && updates.gstin !== (existing.gstin ?? null);
+    if (changedName || changedGstin) {
+        const duplicate = await findDuplicateContact({
+            table: 'suppliers',
+            companyId: existing.company_id,
+            name: changedName ? String(updates.name) : null,
+            gstin: changedGstin ? (updates.gstin as string | null) : null,
+            excludeId: id,
+            skipDeletedFilter: true,
+        });
+        if (duplicate) throw contactError(duplicateContactMessage('supplier', duplicate.field), 409);
     }
 
     const { data, error } = await supabaseAdmin
@@ -153,6 +137,22 @@ export async function updateSupplierRow(id: string, payload: Partial<SupplierPay
 }
 
 export async function deleteSupplierRow(id: string): Promise<void> {
+    const existing = await getSupplierRow(id);
+    if (!existing) throw contactError('Supplier not found.', 404);
+
+    const { count, error: usageError } = await supabaseAdmin
+        .from('project_expenses')
+        .select('id', { count: 'exact', head: true })
+        .eq('company_id', existing.company_id)
+        .eq('supplier_id', id)
+        .is('voided_at', null)
+        .neq('status', 'void');
+    if (usageError) throw usageError;
+    const usage: UsageItem[] = (count ?? 0) > 0
+        ? [{ role: 'supplier', singular: 'expense or supplier bill', plural: 'expenses and supplier bills', count: count ?? 0 }]
+        : [];
+    assertUnused(usage, existing.name, 'be deleted', 'Cancel or reassign those records first.');
+
     const { error } = await supabaseAdmin
         .from('suppliers')
         .delete()

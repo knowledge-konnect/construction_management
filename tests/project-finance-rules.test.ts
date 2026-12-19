@@ -12,7 +12,7 @@ test('expenseRuleError checks amount, status and dates', () => {
     }
     assert.match(expenseRuleError({ billAmount: 0 }, { creating: false }) ?? '', /greater than 0/);
     assert.equal(expenseRuleError({ status: 'paid' }, { creating: false }), null, 'amount untouched on update');
-    assert.match(expenseRuleError({ billAmount: 10, status: 'void' }, { creating: true }) ?? '', /Void action/);
+    assert.match(expenseRuleError({ billAmount: 10, status: 'void' }, { creating: true }) ?? '', /Cancel action/);
     assert.match(expenseRuleError({ billAmount: 10, billDate: '2026-12-10', dueDate: '2026-12-01' }, { creating: true }) ?? '', /Due date cannot be earlier/);
     assert.match(expenseRuleError({ dueDate: '2026-12-01', currentBillDate: '2026-12-10' }, { creating: false }) ?? '', /Due date cannot be earlier/);
     assert.match(expenseRuleError({ billAmount: 10, billDate: 'x' }, { creating: true }) ?? '', /valid dates/);

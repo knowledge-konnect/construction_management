@@ -110,7 +110,7 @@ export async function createProjectExpensePaymentForExpense(expenseId: string, c
         throw error;
     }
     if (expense.status === 'void' || expense.voided_at) {
-        const error: any = new Error('Payments cannot be recorded for a void supplier bill.');
+        const error: any = new Error('Payments cannot be recorded for a cancelled supplier bill.');
         error.statusCode = 400;
         throw error;
     }
@@ -131,7 +131,7 @@ export async function createProjectExpensePaymentForExpense(expenseId: string, c
 
     const outstanding = await getProjectExpenseOutstandingAmount(expenseId);
     if (amount > outstanding + 0.0001) {
-        const error: any = new Error('Payment amount exceeds the outstanding bill balance.');
+        const error: any = new Error('Payment amount exceeds the pending amount on the bill.');
         error.statusCode = 400;
         throw error;
     }
@@ -171,7 +171,7 @@ export async function updateProjectExpensePaymentRow(id: string, companyId: stri
     }
 
     if (existing.voided_at) {
-        const error: any = new Error('A voided supplier payment cannot be changed.');
+        const error: any = new Error('A cancelled supplier payment cannot be changed.');
         error.statusCode = 409;
         throw error;
     }
@@ -200,7 +200,7 @@ export async function updateProjectExpensePaymentRow(id: string, companyId: stri
         const maxAllowed = Math.max(0, billAmount - otherPaid);
 
         if (amount > maxAllowed + 0.0001) {
-            const error: any = new Error('Updated payment exceeds the outstanding bill balance.');
+            const error: any = new Error('Updated payment exceeds the pending amount on the bill.');
             error.statusCode = 400;
             throw error;
         }

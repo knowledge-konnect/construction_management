@@ -147,7 +147,7 @@ export async function getProjectFinancialCounts(projectId: string, companyId: st
         count(supabaseAdmin.from('project_receipts').select('id', { count: 'exact', head: true }).eq('project_id', projectId).is('voided_at', null)),
         count(supabaseAdmin.from('project_expenses').select('id', { count: 'exact', head: true }).eq('project_id', projectId).is('voided_at', null).neq('status', 'void')),
         count(supabaseAdmin.from('project_investor_contributions').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('company_id', companyId).is('voided_at', null)),
-        count(supabaseAdmin.from('documents').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('company_id', companyId).eq('document_type', 'BookingReceipt').eq('is_deleted', false).neq('status', 'Cancelled')),
+        count(supabaseAdmin.from('documents').select('id, booking_receipt_details!inner(booking_status)', { count: 'exact', head: true }).eq('project_id', projectId).eq('company_id', companyId).eq('document_type', 'BookingReceipt').eq('is_deleted', false).neq('booking_receipt_details.booking_status', 'Cancelled')),
         count(supabaseAdmin.from('purchase_orders').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('company_id', companyId).in('status', ['approved', 'closed'])),
         count(supabaseAdmin.from('material_receipts').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('company_id', companyId).eq('status', 'accepted')),
     ]);

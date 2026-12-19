@@ -1,10 +1,23 @@
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 // https://vitejs.dev/config/
-export default defineConfig({
-  plugins: [react()],
+// Social-sharing crawlers need absolute image URLs. Set VITE_SITE_URL (for example https://example.com) at build time
+// to make the og:image and twitter:image paths in index.html absolute; without it they stay relative.
+function absoluteSocialImages(siteUrl: string) {
+  return {
+    name: 'absolute-social-images',
+    transformIndexHtml(html: string) {
+      const base = siteUrl.trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//.test(base)) return html;
+      return html.replace(/((?:property="og:image"|name="twitter:image") content=")(\/[^"]*)"/g, `$1${base}$2"`);
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), absoluteSocialImages(loadEnv(mode, process.cwd(), 'VITE_').VITE_SITE_URL ?? '')],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -28,4 +41,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

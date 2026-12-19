@@ -83,19 +83,11 @@ export function validatePartyPayload(body: any): string | null {
     if (body?.mobile !== undefined && body?.mobile !== null && body?.mobile !== '' && !isValidMobile(body.mobile)) return 'Mobile number must be 10 digits.';
     if (body?.gstin !== undefined && body?.gstin !== null && body?.gstin !== '' && !isValidGSTIN(body.gstin)) return 'Invalid GSTIN format.';
 
+    // A contact may hold several roles at once (is_customer / is_supplier / is_investor); party_type is only a legacy single-role hint.
     const normalizedRole = String(body?.party_type ?? body?.partyType ?? '').trim().toLowerCase();
-    const roleSet = new Set<string>();
-    if (normalizedRole) roleSet.add(normalizedRole);
-    if (body?.is_customer) roleSet.add('customer');
-    if (body?.is_supplier) roleSet.add('supplier');
-    if (body?.is_investor) roleSet.add('investor');
-
     const validRoles = new Set(['customer', 'supplier', 'investor', 'general']);
     if (normalizedRole && !validRoles.has(normalizedRole)) {
-        return 'Select a valid primary party role.';
-    }
-    if (roleSet.size > 1) {
-        return 'Select only one primary party role.';
+        return 'Select a valid party role.';
     }
     return null;
 }
@@ -193,6 +185,41 @@ export function validateFlatBillingPayload(billing: any): string | null {
         }
     }
 
+    return validateBookingFinancialRules(billing);
+}
+
+/**
+ * Rules a booking must meet whatever its history: a unit for an active booking, a positive agreement value,
+ * a balance within it, and a payment schedule that does not exceed it.
+ */
+export function validateBookingFinancialRules(billing: any): string | null {
+    const isActive = billing.bookingStatus === 'Confirmed' || billing.bookingStatus === 'Completed';
+    if (isActive && !isNonEmptyString(billing.projectUnitId)) {
+        return 'Select the flat / unit from the flats and units of this project before confirming or completing a booking.';
+    }
+
+    const hasValue = (v: unknown) => v !== undefined && v !== null && v !== '';
+    const area = Number(billing.areaSqft);
+    const rate = Number(billing.ratePerSqft);
+    let agreementValue = Math.round(area * rate * 100) / 100;
+    if (hasValue(billing.agreementValue)) {
+        const explicit = Number(billing.agreementValue);
+        if (!isFiniteNumber(explicit) || explicit <= 0) return 'Agreement value must be greater than zero.';
+        agreementValue = Math.round(explicit * 100) / 100;
+    }
+
+    if (hasValue(billing.balanceDue)) {
+        const balance = Number(billing.balanceDue);
+        if (!isFiniteNumber(balance) || balance < 0) return 'Balance due cannot be negative.';
+        if (Math.round(balance * 100) / 100 > agreementValue + 0.005) return 'Balance due cannot be more than the agreement value.';
+    }
+
+    const scheduled = (billing.payments as any[])
+        .filter((stage) => typeof stage?.stage === 'string' && stage.stage.trim())
+        .reduce((sum, stage) => sum + Number(stage.amount ?? 0), 0);
+    if (Math.round(scheduled * 100) / 100 > agreementValue + 0.005) {
+        return 'The payment schedule total cannot be more than the agreement value.';
+    }
     return null;
 }
 
@@ -373,7 +400,7 @@ export function validateProjectPayload(body: any): string | null {
     }
     const projectedSalesValue = body.projected_sales_value ?? body.projectedSalesValue;
     if (projectedSalesValue !== undefined && projectedSalesValue !== null && projectedSalesValue !== '' && (!isFiniteNumber(Number(projectedSalesValue)) || Number(projectedSalesValue) < 0)) {
-        return 'Projected sales value must be a valid non-negative number.';
+        return 'Expected sales value must be a valid non-negative number.';
     }
     const landCostValue = body.land_cost ?? body.landCost;
     if (landCostValue !== undefined && landCostValue !== null && landCostValue !== '' && (!isFiniteNumber(Number(landCostValue)) || Number(landCostValue) < 0)) {

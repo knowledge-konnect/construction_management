@@ -460,7 +460,7 @@ function measureSectionHeight(ctx: PdfCtx, section: BOQSection, titleText: strin
 function drawBOQ(ctx: PdfCtx, q: Quotation, startY: number): number {
   const { doc, theme } = ctx;
   const cur = theme.rupee;
-  let y = sectionHeading(ctx, 'Bill of quantities', startY);
+  let y = sectionHeading(ctx, 'Bill of Quantities (BOQ)', startY);
 
   q.boqSections.forEach((section, sIdx) => {
     const letter = sectionLetter(sIdx);
@@ -601,8 +601,8 @@ function drawScope(ctx: PdfCtx, y0: number, inc: string[], exc: string[]): numbe
   const label = (list: string[], i: number) => (list[i] ? `${i + 1}.  ${list[i]}` : '');
 
   const head = both
-    ? [['Inclusions', 'Exclusions / client scope']]
-    : [[inc.length ? 'Inclusions' : 'Exclusions / client scope']];
+    ? [['Inclusions', 'Exclusions / customer scope']]
+    : [[inc.length ? 'Inclusions' : 'Exclusions / customer scope']];
   const body = Array.from({ length: rows }, (_, i) =>
     both ? [label(inc, i), label(exc, i)] : [label(inc.length ? inc : exc, i)]);
 
@@ -640,7 +640,7 @@ function drawPayment(ctx: PdfCtx, q: Quotation, grandTotal: number, y: number): 
   if (reconciliation.unallocatedPercent > 0) {
     body.push([
       '',
-      'Unallocated balance (not yet assigned to a milestone)',
+      'Unassigned balance (not yet assigned to a milestone)',
       `${qtyFmt(reconciliation.unallocatedPercent)}%`,
       num2(reconciliation.unallocatedAmount),
       'To be confirmed in writing',

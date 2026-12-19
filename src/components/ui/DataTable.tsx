@@ -143,14 +143,24 @@ export default function DataTable<T>({
     );
   }
 
+  // Refetching with rows already on screen (new page, filter or sort): keep them, dimmed, with a thin
+  // progress line, instead of swapping the whole table for skeletons.
+  const refreshing = loading && rows.length > 0;
+  const showSkeleton = loading && !refreshing;
+
   const titleCol = columns.find((c) => c.kind !== 'actions');
   const actionsCol = columns.find((c) => c.kind === 'actions');
   const detailCols = columns.filter((c) => c !== titleCol && c !== actionsCol && !c.hideOnMobile);
 
   return (
     <div className={`${bare ? '' : 'overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)]'} ${className}`}>
+      {refreshing && (
+        <div className="relative h-0.5 overflow-hidden bg-[var(--border)]" aria-hidden>
+          <div className="bd-progress-bar absolute inset-y-0 w-1/3 bg-[var(--accent-light)]" />
+        </div>
+      )}
       {/* Desktop table (and every width when mobileLayout="scroll") */}
-      <div className={mobileLayout === 'scroll' ? 'overflow-x-auto' : 'hidden overflow-x-auto md:block'}>
+      <div className={`${refreshing ? 'opacity-60 transition-opacity' : ''} ${mobileLayout === 'scroll' ? 'overflow-x-auto' : 'hidden overflow-x-auto md:block'}`}>
         <table className={`data-table ${headerTone === 'soft' ? '' : `data-table--${headerTone}`} ${striped ? 'data-table--striped' : ''} min-w-full ${dense ? '[&_td]:!py-2.5 [&_th]:!py-2.5' : ''}`} aria-busy={loading}>
           {caption && <caption className="sr-only">{caption}</caption>}
           <thead>
@@ -189,12 +199,12 @@ export default function DataTable<T>({
             </tr>
           </thead>
           <tbody>
-            {loading
+            {showSkeleton
               ? Array.from({ length: loadingRows }).map((_, i) => (
                 <tr key={`sk-${i}`} className="skeleton-row">
                   {columns.map((col) => (
                     <td key={col.key}>
-                      <div className="h-4 animate-pulse rounded bg-[var(--border)]" style={{ width: `${55 + ((i + col.key.length) % 4) * 10}%` }} />
+                      <div className="skeleton h-4 rounded" style={{ width: `${55 + ((i + col.key.length) % 4) * 10}%` }} />
                     </td>
                   ))}
                 </tr>
@@ -214,12 +224,12 @@ export default function DataTable<T>({
 
       {/* Mobile cards */}
       {mobileLayout === 'cards' && (
-        <ul className="divide-y divide-[var(--border)] md:hidden" aria-busy={loading}>
-          {loading
+        <ul className={`divide-y divide-[var(--border)] md:hidden ${refreshing ? 'opacity-60 transition-opacity' : ''}`} aria-busy={loading}>
+          {showSkeleton
             ? Array.from({ length: Math.min(loadingRows, 4) }).map((_, i) => (
               <li key={`skm-${i}`} className="space-y-2 p-4">
-                <div className="h-4 w-1/2 animate-pulse rounded bg-[var(--border)]" />
-                <div className="h-3 w-3/4 animate-pulse rounded bg-[var(--border)]" />
+                <div className="skeleton h-4 w-1/2 rounded" />
+                <div className="skeleton h-3 w-3/4 rounded" />
               </li>
             ))
             : visibleRows.map((row) => (
@@ -281,7 +291,7 @@ function PagerButton(props: ButtonHTMLAttributes<HTMLButtonElement>) {
     <button
       type="button"
       {...props}
-      className="inline-flex h-8 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+      className="inline-flex h-10 items-center rounded-lg border md:h-8 border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-soft)] disabled:cursor-not-allowed disabled:opacity-50"
     />
   );
 }
@@ -326,7 +336,7 @@ export function RowActionButton({
         e.stopPropagation(); // don't trigger the row's own click
         onClick?.(e);
       }}
-      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${tone === 'danger'
+      className={`inline-flex h-10 w-10 items-center justify-center rounded-lg transition-colors md:h-8 md:w-8 disabled:cursor-not-allowed disabled:opacity-50 ${tone === 'danger'
           ? 'text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger-fg)]'
           : 'text-[var(--text-muted)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary-fg)]'
         }`}

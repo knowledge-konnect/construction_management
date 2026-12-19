@@ -180,10 +180,10 @@ export async function buildCustomerStatement(companyId: string, target: Statemen
             .map((allocation: any) => numberById.get(String(allocation.invoice_id)) ?? 'another invoice');
         const parts = [`Receipt · ${projectLabel(row.project_id)}`, String(row.payment_method ?? '').replace('_', ' ')];
         if (row.reference_number) parts.push(`Ref ${row.reference_number}`);
-        if (appliedTo.length > 0) parts.push(`applied to ${[...new Set(appliedTo)].join(', ')}`);
+        if (appliedTo.length > 0) parts.push(`adjusted against ${[...new Set(appliedTo)].join(', ')}`);
         entries.push({
             type: 'receipt', id: row.id, date, reference: row.receipt_number ?? '',
-            description: row.voided_at ? `${parts.join(' · ')} (voided, not counted)` : parts.filter(Boolean).join(' · '),
+            description: row.voided_at ? `${parts.join(' · ')} (cancelled, not counted)` : parts.filter(Boolean).join(' · '),
             debit: 0, credit: row.voided_at ? 0 : formatMoneyNumber(toMoney(row.amount)), voided: Boolean(row.voided_at),
         });
     }

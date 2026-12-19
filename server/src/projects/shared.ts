@@ -4,7 +4,7 @@ import { DEFAULT_ENABLED_BUSINESS_MODELS, normalizeBusinessModel, normalizeBusin
 export async function ensureExternalUserAccount(email: string, role: 'client' | 'investor') {
     const normalizedEmail = String(email ?? '').trim().toLowerCase();
     if (!normalizedEmail) {
-        const error: any = new Error(`${role === 'client' ? 'Client' : 'Investor'} email is required.`);
+        const error: any = new Error(`${role === 'client' ? 'Customer' : 'Investor'} email is required.`);
         error.statusCode = 400;
         throw error;
     }
@@ -35,6 +35,25 @@ export async function ensureExternalUserAccount(email: string, role: 'client' | 
     if ((memberships ?? []).length > 0) throw refusal();
 
     return user;
+}
+/** A user id sent by the client is never trusted: it must be an existing, non-member investor account. */
+export async function assertInvestorUserId(userId: string) {
+    const refusal = () => Object.assign(new Error('The linked user must be an existing investor account that is not a company member.'), { statusCode: 400 });
+    const { data: user, error: userError } = await supabaseAdmin
+        .from('users')
+        .select('id, role')
+        .eq('id', userId)
+        .maybeSingle();
+    if (userError) throw userError;
+    if (!user || user.role !== 'investor') throw refusal();
+
+    const { data: memberships, error: membershipError } = await supabaseAdmin
+        .from('company_users')
+        .select('id')
+        .eq('user_id', userId)
+        .limit(1);
+    if (membershipError) throw membershipError;
+    if ((memberships ?? []).length > 0) throw refusal();
 }
 export type ProjectStageDraftInput = {
     name: string;

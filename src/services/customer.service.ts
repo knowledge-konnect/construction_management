@@ -22,6 +22,9 @@ export interface CustomerRecord {
     city?: string;
     state?: string;
     pincode?: string;
+    gstin?: string;
+    gstRegistrationType?: string;
+    gstStateCode?: string;
     createdAt: string;
     updatedAt: string;
 }
@@ -38,6 +41,9 @@ function normalizeCustomer(row: any): CustomerRecord {
         city: row.city ?? '',
         state: row.state ?? '',
         pincode: row.pincode ?? '',
+        gstin: row.gstin ?? '',
+        gstRegistrationType: row.gst_registration_type ?? '',
+        gstStateCode: row.gst_state_code ?? '',
         createdAt: row.created_at,
         updatedAt: row.updated_at,
     };
@@ -85,6 +91,9 @@ export async function createCustomerResult(
         city: customer.city ?? null,
         state: customer.state ?? null,
         pincode: customer.pincode ?? null,
+        gstin: customer.gstin || null,
+        gst_registration_type: customer.gstRegistrationType || null,
+        gst_state_code: customer.gstStateCode || null,
     }));
     if (!base.ok || !base.data?.customer) {
         console.warn('Failed to create customer', base.ok ? undefined : base.error);

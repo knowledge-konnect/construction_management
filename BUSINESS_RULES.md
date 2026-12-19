@@ -97,6 +97,9 @@ Project statuses are `planned`, `in_progress`, `on_hold`, `completed`, and `canc
 - A unit can only be confirmed on a booking that is linked to a project and belongs to that project; the document must be a booking receipt. A `Completed` booking stays `Completed` when its unit is re-confirmed.
 - Booking status is `Draft`, `Confirmed`, `Cancelled`, or `Completed`.
 - Agreement value, balance due, payment mode, and due date are supported financial fields.
+- Server-side booking checks (property development projects only): a `Confirmed` or `Completed` booking needs a unit from the project inventory (a draft may be saved without one); the agreement value (entered, or area × rate) must be greater than zero and may differ from area × rate; balance due cannot be negative or above the agreement value; the payment schedule total cannot exceed the agreement value but may be less; blank schedule rows are not saved.
+- Booking status moves only along these paths: new → `Draft` or `Confirmed`; `Draft` → `Confirmed`/`Cancelled`; `Confirmed` → `Completed`/`Cancelled`/`Draft`; `Completed` → `Cancelled`; `Cancelled` → `Draft`. Anything else is refused (409). The project and unit are checked before a booking number is used or a customer is created.
+- A deleted project takes no new booking, but a booking already on it can still be edited (400). One buyer cannot hold two open (`Draft`, `Confirmed` or `Completed`) bookings on the same unit (409).
 - Each booking is linked to its buyer's customer record, so one apartment project can have many buyers. A booking keeps the customer it is already linked to. A new booking reuses the company's customer with the same mobile number (the identity rule used for customer duplicates) and creates one only when there is none.
 - A booking writes only the buyer's name, mobile and address to the customer, and never with a blank value. Email, city, state, pincode and GST details are never changed by a booking. A reused customer is only filled in where it has no value yet. Changing a booking's phone to a number that belongs to another customer is refused (409).
 
@@ -261,6 +264,15 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - Overhead counts on its expense date and overhead paid on its paid date, so in a date range paid plus unpaid need not equal overhead.
 - When overhead cannot be read because migration 0052 is not applied, these fields are `null` and the screens say "Not available". They are never shown as zero.
 - Overhead figures are owner/admin only. `/api/reports/summary` is open to staff, so it never includes overhead.
+- Dashboard "overdue", "coming up" and flat sales (`/api/reports/dashboard-full`; logic in `server/src/dashboardInsights.ts`). The dashboard shows customers, suppliers and cash as three separate figures, never added together.
+  - Dates are India calendar days (`Asia/Kolkata`) compared as `YYYY-MM-DD`, returned as `asOf`. A due date of today is not overdue until tomorrow. A record with no due date is never overdue.
+  - `customerOverdue` = the balance (issued invoice total less allocations from non-voided receipts) of issued invoices whose due date has passed, summed; `count` is the number of such invoices. It is the gross figure: unapplied customer advances are not payments and are never set against overdue invoices. The dashboard shows advances beside it ("advances received, not applied to invoices"). The headline "pending from customers" still nets each customer's own advances (above), so overdue can exceed a prepaid customer's net pending; it never exceeds the gross `totalOutstanding`. Draft and cancelled invoices are excluded.
+  - `supplierOverdue` = supplier bills only, outstanding (bill less non-voided payments) with a due date that has passed. Void expenses and direct expenses are excluded.
+  - `defaulters[].dueInvoices` and `defaulters[].overdueAmount` use the same invoices, allocations and calendar-day cut-off as `customerOverdue`. The defaulters list leaves out customers whose advances cover their whole balance, so its overdue total can be lower than the dashboard's by exactly those customers' overdue invoices.
+  - `upcoming` = items due from today to 14 days ahead, overdue items excluded: issued customer invoices (the gross balance still to receive, advances not netted), supplier bills (outstanding), flat instalments not marked paid, planned stage end dates of stages not completed or skipped, and approved purchase orders' expected delivery. Items on completed or cancelled projects, cancelled bookings and non-approved purchase orders are left out. In a single-project view only that project's items appear.
+  - `flatSales` covers property-development projects in scope only and is `null` when there are none. It excludes cancelled bookings. Agreement value is the booking's agreement value (falling back to its grand total) and paid is the sum of its schedule rows marked paid, the same rule as the project Finance report. `flatSales.overdue` = instalments not marked paid whose due date has passed, on confirmed or completed bookings (a draft booking raises no alert; a cancelled one owes nothing). It appears as its own Needs attention item and is never added to `customerOverdue`. Booking schedule rows have no paid date, so booking collections are not listed by date. Booking money is never added to invoices, receipts, pending or cash figures, and booking payments are not listed in recent activity.
+  - The header's active contract value is the sum of contract amounts of in-progress projects that are not property development; property-development sales value is shown separately.
+  - The project table's Pending column is each project's invoice balance before advances. When it does not add up to the headline, a footer reconciles the two. The Projects section opens with counts by status (total, active, planned, completed, and on hold or cancelled when there are any).
 - Report project follow-ups compare contract/project value with receipts.
 - Remaining budget is budget minus expenses when a budget is present.
 - Budget overrun is expense minus budget when expense exceeds budget.
@@ -303,3 +315,30 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - Changing the business type of a project that has stages shows a warning in the edit form. Stages are never regenerated or removed automatically.
 - The project category label is always taken from the selected project category.
 - The Quotations list shows "Open project" instead of "Create project" for an Accepted quotation that already has a project.
+
+## UI terminology (customer-facing wording)
+
+The interface uses plain wording; code, database values, API fields and audit records keep their internal names.
+
+| Shown in the UI | Internal name |
+|---|---|
+| Cancel / Cancelled (receipts, bills, expenses, contributions, supplier payments) | `void`, `voided_at`, `void_reason`, status `'void'` |
+| Plan & Subscription | `/billing`, `BillingPage` |
+| Flat Bookings | booking receipt, `flat-billing`, `BookingReceipt` |
+| Other Contacts | general contact / party |
+| Customer & Investor Access | Access Management, `project_client_access` |
+| Office & General Expenses | company expenses, overhead |
+| Customer Requirements | questionnaire |
+| Pricing & Tax | quotation `commercial` step |
+| Cash In – Cash Out | `netCashFlow` |
+| Pending from Customer / Pending to Supplier | customer / supplier `outstanding` |
+| Adjusted against Invoice / Not yet adjusted | payment allocation, allocated / unallocated, applied / unapplied |
+| Total Payments Received | total received, collections |
+| Project Expenses | project spend |
+| Order (stage order) | `sequence_number` |
+| Flat Distribution, Builder's Flats, Landowner's Flats | property development allocation, builder / landowner share units |
+| Flats & Units (apartment projects), Materials (material supply projects) | project inventory (tab id stays `Inventory`) |
+| Expected Sales, Expected Profit | projected sales value, projected margin |
+| Customer (for the paying party) | client (role value `client` is unchanged) |
+
+Construction terms such as BOQ, JDA, RCC, PCC and G+1 are kept and explained in the UI where they first appear.

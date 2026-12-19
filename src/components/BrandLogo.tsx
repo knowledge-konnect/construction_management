@@ -26,6 +26,8 @@ const sizeConfig = {
 } as const;
 
 const fallbackLogoSrc = '/builderdocs-mark-transparent.svg';
+// Below ~48px the window grid and document lines are simplified so they stay crisp.
+const smallLogoSrc = '/builderdocs-mark-small.svg';
 
 export default function BrandLogo({
     className = '',
@@ -36,7 +38,7 @@ export default function BrandLogo({
     alt = 'BuilderDocs logo',
 }: BrandLogoProps) {
     const config = sizeConfig[size];
-    const imageSource = src && src.trim() ? src : fallbackLogoSrc;
+    const imageSource = src && src.trim() ? src : size === 'lg' ? fallbackLogoSrc : smallLogoSrc;
 
     const mark = (
         <img
@@ -69,10 +71,10 @@ export default function BrandLogo({
         <div className={`inline-flex min-w-0 items-center ${config.gap} ${className}`}>
             <div className={`shrink-0 self-center ${config.mark}`}>{mark}</div>
             <div
-                className={`flex min-w-0 items-center whitespace-nowrap font-black leading-none tracking-[-0.05em] ${config.text} ${onDark ? 'text-white' : 'text-[#1E2A32]'}`}
+                className={`flex min-w-0 items-center whitespace-nowrap font-extrabold leading-none tracking-[-0.03em] ${config.text} ${onDark ? 'text-white' : 'text-[#1E2A32]'}`}
             >
                 <span className="inline-block align-middle">Builder</span>
-                <span className={`ml-0.5 inline-block align-middle ${onDark ? 'text-[#D8D2C4]' : 'text-[#8C6B38]'}`}>Docs</span>
+                <span className={`ml-0.5 inline-block align-middle ${onDark ? 'text-[#D9B877]' : 'text-[#8C6B38]'}`}>Docs</span>
             </div>
         </div>
     );

@@ -114,7 +114,7 @@ test('a project with financial records cannot be deleted, and the reason names t
     const none = { clientReceipts: 0, supplierBills: 0, investorContributions: 0, bookingReceipts: 0, purchaseOrders: 0, materialReceipts: 0 };
     assert.equal(describeDeleteBlockers(none), null);
     const message = describeDeleteBlockers({ ...none, clientReceipts: 2, supplierBills: 1 });
-    assert.match(String(message), /2 client receipts, 1 supplier bill/);
+    assert.match(String(message), /2 customer receipts, 1 supplier bill/);
     assert.match(String(message), /Cancelled/);
 });
 

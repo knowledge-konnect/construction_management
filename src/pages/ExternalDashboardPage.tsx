@@ -78,7 +78,7 @@ export default function ExternalDashboardPage({ mode }: { mode: 'client' | 'inve
         <div className="space-y-6">
             <div className="flex items-center justify-between gap-3">
                 <div>
-                    <p className="text-sm uppercase tracking-[0.12em] text-[var(--text-muted)]">{mode === 'client' ? 'Client portal' : 'Investor portal'}</p>
+                    <p className="text-sm uppercase tracking-[0.12em] text-[var(--text-muted)]">{mode === 'client' ? 'Customer portal' : 'Investor portal'}</p>
                     <h1 className="mt-2 text-2xl font-semibold text-[var(--text)]">{mode === 'client' ? 'My Projects' : 'My Investments'}</h1>
                 </div>
             </div>
@@ -100,7 +100,7 @@ export default function ExternalDashboardPage({ mode }: { mode: 'client' | 'inve
                             <>
                                 <StatCell label="Total Contract Value" value={formatINR(project.totalContractValue ?? 0)} />
                                 <StatCell label="Amount Paid by You" value={formatINR(project.amountPaidByClient ?? 0)} />
-                                <StatCell label="Outstanding Amount" value={formatINR(project.outstandingAmount ?? 0)} />
+                                <StatCell label="Pending Amount" value={formatINR(project.outstandingAmount ?? 0)} />
                                 <StatCell label="Next Payment / Due Date" value={project.nextPaymentDueDate ? formatDate(project.nextPaymentDueDate) : '—'} />
                             </>
                         ) : (
