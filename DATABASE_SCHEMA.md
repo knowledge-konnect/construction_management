@@ -338,3 +338,9 @@ Rollback SQL is present for migrations 0022 and 0030. It must not be run casuall
 ### Migration 0053 (Rent category for company expenses)
 
 Sets the global `rent` category to `applies_to = 'both'` when an earlier seed had left it as `project`, so Rent appears in the Company Expenses category list and still appears in project expense pickers. No expense rows are changed.
+
+## Extra work (0060)
+
+- `project_extra_works`: `company_id`, `project_id`, `title`, `description`, `amount` (with tax), `status` (`sent`, `approved`, `rejected`, `withdrawn`), `decided_at`, `decided_by`, `decided_by_name`, `decided_by_customer`, `decision_note`. Trigger `trg_protect_extra_work` refuses changes to the work, the price and a given answer.
+- `answer_extra_work(company, id, status, user, name, by_customer, note)`: saves the answer once and adds approved work to `projects.contract_amount`.
+- `invoices.extra_work_id`: the extra work an invoice asks for; one live invoice each. `create_invoice_with_items` saves it.

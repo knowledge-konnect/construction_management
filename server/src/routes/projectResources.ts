@@ -6,6 +6,7 @@ import { registerExpensePaymentsRoutes } from './projectResources/expensePayment
 import { registerInvestorsRoutes } from './projectResources/investors.js';
 import { registerPurchaseOrdersRoutes } from './projectResources/purchaseOrders.js';
 import { registerWeeklyUpdateRoutes } from './projectResources/weeklyUpdate.js';
+import { registerExtraWorkRoutes } from './projectResources/extraWorks.js';
 import { registerPaymentPlanRoutes } from './projectResources/paymentPlan.js';
 import { registerMaterialReceiptsRoutes } from './projectResources/materialReceipts.js';
 
@@ -19,5 +20,6 @@ export function registerProjectResourceRoutes(app: FastifyInstance) {
     registerPurchaseOrdersRoutes(app);
     registerMaterialReceiptsRoutes(app);
     registerPaymentPlanRoutes(app);
+    registerExtraWorkRoutes(app);
     registerWeeklyUpdateRoutes(app);
 }

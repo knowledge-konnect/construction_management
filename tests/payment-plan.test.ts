@@ -34,6 +34,24 @@ describe('payment plan', () => {
     });
 });
 
+describe('extra work in the payment plan', () => {
+    const extra = (over: object = {}) => ({ id: 'x1', title: 'Gate', amount: 250.5, status: 'approved', ...over });
+    test('only approved extra work joins the plan, after the quotation stages', () => {
+        const plan = buildPlan(quotation, [], [extra(), extra({ id: 'x2', status: 'sent' }), extra({ id: 'x3', status: 'rejected' })]);
+        assert.deepEqual(plan.map(({ id, name, amount, status, extra: isExtra }) => [id, name, amount, status, isExtra ?? false]), [['s1', 'Advance', 400, 'not_asked', false], ['s2', 'Handover', 600, 'not_asked', false], ['x1', 'Extra work: Gate', 250.5, 'not_asked', true]]);
+    });
+    test('its invoice sets its status, and does not count for the quotation stages', () => {
+        const plan = buildPlan(quotation, [invoice({ grand_total: 400, extra_work_id: 'x1', paid_amount: 400, outstanding_amount: 0 })], [extra()]);
+        assert.deepEqual(plan.map((stage) => stage.status), ['not_asked', 'not_asked', 'paid']);
+    });
+    test('it can be asked for at once, without waiting for the work stages', () => {
+        const paid = [invoice({ payment_schedule_id: 's1', paid_amount: 400, outstanding_amount: 0 })];
+        const steps = (extras: object[]) => findNextSteps({ status: 'in_progress' }, [{ id: 'w1', name: 'Roof', status: 'pending' }], buildPlan(quotation, paid, extras), paid, '2027-01-10');
+        assert.deepEqual(steps([]).map((step) => step.kind), ['start_work']);
+        assert.deepEqual(steps([extra()])[0], { kind: 'ask_payment', paymentStageId: 'x1', stageName: 'Extra work: Gate', amount: 250.5 });
+    });
+});
+
 describe('next step of a project', () => {
     const today = '2027-01-10';
     const work = [{ id: 'w1', name: 'Foundation', status: 'pending' }, { id: 'w2', name: 'Roof', status: 'pending' }];

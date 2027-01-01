@@ -12,6 +12,7 @@ export type PlanStage = {
     invoiceId: string | null;
     invoiceNumber: string | null;
     dueDate: string | null;
+    extra?: true;
 };
 
 export type NextStep =

@@ -1,3 +1,4 @@
+import type { ExtraWork } from '@/services/extraWork.service';
 import { apiGet } from '@/services/apiClient';
 
 export type ExternalProjectSummary = {
@@ -18,6 +19,7 @@ export type ExternalProjectSummary = {
     amountPaidByClient: number | null;
     outstandingAmount: number | null;
     nextPaymentDueDate: string | null;
+    extraWorks: ExtraWork[];
     invoices: Array<{ id: string; number: string; date: string | null; dueDate: string | null; amount: number; outstanding: number }>;
     paymentHistory: Array<{ id: string; date: string | null; amount: number; reference: string | null; number?: string | null }>;
     myInvestment: number | null;

@@ -11,6 +11,7 @@ import { registerPdfRoutes } from '../server/src/routes/pdfs.ts';
 import { registerProjectRoutes } from '../server/src/routes/projects.ts';
 import { registerQuotationRoutes } from '../server/src/routes/quotations.ts';
 import { registerAccessRoutes } from '../server/src/routes/projectResources/access.ts';
+import { registerExtraWorkRoutes } from '../server/src/routes/projectResources/extraWorks.ts';
 import { registerProgressRoutes } from '../server/src/routes/projectResources/progress.ts';
 import { registerWeeklyUpdateRoutes } from '../server/src/routes/projectResources/weeklyUpdate.ts';
 import { registerExternalPdfRoutes } from '../server/src/routes/externalPdfs.ts';
@@ -38,7 +39,7 @@ before(async () => {
         { id: 'b1', company_id: 'co1', document_type: 'BookingReceipt', is_deleted: false, grand_total: 5 },
     ];
     app = Fastify();
-    for (const register of [registerCustomerRoutes, registerFlatBillingRoutes, registerInvoiceRoutes, registerPdfRoutes, registerProjectRoutes, registerQuotationRoutes, registerReceiptRoutes, registerReportRoutes, registerAccessRoutes, registerProgressRoutes, registerWeeklyUpdateRoutes, registerExternalPdfRoutes]) register(app);
+    for (const register of [registerCustomerRoutes, registerFlatBillingRoutes, registerInvoiceRoutes, registerPdfRoutes, registerProjectRoutes, registerQuotationRoutes, registerReceiptRoutes, registerReportRoutes, registerAccessRoutes, registerExtraWorkRoutes, registerProgressRoutes, registerWeeklyUpdateRoutes, registerExternalPdfRoutes]) register(app);
     await app.ready();
 });
 after(async () => {
@@ -65,13 +66,14 @@ const blocked: Array<['GET' | 'POST' | 'PUT' | 'DELETE', string]> = [
     ['GET', '/api/reports/summary'], ['GET', '/api/reports/projects'], ['GET', '/api/reports/dashboard-full'], ['GET', '/api/reports/project-financials?projectId=p1'],
     ['POST', '/api/projects'], ['PUT', '/api/projects/p1'], ['DELETE', '/api/projects/p1'],
     ['GET', '/api/projects/p1/weekly-update'], ['POST', '/api/projects/p1/share-photos'], ['PUT', '/api/project-attachments/d1'], ['DELETE', '/api/project-attachments/d1'],
+    ['GET', '/api/projects/p1/extra-works'], ['POST', '/api/projects/p1/extra-works'], ['POST', '/api/extra-works/x1/answer'], ['POST', '/api/external/extra-works/x1/answer'],
     ['GET', '/api/external/invoices/00000000-0000-0000-0000-000000000000/pdf'],
     ['GET', '/api/project-expenses?projectId=p1'], ['GET', '/api/project-receipts?projectId=p1'],
 ];
 
 for (const [method, url] of blocked) {
     test(`staff cannot ${method} ${url}`, async () => {
-        const res = await app.inject({ method, url, headers, ...(method === 'GET' ? {} : { payload: url.endsWith('/status') ? { status: 'Accepted' } : body }) });
+        const res = await app.inject({ method, url, headers, ...(method === 'GET' ? {} : { payload: url.endsWith('/status') ? { status: 'Accepted' } : url.endsWith('/answer') ? { status: 'approved' } : body }) });
         assert.equal(res.statusCode, 403, res.body);
     });
 }

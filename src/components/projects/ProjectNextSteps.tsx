@@ -144,7 +144,7 @@ export default function ProjectNextSteps({ project, onChanged }: { project: Proj
                                 <div className="min-w-[140px] flex-1">
                                     <p className="text-sm font-medium text-[var(--text)]">{stage.name}</p>
                                     <p className="text-xs text-[var(--text-muted)]">
-                                        {stage.percentage}%{stage.status === 'part_paid' ? `, ${formatINR(stage.paid)} received` : ''}{stage.invoiceNumber ? `, ${stage.invoiceNumber}` : ''}
+                                        {[stage.extra ? null : `${stage.percentage}%`, stage.status === 'part_paid' ? `${formatINR(stage.paid)} received` : null, stage.invoiceNumber].filter(Boolean).join(', ')}
                                     </p>
                                 </div>
                                 <span className="text-sm font-semibold tabular-nums text-[var(--text)]">{formatINR(stage.amount)}</span>

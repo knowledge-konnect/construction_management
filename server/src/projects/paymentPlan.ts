@@ -1,11 +1,12 @@
 import { supabaseAdmin } from '../auth.js';
 import { dashboardToday } from '../dashboardInsights.js';
 import { createInvoiceForCompany, listInvoicesForCompany } from '../invoices.js';
+import { listExtraWorks } from './extraWorks.js';
 import { projectError } from './projectError.js';
 import { computeStageProgress } from './projectRules.js';
 import { listProjectStagesForProject } from './stages.js';
 
-// The payment plan of a project: the payment stages of its accepted quotation, and the invoice that asks for each.
+// The payment plan of a project: the payment stages of its accepted quotation, the approved extra work, and the invoice that asks for each.
 
 /** asked_elsewhere: an older invoice, made without the plan, already covers this stage. */
 export type PlanStatus = 'not_asked' | 'draft' | 'asked' | 'part_paid' | 'paid' | 'asked_elsewhere';
@@ -19,6 +20,8 @@ export type PlanStage = {
     invoiceId: string | null;
     invoiceNumber: string | null;
     dueDate: string | null;
+    /** Extra work that the customer approved, not a stage of the quotation. */
+    extra?: true;
 };
 
 /** What to do next on a project. The screen turns it into words. */
@@ -33,15 +36,21 @@ export type NextStep =
 type Row = Record<string, any>;
 const money = (value: unknown) => Math.round(Number(value ?? 0) * 100) / 100;
 
-export function buildPlan(quotation: Row | null, invoices: Row[]): PlanStage[] {
+export function buildPlan(quotation: Row | null, invoices: Row[], extraWorks: Row[] = []): PlanStage[] {
     const live = invoices.filter((row) => row.status !== 'Cancelled');
     const byStage = new Map(live.filter((row) => row.payment_schedule_id).map((row) => [row.payment_schedule_id, row]));
     // Invoices made without the plan cover its stages in order, so a stage is not asked for twice
-    let covered = live.filter((row) => !row.payment_schedule_id).reduce((sum, row) => sum + Number(row.grand_total ?? 0), 0);
+    let covered = live.filter((row) => !row.payment_schedule_id && !row.extra_work_id).reduce((sum, row) => sum + Number(row.grand_total ?? 0), 0);
 
-    return [...(quotation?.payment_schedules ?? [])]
+    const withInvoice = (stage: Pick<PlanStage, 'id' | 'name' | 'percentage' | 'amount'>, invoice: Row): PlanStage => {
+        const paid = money(invoice.paid_amount);
+        const status: PlanStatus = invoice.status === 'Draft' ? 'draft' : Number(invoice.outstanding_amount) <= 0 ? 'paid' : paid > 0 ? 'part_paid' : 'asked';
+        return { ...stage, status, paid, invoiceId: invoice.id, invoiceNumber: invoice.invoice_number, dueDate: invoice.due_date ?? null };
+    };
+
+    const stages = [...(quotation?.payment_schedules ?? [])]
         .sort((a, b) => Number(a.display_order ?? 0) - Number(b.display_order ?? 0))
-        .map((row) => {
+        .map((row): PlanStage => {
             const amount = money(Number(row.amount ?? 0) > 0 ? row.amount : (Number(quotation?.grand_total ?? 0) * Number(row.percentage ?? 0)) / 100);
             const stage = { id: row.id, name: row.stage_name || 'Payment', percentage: Number(row.percentage ?? 0), amount };
             const invoice = byStage.get(row.id);
@@ -50,10 +59,14 @@ export function buildPlan(quotation: Row | null, invoices: Row[]): PlanStage[] {
                 if (elsewhere) covered -= amount;
                 return { ...stage, status: elsewhere ? 'asked_elsewhere' : 'not_asked', paid: 0, invoiceId: null, invoiceNumber: null, dueDate: null };
             }
-            const paid = money(invoice.paid_amount);
-            const status: PlanStatus = invoice.status === 'Draft' ? 'draft' : Number(invoice.outstanding_amount) <= 0 ? 'paid' : paid > 0 ? 'part_paid' : 'asked';
-            return { ...stage, status, paid, invoiceId: invoice.id, invoiceNumber: invoice.invoice_number, dueDate: invoice.due_date ?? null };
+            return withInvoice(stage, invoice);
         });
+    const extras = extraWorks.filter((row) => row.status === 'approved').map((row): PlanStage => {
+        const stage = { id: row.id, name: `Extra work: ${row.title}`, percentage: 0, amount: money(row.amount) };
+        const invoice = live.find((one) => one.extra_work_id === row.id);
+        return { ...(invoice ? withInvoice(stage, invoice) : { ...stage, status: 'not_asked' as const, paid: 0, invoiceId: null, invoiceNumber: null, dueDate: null }), extra: true };
+    });
+    return [...stages, ...extras];
 }
 
 export function findNextSteps(project: Row, workStages: Row[], plan: PlanStage[], invoices: Row[], today: string): NextStep[] {
@@ -61,11 +74,13 @@ export function findNextSteps(project: Row, workStages: Row[], plan: PlanStage[]
     const steps: NextStep[] = [];
 
     const unpaid = invoices.filter((row) => row.status === 'Issued' && Number(row.outstanding_amount) > 0).sort((a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999'));
-    const nextPayment = plan.find((stage) => stage.status === 'not_asked' && stage.amount > 0);
+    const waitingFor = (extra: boolean) => plan.find((stage) => stage.status === 'not_asked' && stage.amount > 0 && !!stage.extra === extra);
     // After the first payment, suggest the next one only when the work done reaches the part already asked for.
     // The plan itself always lets the builder ask earlier.
+    // Approved extra work does not wait for the work stages.
     const askedPercent = plan.filter((stage) => stage.status !== 'not_asked').reduce((sum, stage) => sum + stage.percentage, 0);
     const workHasCaughtUp = askedPercent === 0 || workStages.length === 0 || (computeStageProgress(workStages).percent ?? 0) >= askedPercent;
+    const nextPayment = (workHasCaughtUp ? waitingFor(false) : undefined) ?? waitingFor(true);
     if (unpaid.length > 0) {
         const [oldest] = unpaid;
         steps.push({
@@ -75,7 +90,7 @@ export function findNextSteps(project: Row, workStages: Row[], plan: PlanStage[]
             dueDate: oldest.due_date ?? null,
             overdue: !!oldest.due_date && oldest.due_date.slice(0, 10) < today,
         });
-    } else if (nextPayment && workHasCaughtUp) {
+    } else if (nextPayment) {
         steps.push({ kind: 'ask_payment', paymentStageId: nextPayment.id, stageName: nextPayment.name, amount: nextPayment.amount });
     }
 
@@ -105,8 +120,8 @@ async function loadPlan(projectId: string, companyId: string) {
         if (quotationError) throw quotationError;
         quotation = data;
     }
-    const invoices = await listInvoicesForCompany(companyId, projectId);
-    return { project, quotation, invoices, plan: buildPlan(quotation, invoices) };
+    const [invoices, extraWorks] = await Promise.all([listInvoicesForCompany(companyId, projectId), listExtraWorks(projectId, companyId)]);
+    return { project, quotation, invoices, plan: buildPlan(quotation, invoices, extraWorks) };
 }
 
 export async function getPaymentPlan(projectId: string, companyId: string) {
@@ -122,24 +137,24 @@ export async function askForPayment(projectId: string, paymentStageId: string, c
 
     const { project, quotation, plan } = await loadPlan(projectId, companyId);
     const stage = plan.find((one) => one.id === paymentStageId);
-    if (!quotation || !stage) throw projectError('This payment is not in the project\'s payment plan.', 404);
+    if (!stage || (!quotation && !stage.extra)) throw projectError('This payment is not in the project\'s payment plan.', 404);
     if (stage.status !== 'not_asked') throw projectError('This payment was asked for already.', 409);
     if (stage.amount <= 0) throw projectError('This payment has no amount.', 400);
-    const customerId = project.customer_id ?? quotation.customer_id;
+    const customerId = project.customer_id ?? quotation?.customer_id;
     if (!customerId) throw projectError('Add a customer to this project first.', 400);
 
     // The stage amount is a part of the quotation total, so the quotation's tax is already inside it
-    const taxRate = quotation.tax_applicable ? Number(quotation.tax_percentage ?? 0) : 0;
+    const taxRate = quotation?.tax_applicable ? Number(quotation.tax_percentage ?? 0) : 0;
     return createInvoiceForCompany(companyId, {
         project_id: projectId,
         customer_id: customerId,
-        payment_schedule_id: paymentStageId,
+        ...(stage.extra ? { extra_work_id: stage.id } : { payment_schedule_id: stage.id }),
         invoice_date: today,
         due_date: dueDate,
         status: 'Issued',
-        supply_type: quotation.supply_type === 'inter_state' ? 'inter_state' : 'intra_state',
+        supply_type: quotation?.supply_type === 'inter_state' ? 'inter_state' : 'intra_state',
         is_gst_invoice: false,
         tax_inclusive: taxRate > 0,
-        items: [{ description: `${stage.name} (${stage.percentage}% of ${quotation.document_number})`, quantity: 1, unit: 'nos', rate: stage.amount, tax_percentage: taxRate }],
+        items: [{ description: stage.extra ? stage.name : `${stage.name} (${stage.percentage}% of ${quotation!.document_number})`, quantity: 1, unit: 'nos', rate: stage.amount, tax_percentage: taxRate }],
     });
 }

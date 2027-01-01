@@ -106,7 +106,9 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
 
             const invoice = await createInvoiceForCompany(membership.companyId, {
                 ...body.invoice,
-                payment_schedule_id: undefined, // set only by "Ask for payment", which checks the plan
+                // Set only by "Ask for payment", which checks the plan
+                payment_schedule_id: undefined,
+                extra_work_id: undefined,
                 company_id: membership.companyId,
             });
             await matchSafely(() => matchAdvancesToInvoice(String(invoice?.id), membership.companyId), app.log);

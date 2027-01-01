@@ -1,3 +1,4 @@
+import { listExtraWorksOfProjects, toExtraWork } from '../projects/extraWorks.js';
 import { documentUrls } from '../projectDocuments.js';
 import { sitePhotoUrls } from '../siteUpdates.js';
 import { getClientPortalMoney, type ClientPortalMoney } from '../projects/clientPortalMoney.js';
@@ -391,6 +392,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
             contribByInvestorId.set(c.project_investor_id, arr);
         }
 
+        const extraWorks = user.role === 'client' ? await listExtraWorksOfProjects([...clientProjectIds]) : [];
         const clientMoney = new Map<string, ClientPortalMoney>();
         if (user.role === 'client') {
             const own = projectRows.filter((project: any) => clientProjectIds.has(project.id));
@@ -456,6 +458,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                     amountPaidByClient: user.role === 'client' ? amountPaidByClient : null,
                     outstandingAmount: user.role === 'client' ? outstandingAmount : null,
                     nextPaymentDueDate: money?.nextPaymentDueDate ?? null,
+                    extraWorks: extraWorks.filter((row: any) => row.project_id === project.id && row.status !== 'withdrawn').map(toExtraWork),
                     invoices: (money?.invoices ?? []).map((row: any) => ({
                         id: String(row.id),
                         number: row.invoice_number ?? '',
