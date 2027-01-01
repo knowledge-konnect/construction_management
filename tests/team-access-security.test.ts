@@ -220,7 +220,7 @@ describe('customer access is checked against the project', () => {
     test('the invitation token hash is never returned', async () => {
         const row: any = await createProjectClientAccessForProject('pr1', 'co1', { email: 'client@x.test', invitationTokenHash: 'secret' }, 'admin');
         assert.equal('invitation_token_hash' in row, false);
-        assert.equal(t().project_client_access[0].invitation_token_hash, 'secret');
+        assert.notEqual(t().project_client_access[0].invitation_token_hash, 'secret', 'a token hash sent by the browser is never stored');
     });
 });
 

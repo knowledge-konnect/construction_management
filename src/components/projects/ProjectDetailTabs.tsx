@@ -10,20 +10,21 @@ import { type FlatBilling } from '@/lib/flatBilling';
 import { type Quotation } from '@/lib/models';
 import { safeHttpUrl } from '@/lib/safeUrl';
 import { computeStageProgress } from '@/lib/stageProgress';
+import { todayISODate } from '@/lib/defaults';
 import { formatDate, formatINR } from '@/lib/utils';
 import { getDocument } from '@/services/document.service';
 import { listFlatBillings } from '@/services/flatBilling.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { getProject, updateProject, type ProjectRecord } from '@/services/project.service';
 import {
-    cancelPurchaseOrder,
-    createMaterialReceipt,
+    cancelPurchaseOrderResult,
+    createMaterialReceiptResult,
     createProjectAttachmentResult,
     createProjectClientAccessResult,
     createProjectProgressUpdate,
     createProjectReceipt,
     createProjectStageResult,
-    createPurchaseOrder,
+    createPurchaseOrderResult,
     deleteMaterialReceipt,
     deleteProjectAttachment,
     deleteProjectProgressUpdate,
@@ -68,6 +69,7 @@ import { getProjectFinancials } from '@/services/report.service';
 import { activeReceiptTotal } from '@/lib/financeDisplay';
 import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Link2, MessageCircle, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 const stageStatuses: ProjectStageStatus[] = ['pending', 'in_progress', 'completed', 'on_hold', 'skipped'];
 const progressVisibilityStatuses: ProjectProgressVisibility[] = ['draft', 'published'];
@@ -76,7 +78,7 @@ const receiptMethods: ProjectReceiptPaymentMethod[] = ['cash', 'upi', 'bank_tran
 const inputClass = 'w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]';
 const labelClass = 'mb-1.5 block text-sm font-medium text-[var(--text-secondary)]';
 const tableEditButtonClass = '!px-2.5 !py-1.5 !bg-[var(--surface-muted)] hover:!bg-[var(--border)] !border !border-[var(--border)]';
-const tableDeleteButtonClass = '!px-2.5 !py-1.5 !bg-[var(--danger-soft)] hover:!bg-red-200 !border !border-[var(--danger-border)]';
+const tableDeleteButtonClass = '!px-2.5 !text-[var(--danger-fg)] !py-1.5 !bg-[var(--danger-soft)] hover:!bg-red-200 !border !border-[var(--danger-border)]';
 
 const asInputDate = (value?: string | null) => (value ? value.slice(0, 10) : '');
 
@@ -1005,6 +1007,9 @@ function ProjectUnitInventoryPanel({ projectId }: { projectId: string }) {
 }
 
 const purchaseOrderStatusLabels: Record<string, string> = { draft: 'Draft', approved: 'Approved', closed: 'Completed', cancelled: 'Cancelled' };
+const emptyOrderLine = { description: '', quantity: '1', unit: '', rate: '' };
+const emptyOrderForm = () => ({ supplierPartyId: '', poNumber: '', orderDate: todayISODate(), expectedDeliveryDate: '', taxAmount: '', notes: '', lines: [{ ...emptyOrderLine }] });
+const orderLinesTotal = (lines: Array<typeof emptyOrderLine>) => lines.reduce((sum, line) => sum + Number(line.quantity || 0) * Number(line.rate || 0), 0);
 const deliveryStatusLabels: Record<string, string> = { accepted: 'Accepted', rejected: 'Rejected', draft: 'Draft' };
 
 export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }) {
@@ -1018,18 +1023,9 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
     const [poModalOpen, setPoModalOpen] = useState(false);
     const [deleteReceiptId, setDeleteReceiptId] = useState<string | null>(null);
     const [lineInputs, setLineInputs] = useState<Record<string, { acceptedQuantity: string; rejectedQuantity: string; notes: string }>>({});
-    const [poForm, setPoForm] = useState({
-        supplierPartyId: '',
-        poNumber: `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
-        orderDate: new Date().toISOString().slice(0, 10),
-        expectedDeliveryDate: '',
-        taxAmount: '0',
-        notes: '',
-        lineDescription: '',
-        lineQuantity: '1',
-        lineUnit: '',
-        lineRate: '0',
-    });
+    const [poForm, setPoForm] = useState(emptyOrderForm);
+    const [bills, setBills] = useState<ProjectExpenseRecord[]>([]);
+    const navigate = useNavigate();
     const [form, setForm] = useState({
         receiptNumber: `MR-${Date.now()}`,
         receiptDate: '',
@@ -1040,10 +1036,12 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
 
     const loadData = async () => {
         setLoading(true);
-        const [allPurchaseOrders, allReceipts] = await Promise.all([
+        const [allPurchaseOrders, allReceipts, allExpenses] = await Promise.all([
             listPurchaseOrdersForProject(projectId),
             listMaterialReceipts(projectId),
+            listProjectExpenses(projectId),
         ]);
+        setBills(allExpenses.filter((expense) => expense.expenseType === 'supplier_bill' && expense.status !== 'void'));
 
         setPurchaseOrders(allPurchaseOrders);
         setMaterialReceipts(allReceipts);
@@ -1126,68 +1124,49 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
             return;
         }
 
-        const quantity = Number(poForm.lineQuantity);
-        const rate = Number(poForm.lineRate);
+        const lines = poForm.lines.filter((line) => line.description.trim() || line.rate);
         const taxAmount = Number(poForm.taxAmount || 0);
-        if (!poForm.lineDescription.trim()) {
-            push('error', 'Add a description for at least one item.');
+        if (lines.length === 0) {
+            push('error', 'Add at least one item.');
             return;
         }
-        if (!Number.isFinite(quantity) || quantity <= 0) {
-            push('error', 'Item quantity must be greater than zero.');
-            return;
+        for (const line of lines) {
+            if (!line.description.trim()) { push('error', 'Enter the name of every item.'); return; }
+            if (!(Number(line.quantity) > 0)) { push('error', `Enter a quantity above zero for ${line.description.trim()}.`); return; }
+            if (!(Number(line.rate) >= 0) || line.rate === '') { push('error', `Enter the rate for ${line.description.trim()}.`); return; }
         }
-        if (!Number.isFinite(rate) || rate < 0) {
-            push('error', 'Item rate must be zero or greater.');
-            return;
-        }
-        if (!Number.isFinite(taxAmount) || taxAmount < 0) {
+        if (!(taxAmount >= 0)) {
             push('error', 'Tax amount must be zero or greater.');
             return;
         }
 
         setPoSaving(true);
-        const created = await createPurchaseOrder({
+        const created = await createPurchaseOrderResult({
             projectId,
             supplierPartyId: poForm.supplierPartyId,
             poNumber: poForm.poNumber.trim() || undefined,
             orderDate: poForm.orderDate || undefined,
             expectedDeliveryDate: poForm.expectedDeliveryDate || null,
+            // Only owners and admins can create an order, so it needs no second approval.
+            status: 'approved',
             taxAmount,
             notes: poForm.notes.trim() || null,
-            lines: [
-                {
-                    description: poForm.lineDescription.trim(),
-                    quantity,
-                    unit: poForm.lineUnit.trim() || null,
-                    rate,
-                },
-            ],
+            lines: lines.map((line) => ({ description: line.description.trim(), quantity: Number(line.quantity), unit: line.unit.trim() || null, rate: Number(line.rate) })),
         });
         setPoSaving(false);
 
-        if (!created) {
-            push('error', 'Could not create purchase order right now. Please try again.');
+        if (!created.ok) {
+            push('error', created.error);
             return;
         }
 
-        push('success', 'Purchase order created successfully.');
+        push('success', 'Purchase order saved. Record the delivery here when the material comes.');
         setPoModalOpen(false);
-        setPoForm({
-            supplierPartyId: '',
-            poNumber: `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
-            orderDate: new Date().toISOString().slice(0, 10),
-            expectedDeliveryDate: '',
-            taxAmount: '0',
-            notes: '',
-            lineDescription: '',
-            lineQuantity: '1',
-            lineUnit: '',
-            lineRate: '0',
-        });
+        setPoForm(emptyOrderForm());
         await loadData();
-        setSelectedPoId(created.id);
+        setSelectedPoId(created.data.id);
     };
+    const updateOrderLine = (index: number, patch: Partial<typeof emptyOrderLine>) => setPoForm((prev) => ({ ...prev, lines: prev.lines.map((line, at) => (at === index ? { ...line, ...patch } : line)) }));
 
     const handlePoStatusChange = async (status: 'approved' | 'closed') => {
         if (!selectedPo) return;
@@ -1205,10 +1184,10 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
     const handleCancelPo = async () => {
         if (!selectedPo) return;
         setPoSaving(true);
-        const updated = await cancelPurchaseOrder(selectedPo.id);
+        const updated = await cancelPurchaseOrderResult(selectedPo.id);
         setPoSaving(false);
-        if (!updated) {
-            push('error', 'Could not cancel this purchase order right now. Please try again.');
+        if (!updated.ok) {
+            push('error', updated.error);
             return;
         }
         push('success', 'Purchase order cancelled successfully.');
@@ -1244,7 +1223,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
         }
 
         setSaving(true);
-        const result = await createMaterialReceipt({
+        const result = await createMaterialReceiptResult({
             projectId,
             purchaseOrderId: selectedPo.id,
             receiptNumber: form.receiptNumber.trim() || `MR-${Date.now()}`,
@@ -1256,8 +1235,8 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
         });
         setSaving(false);
 
-        if (!result) {
-            push('error', 'Could not record the delivery right now. Please try again.');
+        if (!result.ok) {
+            push('error', result.error);
             return;
         }
 
@@ -1278,6 +1257,18 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
 
         push('success', 'Delivery record deleted successfully.');
         await loadData();
+    };
+
+    const orderBills = selectedPo ? bills.filter((bill) => bill.purchaseOrderId === selectedPo.id) : [];
+    const billed = orderBills.reduce((sum, bill) => sum + bill.billAmount, 0);
+    const toBill = Math.max(0, Math.round(((selectedPo?.totalAmount ?? 0) - billed) * 100) / 100);
+    const hasDelivery = selectedPoReceipts.some((receipt) => receipt.status === 'accepted');
+    const canReceive = selectedPo?.status === 'approved';
+    const enterSupplierBill = () => {
+        if (!selectedPo) return;
+        navigate(`/expenses?workflow=supplier&projectId=${projectId}`, {
+            state: { newBill: { supplierPartyId: selectedPo.supplierPartyId, supplierName: selectedPo.supplierName ?? '', purchaseOrderId: selectedPo.id, billAmount: String(toBill), description: `${selectedPo.poNumber}: ${selectedPo.lineItems.map((line) => line.description).join(', ')}` } },
+        });
     };
 
     if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading purchase orders and deliveries...</div>;
@@ -1304,7 +1295,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
 
             {purchaseOrders.length === 0 ? (
                 <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">
-                    No purchase orders are available for this project yet. Create your first purchase order to start delivery tracking.
+                    No purchase orders yet. Add one when you order material, then record the delivery here when it comes.
                 </div>
             ) : null}
 
@@ -1342,7 +1333,9 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                                 {poSaving ? 'Saving...' : 'Mark Completed'}
                             </AppButton>
                         ) : null}
-                        {selectedPo.status !== 'cancelled' && selectedPo.status !== 'closed' ? (
+                        {hasDelivery && toBill > 0 ? <AppButton onClick={enterSupplierBill}>Enter supplier bill</AppButton> : null}
+                        {billed > 0 ? <p className="self-center text-sm text-[var(--text-secondary)]">Supplier bills entered: {formatINR(billed)} of {formatINR(selectedPo.totalAmount)}</p> : null}
+                        {selectedPo.status !== 'cancelled' && selectedPo.status !== 'closed' && !hasDelivery ? (
                             <AppButton variant="danger" disabled={poSaving} onClick={() => void handleCancelPo()}>
                                 {poSaving ? 'Saving...' : 'Cancel Purchase Order'}
                             </AppButton>
@@ -1351,7 +1344,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                 </div>
             )}
 
-            {selectedPo && (
+            {selectedPo && canReceive && (
                 <form onSubmit={handleCreateReceipt} className="space-y-4 rounded-xl border border-[var(--border)] bg-white p-4">
                     <div className="grid gap-3 md:grid-cols-3">
                         <Field label="Delivery record number" required>
@@ -1366,7 +1359,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                     </div>
 
                     <Field label="Notes">
-                        <textarea className={`${inputClass} min-h-[90px]`} value={form.notes} onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))} />
+                        <input className={inputClass} value={form.notes} onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))} />
                     </Field>
 
                     {selectedPo && (
@@ -1406,8 +1399,8 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                     )}
 
                     <div className="flex justify-end gap-2 pt-1">
-                        <AppButton type="submit" disabled={saving || selectedPo?.status === 'cancelled'}>
-                            {saving ? 'Saving...' : selectedPo?.status === 'cancelled' ? 'Purchase Order Cancelled' : 'Record delivery'}
+                        <AppButton type="submit" disabled={saving}>
+                            {saving ? 'Saving...' : 'Record delivery'}
                         </AppButton>
                     </div>
                 </form>
@@ -1458,7 +1451,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                                 </select>
                             </Field>
                             <Field label="Purchase order no.">
-                                <input className={inputClass} value={poForm.poNumber} onChange={(event) => setPoForm((prev) => ({ ...prev, poNumber: event.target.value }))} />
+                                <input className={inputClass} placeholder="Made automatically" value={poForm.poNumber} onChange={(event) => setPoForm((prev) => ({ ...prev, poNumber: event.target.value }))} />
                             </Field>
                             <Field label="Order date">
                                 <input type="date" className={inputClass} value={poForm.orderDate} onChange={(event) => setPoForm((prev) => ({ ...prev, orderDate: event.target.value }))} />
@@ -1467,7 +1460,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                                 <input type="date" className={inputClass} value={poForm.expectedDeliveryDate} onChange={(event) => setPoForm((prev) => ({ ...prev, expectedDeliveryDate: event.target.value }))} />
                             </Field>
                             <Field label="Tax (GST) amount">
-                                <input type="number" min="0" step="0.01" className={inputClass} value={poForm.taxAmount} onChange={(event) => setPoForm((prev) => ({ ...prev, taxAmount: event.target.value }))} />
+                                <input type="number" min="0" step="0.01" className={inputClass} placeholder="0" value={poForm.taxAmount} onChange={(event) => setPoForm((prev) => ({ ...prev, taxAmount: event.target.value }))} />
                             </Field>
                             <Field label="Notes">
                                 <input className={inputClass} value={poForm.notes} onChange={(event) => setPoForm((prev) => ({ ...prev, notes: event.target.value }))} />
@@ -1475,26 +1468,37 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                         </div>
 
                         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <p className="mb-3 text-sm font-semibold text-[var(--text)]">Item ordered</p>
-                            <div className="grid gap-3 md:grid-cols-4">
-                                <Field label="Description" required>
-                                    <input className={inputClass} value={poForm.lineDescription} onChange={(event) => setPoForm((prev) => ({ ...prev, lineDescription: event.target.value }))} />
-                                </Field>
-                                <Field label="Quantity" required>
-                                    <input type="number" min="0.01" step="0.01" className={inputClass} value={poForm.lineQuantity} onChange={(event) => setPoForm((prev) => ({ ...prev, lineQuantity: event.target.value }))} />
-                                </Field>
-                                <Field label="Unit">
-                                    <input className={inputClass} value={poForm.lineUnit} onChange={(event) => setPoForm((prev) => ({ ...prev, lineUnit: event.target.value }))} />
-                                </Field>
-                                <Field label="Rate per unit" required>
-                                    <input type="number" min="0" step="0.01" className={inputClass} value={poForm.lineRate} onChange={(event) => setPoForm((prev) => ({ ...prev, lineRate: event.target.value }))} />
-                                </Field>
+                            <p className="mb-3 text-sm font-semibold text-[var(--text)]">Items ordered</p>
+                            <div className="space-y-3">
+                                {poForm.lines.map((line, index) => (
+                                    <div key={index} className="grid items-end gap-3 md:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_auto]">
+                                        <Field label="Item" required>
+                                            <input className={inputClass} placeholder="e.g. Cement" value={line.description} onChange={(event) => updateOrderLine(index, { description: event.target.value })} />
+                                        </Field>
+                                        <Field label="Quantity" required>
+                                            <input type="number" min="0.01" step="0.01" className={inputClass} value={line.quantity} onChange={(event) => updateOrderLine(index, { quantity: event.target.value })} />
+                                        </Field>
+                                        <Field label="Unit">
+                                            <input className={inputClass} placeholder="e.g. bag" value={line.unit} onChange={(event) => updateOrderLine(index, { unit: event.target.value })} />
+                                        </Field>
+                                        <Field label="Rate (₹)" required>
+                                            <input type="number" min="0" step="0.01" className={inputClass} value={line.rate} onChange={(event) => updateOrderLine(index, { rate: event.target.value })} />
+                                        </Field>
+                                        {poForm.lines.length > 1 ? (
+                                            <AppButton type="button" variant="danger" aria-label={`Remove item ${index + 1}`} className={tableDeleteButtonClass} onClick={() => setPoForm((prev) => ({ ...prev, lines: prev.lines.filter((_, at) => at !== index) }))}><Trash2 className="h-4 w-4" /></AppButton>
+                                        ) : null}
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                                <AppButton type="button" variant="secondary" onClick={() => setPoForm((prev) => ({ ...prev, lines: [...prev.lines, { ...emptyOrderLine }] }))}><Plus className="h-4 w-4" /> Add item</AppButton>
+                                <p className="text-sm text-[var(--text-secondary)]">Total with tax: <span className="font-semibold tabular-nums text-[var(--text)]">{formatINR(orderLinesTotal(poForm.lines) + Number(poForm.taxAmount || 0))}</span></p>
                             </div>
                         </div>
 
                         <div className="flex justify-end gap-2 pt-1">
                             <AppButton variant="secondary" onClick={() => setPoModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={poSaving}>{poSaving ? 'Saving...' : 'Create Purchase Order'}</AppButton>
+                            <AppButton type="submit" disabled={poSaving}>{poSaving ? 'Saving...' : 'Save purchase order'}</AppButton>
                         </div>
                     </form>
                 </Modal>

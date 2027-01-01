@@ -92,7 +92,8 @@ export function registerAccessRoutes(app: FastifyInstance) {
 
         try {
             const access = await createProjectClientAccessForProject(payload.projectId, membership.companyId, payload, membership.userId);
-            return reply.status(201).send({ access });
+            const { invitation, ...row } = access as typeof access & { invitation?: { token: string; expiresAt: string } };
+            return reply.status(201).send({ access: row, ...(invitation ? { invitation } : {}) });
         } catch (err: any) {
             app.log.error(err, 'Failed to create project client access');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;

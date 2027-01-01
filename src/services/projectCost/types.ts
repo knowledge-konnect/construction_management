@@ -14,6 +14,7 @@ export interface ProjectExpenseRecord {
     category: string;
     description: string;
     supplierPartyId?: string | null;
+    purchaseOrderId?: string | null;
     supplierName?: string | null;
     supplierBillNumber?: string | null;
     billDate?: string | null;

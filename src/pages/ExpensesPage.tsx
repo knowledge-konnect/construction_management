@@ -21,7 +21,7 @@ import {
 } from '@/services/projectCost.service';
 import { CreditCard, Eye, Pencil, Plus, ReceiptText, Trash2, TrendingUp, WalletCards, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 
 function formatCurrency(value: number) {
     return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(value ?? 0));
@@ -58,6 +58,10 @@ export default function ExpensesPage() {
     const [expenses, setExpenses] = useState<ProjectExpenseRecord[]>([]);
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
     const [loading, setLoading] = useState(true);
+    const location = useLocation();
+    // A bill started from a purchase order. Kept here because the address updates below drop the navigation state.
+    const [startingBill, setStartingBill] = useState(() => (location.state as { newBill?: Pick<typeof emptyForm, 'supplierPartyId' | 'supplierName' | 'billAmount' | 'description'> & { purchaseOrderId: string } } | null)?.newBill ?? null);
+    const [purchaseOrderId, setPurchaseOrderId] = useState<string | null>(null); // the order the new bill is for
     const [modalOpen, setModalOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -206,6 +210,7 @@ export default function ExpensesPage() {
 
     const openCreateModal = () => {
         setEditingId(null);
+        setPurchaseOrderId(null);
         setSelectedSupplierContactId('');
         setForm({
             ...emptyForm,
@@ -218,6 +223,16 @@ export default function ExpensesPage() {
         setStatusAtModalOpen('unpaid');
         setModalOpen(true);
     };
+
+    useEffect(() => {
+        if (!startingBill || loading) return;
+        setStartingBill(null);
+        openCreateModal();
+        setSelectedSupplierContactId(startingBill.supplierPartyId);
+        const { purchaseOrderId: orderId, ...bill } = startingBill;
+        setPurchaseOrderId(orderId);
+        setForm((prev) => ({ ...prev, ...bill, expenseType: 'supplier_bill', category: 'Materials', status: 'unpaid' }));
+    }, [startingBill, loading]);
 
     const openEditModal = (expense: ProjectExpenseRecord) => {
         setEditingId(expense.id);
@@ -295,7 +310,7 @@ export default function ExpensesPage() {
         try {
             const result = editingId
                 ? await updateProjectExpenseResult(editingId, payload)
-                : await createProjectExpenseResult(payload);
+                : await createProjectExpenseResult({ ...payload, purchaseOrderId: isSupplierExpense ? purchaseOrderId : null });
 
             if (!result.ok) {
                 push('error', result.error || (isSupplierExpense

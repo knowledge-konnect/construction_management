@@ -1,5 +1,5 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { AppButton, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
+import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import { Field, Select, TextInput } from '@/components/ui/Form';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
@@ -8,6 +8,7 @@ import { listProjects, type ProjectRecord } from '@/services/project.service';
 import {
     createProjectClientAccessResult,
     createProjectInvestorResult,
+    inviteProjectInvestor,
     deleteProjectInvestorResult,
     listProjectClientAccess,
     listProjectInvestors,
@@ -15,6 +16,7 @@ import {
     type ProjectClientAccessRecord,
     type ProjectInvestorRecord,
 } from '@/services/projectCost.service';
+import { formatDate } from '@/lib/utils';
 import { ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -37,6 +39,7 @@ export default function AccessManagementPage() {
     const [selectedPartyId, setSelectedPartyId] = useState('');
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
+    const [invite, setInvite] = useState<{ name: string; email: string; mobile: string; url: string; expiresAt: string; what: string } | null>(null);
     const [saving, setSaving] = useState(false);
     const [loadingProjects, setLoadingProjects] = useState(true);
     const [loadingAccess, setLoadingAccess] = useState(false);
@@ -119,6 +122,17 @@ export default function AccessManagementPage() {
         setEmail(target?.email ?? '');
     };
 
+    const showInvite = (link: { token: string; expiresAt: string }, what: string) => {
+        const contact = availableContacts.find((party) => party.id === selectedPartyId);
+        setInvite({ name: name.trim(), email: email.trim(), mobile: (contact?.mobile ?? '').replace(/\D/g, ''), url: `${window.location.origin}/invite/${link.token}`, expiresAt: link.expiresAt, what });
+    };
+    const inviteMessage = invite
+        ? [`Hello ${invite.name},`, `${company?.settings?.companyName || 'We'} invited you to ${invite.what} in BuilderDocs.`, `Open this link: ${invite.url}`, `Create an account with this email: ${invite.email}`, `The link works once, until ${formatDate(invite.expiresAt)}.`].join('\n')
+        : '';
+    const copyInvite = () => {
+        void (navigator.clipboard?.writeText(inviteMessage) ?? Promise.reject(new Error('no clipboard'))).then(() => push('success', 'Message copied.'), () => push('error', 'Could not copy. Select the link and copy it.'));
+    };
+
     const handleCreateAccess = async (event: React.FormEvent) => {
         event.preventDefault();
         if (!selectedProjectId) {
@@ -143,15 +157,12 @@ export default function AccessManagementPage() {
             setSaving(false);
 
             if (!created.ok) {
-                if (created.status === 404) {
-                    push('error', 'No user account exists for that customer. Invite or create the account first, then grant project access.');
-                } else {
-                    push('error', created.error || 'Could not grant customer access right now. Please try again.');
-                }
+                push('error', created.error || 'Could not grant customer access right now. Please try again.');
                 return;
             }
 
-            push('success', 'Customer access granted successfully. The customer can now view shared project updates.');
+            if (created.data.invitation) showInvite(created.data.invitation, 'see your project');
+            else push('success', 'Customer access given. The customer can now see this project.');
             setSelectedPartyId('');
             setName('');
             setEmail('');
@@ -182,15 +193,13 @@ export default function AccessManagementPage() {
         setSaving(false);
 
         if (!created.ok) {
-            if (created.status === 404) {
-                push('error', 'No user account exists for that investor. Invite or create the account first, then grant project access.');
-            } else {
-                push('error', created.error || 'Could not grant investor access right now. Please try again.');
-            }
+            push('error', created.error || 'Could not grant investor access right now. Please try again.');
             return;
         }
 
-        push('success', 'Investor access granted successfully. The investor can now view shared project updates.');
+        const invited = await inviteProjectInvestor(created.data.id);
+        if (invited.ok) showInvite(invited.data, 'follow your investment');
+        else push('error', invited.error);
         setSelectedPartyId('');
         setCanViewFinancials(false);
         setCanViewClientReceipts(false);
@@ -231,6 +240,18 @@ export default function AccessManagementPage() {
 
     return (
         <div className="space-y-6">
+            {invite && (
+                <Modal eyebrow="Portal access" title={`Send this link to ${invite.name}`} onClose={() => setInvite(null)} size="lg">
+                    <div className="space-y-3 text-sm text-[var(--text-secondary)]">
+                        <p>It works once, only for <span className="font-medium text-[var(--text)]">{invite.email}</span>, until {formatDate(invite.expiresAt)}. It is shown only now. If it is lost, invite the person again.</p>
+                        <TextInput readOnly aria-label="Invitation link" value={invite.url} onFocus={(event) => event.currentTarget.select()} />
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <AppButton variant="secondary" onClick={copyInvite}>Copy message</AppButton>
+                            <AppButton variant="primary" onClick={() => window.open(`https://wa.me/${invite.mobile.length === 10 ? `91${invite.mobile}` : invite.mobile}?text=${encodeURIComponent(inviteMessage)}`, '_blank', 'noopener,noreferrer')}>Send on WhatsApp</AppButton>
+                        </div>
+                    </div>
+                </Modal>
+            )}
             <PageHeader
                 eyebrow="Security"
                 title="Portal Access"
@@ -312,13 +333,13 @@ export default function AccessManagementPage() {
                                 </div>
                             )}
 
-                            <div className="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-fg)]">
-                                The person must already have an application account with the same email. If not, create or invite them first.
-                            </div>
+                            <p className="text-sm text-[var(--text-secondary)]">
+                                You get a link to send on WhatsApp. The {accessType} opens it, creates an account with this email, and sees only this project.
+                            </p>
 
                             <div className="flex justify-end">
                                 <AppButton type="submit" disabled={saving || !selectedProjectId || !selectedPartyId || !canManage}>
-                                    {saving ? 'Saving...' : `Grant ${accessType} access`}
+                                    {saving ? 'Saving...' : `Invite ${accessType}`}
                                 </AppButton>
                             </div>
                         </form>

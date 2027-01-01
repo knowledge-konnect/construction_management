@@ -5,8 +5,8 @@ import { Field, Select, TextInput } from '@/components/ui/Form';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
-import { addTeamMember, listTeamMembers, updateTeamMember, type TeamMember } from '@/services/team.service';
-import { Plus, User, UserCheck, UserX } from 'lucide-react';
+import { addTeamMember, listTeamMembers, setTeamMemberPassword, updateTeamMember, type TeamMember } from '@/services/team.service';
+import { KeyRound, Plus, User, UserCheck, UserX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 const TEAM_TABLE_PAGE_SIZE = 10;
@@ -35,6 +35,8 @@ export default function TeamPage() {
   const [role, setRole] = useState<'admin' | 'staff'>('staff');
   const [pendingDeactivate, setPendingDeactivate] = useState<TeamMember | null>(null);
   const [pendingRole, setPendingRole] = useState<{ member: TeamMember; role: 'admin' | 'staff' } | null>(null);
+  const [passwordFor, setPasswordFor] = useState<TeamMember | null>(null);
+  const [newPassword, setNewPassword] = useState('');
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
@@ -135,6 +137,21 @@ export default function TeamPage() {
     void refresh();
   };
 
+  const handleSetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!company || !passwordFor) return;
+    setIsSubmitting(true);
+    const result = await setTeamMemberPassword(company.companyId, passwordFor.userId, newPassword);
+    setIsSubmitting(false);
+    if (!result.ok) {
+      push('error', result.error || 'Could not set the new password.');
+      return;
+    }
+    push('success', 'New password saved. Tell it to them; they choose their own when they sign in.');
+    setPasswordFor(null);
+    setNewPassword('');
+  };
+
   const columns: Column<TeamMember>[] = [
     {
       key: 'name',
@@ -184,6 +201,7 @@ export default function TeamPage() {
             cell: (m: TeamMember) =>
               canManageMember(m) ? (
                 <RowActions>
+                  {m.isActive ? <RowActionButton label="Set new password" icon={<KeyRound className="h-4 w-4" />} onClick={() => setPasswordFor(m)} /> : null}
                   <RowActionButton
                     label={m.isActive ? 'Deactivate member' : 'Reactivate member'}
                     tone={m.isActive ? 'danger' : 'default'}
@@ -240,6 +258,21 @@ export default function TeamPage() {
               <AppButton type="submit" disabled={isSubmitting}>
                 {isSubmitting ? 'Adding…' : 'Add team member'}
               </AppButton>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {passwordFor && (
+        <Modal eyebrow="Team" title={`New password for ${passwordFor.fullName || passwordFor.email}`} onClose={() => { setPasswordFor(null); setNewPassword(''); }} size="md">
+          <form onSubmit={handleSetPassword} className="space-y-4">
+            <p className="text-sm text-[var(--text-secondary)]">Use this when they forgot their password. They are signed out everywhere, and choose their own password when they sign in with this one.</p>
+            <Field label="New password" required>
+              <TextInput value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} autoComplete="off" required />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <AppButton type="button" variant="secondary" onClick={() => { setPasswordFor(null); setNewPassword(''); }}>Cancel</AppButton>
+              <AppButton type="submit" disabled={isSubmitting}>{isSubmitting ? 'Saving…' : 'Save password'}</AppButton>
             </div>
           </form>
         </Modal>

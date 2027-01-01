@@ -36,8 +36,8 @@ export async function createProjectClientAccessResult(input: {
     email: string;
     invitationStatus?: 'pending' | 'accepted' | 'revoked' | 'expired';
     invitationExpiresAt?: string | null;
-}): Promise<ServiceResult<ProjectClientAccessRecord>> {
-    const base = toServiceResult(await apiPost<{ access?: any }>('/api/project-client-access', {
+}): Promise<ServiceResult<ProjectClientAccessRecord & { invitation?: { token: string; expiresAt: string } }>> {
+    const base = toServiceResult(await apiPost<{ access?: any; invitation?: { token: string; expiresAt: string } }>('/api/project-client-access', {
         access: input,
     }));
     if (!base.ok || !base.data?.access) {
@@ -48,7 +48,7 @@ export async function createProjectClientAccessResult(input: {
             status: base.status,
         };
     }
-    return { ok: true, data: mapClientAccessRow(base.data.access), status: base.status };
+    return { ok: true, data: { ...mapClientAccessRow(base.data.access), invitation: base.data.invitation }, status: base.status };
 }
 export async function revokeProjectClientAccess(id: string): Promise<boolean> {
     const result = await revokeProjectClientAccessResult(id);

@@ -144,10 +144,10 @@ export async function revokeProjectInvestorAccess(id: string): Promise<ServiceRe
     const result = toServiceResult(await apiPost<{ investor: unknown }>(`/api/project-investors/${encodeURIComponent(id)}/revoke-access`, {}));
     return result.ok ? { ok: true, data: true, status: result.status } : result;
 }
-export type InvestorInvitationPreview = { projectName: string; maskedEmail: string; expiresAt: string };
+export type InvestorInvitationPreview = { kind?: 'client' | 'investor'; projectName: string; maskedEmail: string; expiresAt: string };
 export async function getInvestorInvitationPreview(token: string): Promise<ServiceResult<InvestorInvitationPreview>> {
     return toServiceResult(await apiGet<InvestorInvitationPreview>(`/api/invitations/${encodeURIComponent(token)}`));
 }
-export async function acceptInvestorInvitation(token: string): Promise<ServiceResult<{ projectId: string }>> {
-    return toServiceResult(await apiPost<{ projectId: string }>(`/api/invitations/${encodeURIComponent(token)}/accept`, {}));
+export async function acceptInvestorInvitation(token: string): Promise<ServiceResult<{ kind?: 'client' | 'investor'; projectId: string }>> {
+    return toServiceResult(await apiPost<{ kind?: 'client' | 'investor'; projectId: string }>(`/api/invitations/${encodeURIComponent(token)}/accept`, {}));
 }

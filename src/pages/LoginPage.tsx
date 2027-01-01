@@ -7,7 +7,7 @@ import { getSafeRedirectPath } from '@/lib/utils';
 import type { AuthUser } from '@/services/auth.service';
 import { Mail, UserRound } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 // Only the email address is remembered, and only if the person ticks the box. Never the password.
 const REMEMBERED_EMAIL_KEY = 'builderdocs-remembered-email';
@@ -258,6 +258,7 @@ export default function LoginPage() {
                     {isRegister ? (
                         <PasswordStrengthMeter password={password} />
                     ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[var(--text)]">
                             <input
                                 type="checkbox"
@@ -267,6 +268,8 @@ export default function LoginPage() {
                             />
                             Remember my email on this device
                         </label>
+                        <Link to="/forgot-password" state={{ email: email.trim() }} className={`rounded text-sm font-semibold text-[var(--primary-fg)] hover:text-[var(--primary)] ${authFocusOutline}`}>Forgot password?</Link>
+                        </div>
                     )}
 
                     <AppButton

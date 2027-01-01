@@ -1,3 +1,4 @@
+import { getClientPortalMoney, type ClientPortalMoney } from '../projects/clientPortalMoney.js';
 import type { FastifyInstance } from 'fastify';
 import { findUserById, supabaseAdmin } from '../auth.js';
 import {
@@ -314,7 +315,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 .then((r) => r.data ?? []),
             supabaseAdmin
                 .from('project_receipts')
-                .select('id, project_id, amount, received_date, reference_number, voided_at')
+                .select('id, project_id, customer_id, amount, received_date, reference_number, voided_at')
                 .in('project_id', projectIdList)
                 .then((r) => r.data ?? []),
         ]);
@@ -377,6 +378,13 @@ export function registerProjectRoutes(app: FastifyInstance) {
             contribByInvestorId.set(c.project_investor_id, arr);
         }
 
+        const clientMoney = new Map<string, ClientPortalMoney>();
+        if (user.role === 'client') {
+            const own = projectRows.filter((project: any) => clientProjectIds.has(project.id));
+            const money = await Promise.all(own.map((project: any) => getClientPortalMoney(project, receiptsByProject.get(project.id) ?? [], userEmail)));
+            own.forEach((project: any, index: number) => clientMoney.set(project.id, money[index]));
+        }
+
         const projects = projectRows
             .filter((project: any) => {
                 if (!allowedProjectIds.has(project.id)) return false;
@@ -388,12 +396,12 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 const stages = stagesByProject.get(project.id) ?? [];
                 const updates = updatesByProject.get(project.id) ?? [];
                 const attachments = attachmentsByProject.get(project.id) ?? [];
-                const receipts = receiptsByProject.get(project.id) ?? [];
+                const money = clientMoney.get(project.id);
+                const receipts = money?.receipts ?? [];
 
                 const amountPaidByClient = receipts
-                    .filter((row: any) => !row?.voided_at)
                     .reduce((sum: number, row: any) => sum + Number(row?.amount ?? 0), 0);
-                const contractValue = Number(project.contract_amount ?? 0);
+                const contractValue = money?.contractValue ?? 0;
                 const outstandingAmount = Math.max(0, contractValue - amountPaidByClient);
 
                 let myInvestment = 0;
@@ -433,10 +441,9 @@ export function registerProjectRoutes(app: FastifyInstance) {
                     totalContractValue: user.role === 'client' ? contractValue : null,
                     amountPaidByClient: user.role === 'client' ? amountPaidByClient : null,
                     outstandingAmount: user.role === 'client' ? outstandingAmount : null,
-                    nextPaymentDueDate: null,
+                    nextPaymentDueDate: money?.nextPaymentDueDate ?? null,
                     paymentHistory: user.role === 'client'
                         ? receipts
-                            .filter((row: any) => !row?.voided_at)
                             .map((row: any) => ({
                                 id: String(row.id),
                                 date: row.received_date ?? null,

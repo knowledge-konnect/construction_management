@@ -37,9 +37,9 @@ export default function InvestorInvitePage() {
         setAccepting(false);
         return;
       }
-      // The account may have just become an investor, so reload it before opening the investor portal.
+      // The account may have just become a customer or investor, so reload it before opening the portal.
       await refreshUser();
-      navigate('/investor-dashboard', { replace: true });
+      navigate(result.data.kind === 'client' ? '/client-dashboard' : '/investor-dashboard', { replace: true });
     });
   }, [preview, user, authLoading, token, refreshUser, navigate]);
 
@@ -54,7 +54,7 @@ export default function InvestorInvitePage() {
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-6">
       <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-white p-6 shadow-sm">
         <BrandLogo />
-        <h1 className="mt-6 text-xl font-semibold text-[var(--text)]">Investor invitation</h1>
+        <h1 className="mt-6 text-xl font-semibold text-[var(--text)]">{preview?.kind === 'client' ? 'Your project' : preview ? 'Investor invitation' : 'Invitation'}</h1>
         {loading || authLoading ? (
           <p className="mt-3 text-sm text-[var(--text-muted)]">Checking your invitation...</p>
         ) : !preview ? (
@@ -62,7 +62,7 @@ export default function InvestorInvitePage() {
         ) : (
           <>
             <p className="mt-3 text-sm text-[var(--text-secondary)]">
-              You have been invited to follow <span className="font-medium text-[var(--text)]">{preview.projectName}</span> as an investor.
+              You have been invited to follow <span className="font-medium text-[var(--text)]">{preview.projectName}</span>{preview.kind === 'client' ? '. You can see the work progress, updates and your payments.' : ' as an investor.'}
             </p>
             <p className="mt-2 text-sm text-[var(--text-secondary)]">
               Sign up or sign in with the email this invitation was sent to: <span className="font-medium text-[var(--text)]">{preview.maskedEmail}</span>

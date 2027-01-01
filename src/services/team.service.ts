@@ -59,3 +59,9 @@ export async function updateTeamMember(
   }
   return { ok: true };
 }
+
+/** A new password for a teammate who forgot theirs. They choose their own at the next login. */
+export async function setTeamMemberPassword(companyId: string, userId: string, password: string): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await apiPost<{ ok: boolean }>(`/api/company/${companyId}/users/${userId}/password`, { password });
+  return error ? { ok: false, error } : { ok: true };
+}

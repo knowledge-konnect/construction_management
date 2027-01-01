@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../auth.js';
 import { assertCustomerMatchesProject } from '../customerProjectMatch.js';
+import { newClientInvitation } from './clientInvitations.js';
 import { ensureExternalUserAccount } from './shared.js';
 
 // Never return invitation_token_hash to a browser.
@@ -28,6 +29,10 @@ export async function listProjectClientAccessForProject(projectId: string, compa
     if (error) throw error;
     return (data ?? []).map(withoutTokenHash);
 }
+/**
+ * Gives a customer access to a project. An email that already has a customer account gets access at once. Any other email
+ * gets an invitation link, returned once as `invitation`: the customer signs up through it. A pending row is re-invited.
+ */
 export async function createProjectClientAccessForProject(projectId: string, companyId: string, payload: any, userId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
         .from('projects')
@@ -100,7 +105,10 @@ export async function createProjectClientAccessForProject(projectId: string, com
     }
     if (projectMatchError) throw projectMatchError;
 
-    const existingUser = await ensureExternalUserAccount(email, 'client');
+    const existingUser = await ensureExternalUserAccount(email, 'client').catch((err: any) => {
+        if (err?.statusCode === 409) return null;
+        throw err;
+    });
 
     const { data: existingAccess, error: lookupError } = await supabaseAdmin
         .from('project_client_access')
@@ -110,8 +118,18 @@ export async function createProjectClientAccessForProject(projectId: string, com
         .maybeSingle();
 
     if (lookupError) throw lookupError;
-    if (existingAccess) {
-        if (existingAccess.invitation_status === 'revoked' || existingAccess.invitation_status === 'expired') {
+    if (!existingUser && existingAccess?.invitation_status !== 'accepted') {
+        const { invitation, columns } = newClientInvitation(userId);
+        // user_id is kept on a revoked row (audit); access stays blocked until the invitation is accepted.
+        const query = existingAccess
+            ? supabaseAdmin.from('project_client_access').update(columns).eq('id', existingAccess.id)
+            : supabaseAdmin.from('project_client_access').insert({ project_id: projectId, email, ...columns });
+        const { data: invited, error: inviteError } = await query.select('*').single();
+        if (inviteError) throw inviteError;
+        return { ...withoutTokenHash(invited), invitation };
+    }
+    if (existingAccess && existingUser) {
+        if (existingAccess.invitation_status === 'pending' || existingAccess.invitation_status === 'revoked' || existingAccess.invitation_status === 'expired') {
             const { data: updated, error: updateError } = await supabaseAdmin
                 .from('project_client_access')
                 .update({
@@ -132,7 +150,8 @@ export async function createProjectClientAccessForProject(projectId: string, com
             if (updateError) throw updateError;
             return withoutTokenHash(updated);
         }
-
+    }
+    if (existingAccess || !existingUser) {
         const error: any = new Error('This client already has access to this project.');
         error.statusCode = 409;
         throw error;
@@ -142,8 +161,6 @@ export async function createProjectClientAccessForProject(projectId: string, com
         project_id: projectId,
         email,
         user_id: existingUser.id,
-        invitation_token_hash: payload?.invitationTokenHash ?? null,
-        invitation_expires_at: payload?.invitationExpiresAt ?? null,
         invitation_status: 'accepted',
         invited_by: userId,
         accepted_at: new Date().toISOString(),
@@ -183,6 +200,8 @@ export async function revokeProjectClientAccessRow(id: string, companyId: string
         .from('project_client_access')
         .update({
             invitation_status: 'revoked',
+            invitation_token_hash: null,
+            invitation_expires_at: null,
             revoked_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
         })

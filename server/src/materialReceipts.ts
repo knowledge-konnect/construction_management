@@ -93,6 +93,12 @@ async function getPurchaseOrderForProject(projectId: string, companyId: string, 
         throw err;
     }
 
+    if (data.status === 'draft') {
+        const err: any = new Error('Approve this purchase order before recording a delivery.');
+        err.statusCode = 400;
+        throw err;
+    }
+
     return data;
 }
 
@@ -119,7 +125,7 @@ async function getPreviousLineTotalsByPurchaseOrderLine(purchaseOrderLineIds: st
 
     const { data, error } = await supabaseAdmin
         .from('material_receipt_lines')
-        .select('purchase_order_line_id, accepted_quantity, rejected_quantity, quantity_received, material_receipts!inner(status)')
+        .select('purchase_order_line_id, accepted_quantity, rejected_quantity, quantity_received, material_receipts!material_receipt_lines_material_receipt_id_fkey!inner(status)')
         .eq('material_receipts.status', 'accepted')
         .in('purchase_order_line_id', purchaseOrderLineIds);
 
@@ -387,7 +393,10 @@ export async function createMaterialReceiptForProject(projectId: string, company
         .select('*')
         .single();
 
-    if (receiptError) throw receiptError;
+    if (receiptError) {
+        if ((receiptError as any).code === '23505') throw Object.assign(new Error('This delivery number is already used. Enter a different number.'), { statusCode: 409 });
+        throw receiptError;
+    }
 
     const lineInsertPayload = receiptLines.map((line) => ({
         material_receipt_id: receiptData.id,

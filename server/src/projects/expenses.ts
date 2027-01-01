@@ -223,6 +223,8 @@ export async function createProjectExpenseForProject(projectId: string, companyI
         description: String(payload?.description ?? '').trim() || 'Supplier expense',
         supplier_id: supplierId,
         party_id: supplierPartyId ?? null,
+        // Left out when there is none, so bills also save on a database without migration 0058.
+        ...(payload?.purchaseOrderId && expenseType === 'supplier_bill' ? { purchase_order_id: payload.purchaseOrderId } : {}),
         supplier_name: String(payload?.supplierName ?? supplierParty?.name ?? supplier?.name ?? '').trim() || null,
         supplier_bill_number: payload?.supplierBillNumber ?? null,
         bill_date: payload?.billDate ?? null,

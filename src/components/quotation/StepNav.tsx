@@ -25,7 +25,7 @@ export default function StepNav({ steps = [], current = 0, onStepClick = () => {
         aria-label="Quotation steps"
         className="mb-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-3 shadow-[var(--shadow-card)] sm:px-6"
       >
-        {/* Phones have no room for eight labels, so say where the person is in words. */}
+        {/* Phones have no room for the labels, so say where the person is in words. */}
         <p className="mb-2 px-1 text-sm text-[var(--text-secondary)] sm:hidden">
           Step {current + 1} of {steps.length}:{' '}
           <span className="font-semibold text-[var(--text)]">{steps[current]?.label}</span>

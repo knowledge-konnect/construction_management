@@ -3,7 +3,7 @@ import {
     authorizeCompany,
     COMPANY_MANAGEMENT_ROLES,
 } from '../authz.js';
-import { createOrLinkTeamMember, listTeamMembers, updateTeamMember } from '../team.js';
+import { createOrLinkTeamMember, listTeamMembers, setTeamMemberPassword, updateTeamMember } from '../team.js';
 import { validateAddTeamMemberPayload } from '../validation.js';
 
 export function registerTeamRoutes(app: FastifyInstance) {
@@ -84,6 +84,28 @@ export function registerTeamRoutes(app: FastifyInstance) {
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
             if (statusCode === 400 || statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to update team member.' });
+        }
+    });
+
+    app.post('/api/company/:companyId/users/:userId/password', async (request, reply) => {
+        const { companyId, userId: targetUserId } = request.params as { companyId: string; userId: string };
+        const { password } = (request.body ?? {}) as { password?: unknown };
+        if (typeof password !== 'string' || password.length < 8) {
+            return reply.status(400).send({ error: 'Password must be at least 8 characters.' });
+        }
+        const membership = await authorizeCompany(request, reply, { requestedCompanyId: companyId, allowedRoles: COMPANY_MANAGEMENT_ROLES });
+        if (!membership) return;
+        if (targetUserId === membership.userId) {
+            return reply.status(400).send({ error: 'Change your own password on your profile page.' });
+        }
+        try {
+            await setTeamMemberPassword(membership.companyId, targetUserId, password, membership.role);
+            return reply.send({ ok: true });
+        } catch (err: any) {
+            const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404) return reply.status(statusCode).send({ error: err.message });
+            app.log.error(err, 'Failed to set a team member password');
+            return reply.status(500).send({ error: 'Failed to set the new password.' });
         }
     });
 }

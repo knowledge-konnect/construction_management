@@ -20,20 +20,35 @@ import { downloadQuotationPDF } from '@/lib/pdf';
 import { validateQuotationForGeneration } from '@/lib/quotationValidation';
 import { isQuotationExpired } from '@/lib/quotationStatus';
 import { formatDate, formatTime } from '@/lib/utils';
-import { AlertTriangle, ArrowLeft, ArrowRight, Eye, FileDown, Loader2, Save } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { AlertTriangle, ArrowLeft, ArrowRight, ChevronDown, Eye, FileDown, Loader2, Save } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-const steps: StepDef[] = [
-  { key: 'project', label: 'Project' },
-  { key: 'questionnaire', label: 'Customer Requirements' },
-  { key: 'boq', label: 'BOQ' },
-  { key: 'specs', label: 'Specifications' },
-  { key: 'commercial', label: 'Pricing & Tax' },
-  { key: 'payment', label: 'Payment' },
-  { key: 'terms', label: 'Terms' },
-  { key: 'preview', label: 'Preview' },
+const steps: (StepDef & { sections: string[] })[] = [
+  { key: 'customer', label: 'Customer & project', sections: ['project', 'questionnaire'] },
+  { key: 'price', label: 'Items & price', sections: ['boq', 'commercial'] },
+  { key: 'payment', label: 'Payment & terms', sections: ['payment', 'terms', 'specs'] },
+  { key: 'preview', label: 'Check & PDF', sections: ['preview'] },
 ];
+
+/** The step that holds a section ('boq', 'terms', ...), as named by the validation issues and the summary. */
+const stepOfSection = (section: string) => steps.findIndex((step) => step.sections.includes(section));
+
+/** A part most quotations do not need: closed until the person opens it. */
+function OptionalSection({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
+  return (
+    <details id={id} className="group scroll-mt-20">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[var(--shadow-card)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-5 [&::-webkit-details-marker]:hidden">
+        <span>
+          <span className="block text-sm font-semibold text-[var(--text)]">{title} <span className="font-normal text-[var(--text-secondary)]">(optional)</span></span>
+          <span className="block text-sm text-[var(--text-secondary)]">{hint}</span>
+        </span>
+        <ChevronDown className="h-5 w-5 shrink-0 text-[var(--text-secondary)] transition-transform group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      <div className="mt-4">{children}</div>
+    </details>
+  );
+}
 
 function BuilderInner() {
   const [current, setCurrent] = useState(0);
@@ -72,14 +87,21 @@ function BuilderInner() {
     void saveNow();
   };
 
-  const previousStep = () => setCurrent((step) => Math.max(0, step - 1));
-  const nextStep = () => setCurrent((step) => Math.min(steps.length - 1, step + 1));
+  const openStep = (index: number) => {
+    setCurrent(Math.min(steps.length - 1, Math.max(0, index)));
+    window.scrollTo({ top: 0 });
+  };
+  const previousStep = () => openStep(current - 1);
+  const nextStep = () => openStep(current + 1);
 
   const prevLabel = steps[current - 1]?.label;
   const nextLabel = steps[current + 1]?.label;
-  const goToStep = (key: string) => {
-    const idx = steps.findIndex((step) => step.key === key);
-    if (idx >= 0) setCurrent(idx);
+  const goToStep = (section: string) => {
+    const index = stepOfSection(section);
+    if (index < 0) return;
+    setCurrent(index);
+    // The section exists only after its step is shown.
+    window.setTimeout(() => document.getElementById(`quotation-${section}`)?.scrollIntoView({ block: 'start' }), 0);
   };
 
   const stepActions = () => (
@@ -130,8 +152,7 @@ function BuilderInner() {
     const issues = validateQuotationForGeneration(quotation);
     if (issues.length > 0) {
       setValidationAttempted(true);
-      const firstInvalidStep = steps.findIndex((step) => step.key === issues[0].step);
-      if (firstInvalidStep >= 0) setCurrent(firstInvalidStep);
+      openStep(stepOfSection(issues[0].step));
       return;
     }
     setValidationAttempted(false);
@@ -164,13 +185,25 @@ function BuilderInner() {
 
   const renderStep = () => {
     switch (steps[current].key) {
-      case 'project': return <ProjectStep />;
-      case 'questionnaire': return <QuestionnaireStep />;
-      case 'boq': return <BOQStep />;
-      case 'specs': return <SpecificationsStep />;
-      case 'commercial': return <CommercialStep />;
-      case 'payment': return <PaymentStep />;
-      case 'terms': return <TermsStep />;
+      case 'customer': return (
+        <>
+          <div id="quotation-project" className="scroll-mt-20"><ProjectStep /></div>
+          <OptionalSection id="quotation-questionnaire" title="Customer requirements" hint="Questions about what the customer wants"><QuestionnaireStep /></OptionalSection>
+        </>
+      );
+      case 'price': return (
+        <>
+          <div id="quotation-boq" className="scroll-mt-20"><BOQStep /></div>
+          <div id="quotation-commercial" className="scroll-mt-20"><CommercialStep /></div>
+        </>
+      );
+      case 'payment': return (
+        <>
+          <div id="quotation-payment" className="scroll-mt-20"><PaymentStep /></div>
+          <div id="quotation-terms" className="scroll-mt-20"><TermsStep /></div>
+          <OptionalSection id="quotation-specs" title="Specifications" hint="Materials, and what is included or not included"><SpecificationsStep /></OptionalSection>
+        </>
+      );
       case 'preview': return <PreviewStep />;
       default: return null;
     }
@@ -216,15 +249,14 @@ function BuilderInner() {
               <p className="text-sm font-semibold text-[var(--danger-fg)]">Review these details before generating the PDF</p>
               <ul className="mt-2 space-y-1.5">
                 {validationIssues.map((issue, index) => {
-                  const targetStep = steps.find((step) => step.key === issue.step);
-                  const targetIndex = steps.findIndex((step) => step.key === issue.step);
+                  const targetStep = steps[stepOfSection(issue.step)];
                   return (
                     <li key={`${issue.step}-${index}`} className="flex flex-wrap items-center justify-between gap-2 text-sm text-[var(--text-secondary)]">
                       <span>{issue.message}</span>
                       {targetStep && (
                         <button
                           type="button"
-                          onClick={() => setCurrent(targetIndex)}
+                          onClick={() => goToStep(issue.step)}
                           className="shrink-0 rounded px-1 font-semibold text-[var(--primary)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                         >
                           Review {targetStep.label}
@@ -280,10 +312,10 @@ function BuilderInner() {
       <StepNav
         steps={steps}
         current={current}
-        onStepClick={setCurrent}
+        onStepClick={openStep}
         aside={current < steps.length - 1 ? <QuotationSummary onGoToStep={goToStep} /> : undefined}
       >
-        <fieldset disabled={locked} className="contents">{renderStep()}</fieldset>
+        <fieldset disabled={locked} className="min-w-0 space-y-6">{renderStep()}</fieldset>
       </StepNav>
 
       <div className="sticky bottom-0 z-20 -mx-4 mt-4 border-t border-[var(--border)] bg-[var(--bg)]/95 px-4 py-3 backdrop-blur-sm sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:py-3 lg:backdrop-blur-none">

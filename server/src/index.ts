@@ -25,6 +25,7 @@ import { registerReportRoutes } from './routes/reports.js';
 import { registerSubscriptionRoutes } from './routes/subscription.js';
 import { registerSupplierRoutes } from './routes/suppliers.js';
 import { registerTeamRoutes } from './routes/team.js';
+import { purgeClosedCompanies } from './accountClosing.js';
 
 const app = Fastify({ logger: true, bodyLimit: 10 * 1024 * 1024 }); // 10 MB
 
@@ -128,4 +129,5 @@ app.listen({ port: PORT, host: '0.0.0.0' }, (err, address) => {
         process.exit(1);
     }
     app.log.info(`Server listening at ${address}`);
+    void purgeClosedCompanies(app.log);
 });

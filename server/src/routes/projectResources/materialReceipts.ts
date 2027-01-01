@@ -23,7 +23,7 @@ export function registerMaterialReceiptsRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to list project material receipts');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to load material receipts.' });
@@ -49,7 +49,7 @@ export function registerMaterialReceiptsRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to fetch project material receipt');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 403 || statusCode === 404) {
+            if (statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to load material receipt.' });
@@ -71,7 +71,7 @@ export function registerMaterialReceiptsRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to create project material receipt');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to save material receipt.' });
@@ -88,7 +88,7 @@ export function registerMaterialReceiptsRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to delete project material receipt');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to delete material receipt.' });

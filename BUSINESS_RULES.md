@@ -195,6 +195,8 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - Purchase orders belong to a company/project and reference a supplier party.
 - PO number is unique within a company.
 - PO statuses: `draft`, `approved`, `cancelled`, `closed`.
+- An order made on the website is `approved` at once: only owners and admins can create one. A delivery needs an approved order. An order with an accepted delivery cannot be cancelled; mark it completed.
+- "Enter supplier bill" on a delivered order opens the supplier bill form filled from the order. The bill keeps the order's id (`project_expenses.purchase_order_id`, migration 0058). An order can have several bills; the button stays until they add up to the order's total.
 - PO line quantity/rate/line amount are non-negative; total is subtotal plus tax.
 - Material receipts belong to a PO and supplier party and belong to the same company/project scope.
 - Material receipt status: `draft`, `accepted`, `rejected`.
@@ -211,11 +213,18 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - Contributions are voided with a reason, never deleted. Voided contributions are excluded from every total, report and the investor portal, and cannot be edited.
 - Company-level investor contribution endpoints are restricted to owner/admin.
 
+### Deleting an account
+
+- A person deletes their own account with their password (`DELETE /api/me`, `close_account`). Name, email, phone and password are removed at once; the user id stays, because records name who made them.
+- An owner's company is closed with the account: every member, customer and investor loses access at once. Its data and photos are deleted 30 days later, when the server starts (`purge_closed_company`). Until then `companies.closed_at` can be cleared by hand to bring it back.
+
 ### Client access
 
 - Client access is project-specific and email-based, optionally linked to a user.
 - Invitation status must be `accepted` for client-project access.
 - Pending/revoked/expired invitations do not authorize the client dashboard.
+- Giving access to an email without a customer account creates an invitation link (7 days, one use, only the token hash is stored). The customer signs up through it with exactly that email, and a plain account becomes a `client`. Inviting again replaces the link. An email that already has a customer account gets access at once.
+- On an apartment project a buyer sees only their own bookings, payments and invoice dates in the portal (matched by contact email, then mobile number). On other projects the customer sees the project's contract value and payments.
 
 ## 12. Quotations
 

@@ -32,6 +32,7 @@ export function mapExpenseRow(row: any): ProjectExpenseRecord {
         category: row.category ?? 'General',
         description: row.description ?? 'Supplier expense',
         supplierPartyId: row.party_id ?? null,
+        purchaseOrderId: row.purchase_order_id ?? null,
         supplierName: row.supplier_name ?? null,
         supplierBillNumber: row.supplier_bill_number ?? null,
         billDate: row.bill_date ?? null,
@@ -63,6 +64,7 @@ export async function createProjectExpenseResult(input: {
     category?: string;
     description?: string;
     supplierPartyId?: string | null;
+    purchaseOrderId?: string | null;
     supplierName?: string | null;
     supplierBillNumber?: string | null;
     billDate?: string | null;
@@ -79,6 +81,7 @@ export async function createProjectExpenseResult(input: {
             category: input.category ?? 'General',
             description: input.description ?? 'Supplier expense',
             supplierPartyId: input.supplierPartyId ?? null,
+            purchaseOrderId: input.purchaseOrderId ?? undefined,
             supplierName: input.supplierName ?? null,
             supplierBillNumber: input.supplierBillNumber ?? null,
             billDate: input.billDate ?? null,
@@ -107,6 +110,7 @@ export async function createProjectExpense(input: {
     category?: string;
     description?: string;
     supplierPartyId?: string | null;
+    purchaseOrderId?: string | null;
     supplierName?: string | null;
     supplierBillNumber?: string | null;
     billDate?: string | null;

@@ -1,5 +1,39 @@
 import { apiDelete, apiGet, apiPost } from '@/services/apiClient';
+import { toServiceResult, type ServiceResult } from '@/services/serviceResult';
 import { MaterialReceiptRecord, MaterialReceiptStatus } from './types';
+
+/** The API answers in camelCase; snake_case is read too, so an older server also works. */
+function mapMaterialReceiptRow(row: any): MaterialReceiptRecord {
+    return {
+        id: row.id,
+        companyId: row.companyId ?? row.company_id,
+        projectId: row.projectId ?? row.project_id,
+        purchaseOrderId: row.purchaseOrderId ?? row.purchase_order_id,
+        supplierPartyId: row.supplierPartyId ?? row.supplier_party_id,
+        receiptNumber: row.receiptNumber ?? row.receipt_number ?? '',
+        receiptDate: row.receiptDate ?? row.receipt_date ?? null,
+        deliveryReferenceNumber: row.deliveryReferenceNumber ?? row.delivery_reference_number ?? null,
+        notes: row.notes ?? null,
+        status: row.status ?? 'draft',
+        createdAt: row.createdAt ?? row.created_at ?? undefined,
+        updatedAt: row.updatedAt ?? row.updated_at ?? undefined,
+        lineItems: (row.lineItems ?? row.line_items ?? []).map((line: any) => ({
+            id: line.id,
+            materialReceiptId: line.materialReceiptId ?? line.material_receipt_id ?? row.id,
+            purchaseOrderLineId: line.purchaseOrderLineId ?? line.purchase_order_line_id,
+            purchaseOrderLineDescription: line.purchaseOrderLineDescription ?? line.purchase_order_line_description ?? '',
+            orderedQuantity: Number(line.orderedQuantity ?? line.ordered_quantity ?? 0),
+            previouslyReceivedQuantity: Number(line.previouslyReceivedQuantity ?? line.previously_received_quantity ?? 0),
+            quantityReceived: Number(line.quantityReceived ?? line.quantity_received ?? 0),
+            acceptedQuantity: Number(line.acceptedQuantity ?? line.accepted_quantity ?? 0),
+            rejectedQuantity: Number(line.rejectedQuantity ?? line.rejected_quantity ?? 0),
+            remainingQuantity: Number(line.remainingQuantity ?? line.remaining_quantity ?? 0),
+            notes: line.notes ?? null,
+            createdAt: line.createdAt ?? line.created_at ?? undefined,
+            updatedAt: line.updatedAt ?? line.updated_at ?? undefined,
+        })),
+    };
+}
 
 export async function listMaterialReceipts(projectId: string): Promise<MaterialReceiptRecord[]> {
     const { data, error } = await apiGet<{ materialReceipts?: any[] }>(`/api/project-material-receipts?projectId=${encodeURIComponent(projectId)}`);
@@ -8,37 +42,9 @@ export async function listMaterialReceipts(projectId: string): Promise<MaterialR
         return [];
     }
 
-    return (data.materialReceipts ?? []).map((row: any) => ({
-        id: row.id,
-        companyId: row.company_id,
-        projectId: row.project_id,
-        purchaseOrderId: row.purchase_order_id,
-        supplierPartyId: row.supplier_party_id,
-        receiptNumber: row.receipt_number ?? '',
-        receiptDate: row.receipt_date ?? null,
-        deliveryReferenceNumber: row.delivery_reference_number ?? null,
-        notes: row.notes ?? null,
-        status: row.status ?? 'draft',
-        createdAt: row.created_at ?? undefined,
-        updatedAt: row.updated_at ?? undefined,
-        lineItems: Array.isArray(row.line_items ?? row.lineItems) ? (row.line_items ?? row.lineItems).map((line: any) => ({
-            id: line.id,
-            materialReceiptId: line.material_receipt_id ?? row.id,
-            purchaseOrderLineId: line.purchase_order_line_id,
-            purchaseOrderLineDescription: line.purchase_order_line_description ?? line.description ?? '',
-            orderedQuantity: Number(line.ordered_quantity ?? 0),
-            previouslyReceivedQuantity: Number(line.previously_received_quantity ?? 0),
-            quantityReceived: Number(line.quantity_received ?? 0),
-            acceptedQuantity: Number(line.accepted_quantity ?? 0),
-            rejectedQuantity: Number(line.rejected_quantity ?? 0),
-            remainingQuantity: Number(line.remaining_quantity ?? 0),
-            notes: line.notes ?? null,
-            createdAt: line.created_at ?? undefined,
-            updatedAt: line.updated_at ?? undefined,
-        })) : [],
-    }));
+    return data.materialReceipts.map(mapMaterialReceiptRow);
 }
-export async function createMaterialReceipt(input: {
+export async function createMaterialReceiptResult(input: {
     projectId: string;
     purchaseOrderId: string;
     receiptNumber?: string;
@@ -52,8 +58,8 @@ export async function createMaterialReceipt(input: {
         rejectedQuantity?: number;
         notes?: string | null;
     }>;
-}): Promise<MaterialReceiptRecord | null> {
-    const { data, error } = await apiPost<{ materialReceipt?: any }>('/api/project-material-receipts', {
+}): Promise<ServiceResult<MaterialReceiptRecord>> {
+    const result = toServiceResult(await apiPost<{ materialReceipt?: any }>('/api/project-material-receipts', {
         materialReceipt: {
             projectId: input.projectId,
             purchaseOrderId: input.purchaseOrderId,
@@ -69,43 +75,13 @@ export async function createMaterialReceipt(input: {
                 notes: line.notes ?? null,
             })),
         },
-    });
-
-    if (error || !data?.materialReceipt) {
-        console.warn('Failed to create material receipt', error);
-        return null;
-    }
-
-    const row = data.materialReceipt;
-    return {
-        id: row.id,
-        companyId: row.company_id,
-        projectId: row.project_id,
-        purchaseOrderId: row.purchase_order_id,
-        supplierPartyId: row.supplier_party_id,
-        receiptNumber: row.receipt_number ?? '',
-        receiptDate: row.receipt_date ?? null,
-        deliveryReferenceNumber: row.delivery_reference_number ?? null,
-        notes: row.notes ?? null,
-        status: row.status ?? 'draft',
-        createdAt: row.created_at ?? undefined,
-        updatedAt: row.updated_at ?? undefined,
-        lineItems: Array.isArray(row.line_items ?? row.lineItems) ? (row.line_items ?? row.lineItems).map((line: any) => ({
-            id: line.id,
-            materialReceiptId: line.material_receipt_id ?? row.id,
-            purchaseOrderLineId: line.purchase_order_line_id,
-            purchaseOrderLineDescription: line.purchase_order_line_description ?? line.description ?? '',
-            orderedQuantity: Number(line.ordered_quantity ?? 0),
-            previouslyReceivedQuantity: Number(line.previously_received_quantity ?? 0),
-            quantityReceived: Number(line.quantity_received ?? 0),
-            acceptedQuantity: Number(line.accepted_quantity ?? 0),
-            rejectedQuantity: Number(line.rejected_quantity ?? 0),
-            remainingQuantity: Number(line.remaining_quantity ?? 0),
-            notes: line.notes ?? null,
-            createdAt: line.created_at ?? undefined,
-            updatedAt: line.updated_at ?? undefined,
-        })) : [],
-    };
+    }));
+    if (!result.ok) return result;
+    return { ok: true, data: mapMaterialReceiptRow(result.data.materialReceipt), status: result.status };
+}
+export async function createMaterialReceipt(input: Parameters<typeof createMaterialReceiptResult>[0]): Promise<MaterialReceiptRecord | null> {
+    const result = await createMaterialReceiptResult(input);
+    return result.ok ? result.data : null;
 }
 export async function deleteMaterialReceipt(id: string): Promise<boolean> {
     const { error } = await apiDelete<{ ok: boolean }>(`/api/project-material-receipts/${id}`);

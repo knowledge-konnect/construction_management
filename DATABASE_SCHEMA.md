@@ -118,7 +118,7 @@ Projects add business-model fields:
 
 | Table | Purpose / important constraints |
 |---|---|
-| `project_expenses` | Project, category, description/supplier/bill values/dates, status, visibility, soft void, company/supplier/party fields |
+| `project_expenses` | Project, category, description/supplier/bill values/dates, status, visibility, soft void, company/supplier/party fields. `purchase_order_id` (0058) is the order a supplier bill is for |
 | `project_expense_payments` | Positive payment amount/date/method/reference/notes; void timestamp; company scope |
 | `project_receipts` | Project may be null after migration 0035; company/customer and receipt number, amount/date/method, void |
 | `project_investors` | Project/company user and party identity, investment percentage, view/approve flags, active flag |
@@ -227,6 +227,8 @@ For high-volume deployments, migration comments recommend `CREATE INDEX CONCURRE
 The original 0001 migration also adds trigger functions that validate project source quotations, progress-stage links, attachment links, master scope, customer scope, project scope, expense scope, payment-method scope, and document item units.
 
 Migration 0044 replaces `validate_project_source_quotation()` and its trigger on `projects`: besides the same-company, Quotation and Accepted checks, it now also (on insert, or when the source or customer changes) requires the project customer to match the quotation customer and, under a per-chain advisory lock, rejects a second live project for any quotation in the same revision chain with SQLSTATE 23505. It also recreates `ux_projects_company_source_document` as a partial index (`deleted_at IS NULL`), so a soft-deleted project no longer holds its quotation. `UNIQUE (company_id, project_number)` is unchanged and still includes soft-deleted projects.
+
+- `close_account(user)` and `purge_closed_company(company)` (0058): remove a person, and delete a company's data 30 days after its owner closed it (`companies.closed_at`). Service role only.
 
 ## 13. Triggers
 
