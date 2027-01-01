@@ -18,19 +18,18 @@ export type ExternalProjectSummary = {
     amountPaidByClient: number | null;
     outstandingAmount: number | null;
     nextPaymentDueDate: string | null;
-    paymentHistory: Array<{ id: string; date: string | null; amount: number; reference: string | null }>;
+    invoices: Array<{ id: string; number: string; date: string | null; dueDate: string | null; amount: number; outstanding: number }>;
+    paymentHistory: Array<{ id: string; date: string | null; amount: number; reference: string | null; number?: string | null }>;
     myInvestment: number | null;
     myFundingHistory: Array<{ id: string; date: string | null; amount: number; reference: string | null }>;
     milestones: Array<{ id: string; name: string; status: string; targetDate: string | null; completionPercent: number | null }>;
-    updates: Array<{ id: string; title: string; message: string | null; createdAt: string | null }>;
-    documents: Array<{ id: string; name: string; fileType: string | null; createdAt: string | null }>;
+    updates: Array<{ id: string; title: string; message: string | null; createdAt: string | null; stage: string | null; photoUrl: string | null }>;
+    documents: Array<{ id: string; name: string; fileType: string | null; createdAt: string | null; url: string | null }>;
 };
 
+/** Throws when the list cannot be loaded, so the page does not say that there are no projects. */
 export async function listExternalProjects(): Promise<ExternalProjectSummary[]> {
     const { data, error } = await apiGet<{ projects?: ExternalProjectSummary[] }>('/api/external/projects');
-    if (error || !data?.projects) {
-        console.warn('Failed to load external dashboard projects', error);
-        return [];
-    }
+    if (error || !data?.projects) throw new Error(error || 'Could not load your projects.');
     return data.projects;
 }

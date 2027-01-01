@@ -10,6 +10,10 @@ Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) first. Database details belong in 
 - `owner`/`admin` manage company settings and sensitive records; `staff` works with projects, work stages, site updates, customers and suppliers (routes that allow `QUOTATION_ROLES`).
 - `staff` never sees money. Quotations, invoices, receipts, flat bookings, their PDFs, customer statements, reports and creating or editing a project are owner/admin only, and the server removes the amounts (contract, budget, expected sales, land cost) from the projects it gives to staff.
 - External `client` and `investor` auth roles are not company members.
+- A customer or investor sees the work stages, the site updates and documents marked `published`, and their own money. The customer also downloads the PDFs of their issued invoices and their payments (`GET /api/external/{invoices|receipts}/:id/pdf`, the same list as on their page). Budgets, costs, drafts and the project notes are never sent.
+- Only an owner or admin can publish a site update or a document. Staff updates and photos start as `draft`.
+- Weekly update (`GET /api/projects/:id/weekly-update`): the server writes the message (stages finished in the last 7 days, work going on, next payment) and nothing is sent by the server. Photos chosen for it become `published`.
+- Project files are in the private bucket `project-documents` (PDF, JPG, PNG, DOCX, XLSX, 7 MB); `project_attachments.storage_path` holds the file's path, or a web link.
 - The backend treats multiple active company memberships as unsupported and resolves a single primary membership.
 
 ## 2. Business models

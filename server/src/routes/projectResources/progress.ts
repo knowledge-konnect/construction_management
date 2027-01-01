@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { authorizeCompany, authorizeOwnedResource, QUOTATION_ROLES } from '../../authz.js';
+import { authorizeCompany, authorizeOwnedResource, QUOTATION_ROLES, STAFF_CANNOT_SHARE } from '../../authz.js';
 import { createProjectProgressUpdateForProject, deleteProjectProgressUpdateRow, getProjectCompanyId, getProjectProgressUpdateRowById, getProjectRowById, listProjectProgressUpdatesForProject, updateProjectProgressUpdateRow } from '../../projects.js';
 import { getProjectScopedAccessForRead } from '../../routeHelpers.js';
 
@@ -51,6 +51,7 @@ export function registerProgressRoutes(app: FastifyInstance) {
         if (!payload?.projectId) {
             return reply.status(400).send({ error: 'Project is required.' });
         }
+        if (membership.role === 'staff' && payload.visibilityStatus === 'published') return reply.status(403).send({ error: STAFF_CANNOT_SHARE });
 
         try {
             const result = await createProjectProgressUpdateForProject(payload.projectId, membership.companyId, payload, membership.userId);
@@ -81,6 +82,7 @@ export function registerProgressRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
+            if (membership.role === 'staff' && payload?.visibilityStatus === 'published') return reply.status(403).send({ error: STAFF_CANNOT_SHARE });
             const result = await updateProjectProgressUpdateRow(id, membership.companyId, payload ?? {});
             return reply.send({ update: result });
         } catch (err: any) {

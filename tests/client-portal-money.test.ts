@@ -34,11 +34,12 @@ test('a flat buyer sees only their own booking, payments and due date', async ()
     assert.equal(money.contractValue, 4000000);
     assert.deepEqual(money.receipts.map((row) => row.id), ['r1']);
     assert.equal(money.nextPaymentDueDate, '2027-03-01');
+    assert.deepEqual(money.invoices.map((row) => row.id), ['i1']);
 });
 
 test('a customer with no record of their own sees no money on an apartment project', async () => {
     const money = await getClientPortalMoney({ id: 'pr1', company_id: 'co1', business_model: 'property_development' }, receipts, 'z@x.test');
-    assert.deepEqual(money, { contractValue: 0, receipts: [], nextPaymentDueDate: null });
+    assert.deepEqual(money, { contractValue: 0, receipts: [], invoices: [], nextPaymentDueDate: null });
 });
 
 test('on a project with one customer, all its payments and the first unpaid due date show', async () => {

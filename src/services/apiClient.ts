@@ -11,6 +11,27 @@ export interface ApiResult<T> {
     status?: number;
 }
 
+/** Downloads a file from the API, such as a PDF, and saves it under the given name. Gives the error, if any. */
+export async function downloadFile(path: string, filename: string): Promise<string | null> {
+    try {
+        let res = await doFetch(path, {}, getToken());
+        if (res.status === 401) {
+            const refreshed = await refreshAccessToken();
+            if (refreshed) res = await doFetch(path, {}, refreshed);
+        }
+        if (!res.ok) return toUserFacingApiError({ status: res.status, error: (await res.json().catch(() => null))?.error });
+        const url = URL.createObjectURL(await res.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        return null;
+    } catch {
+        return networkErrorMessage();
+    }
+}
+
 async function doFetch(path: string, init: RequestInit, token: string | null): Promise<Response> {
     return fetch(`${API_BASE}${path}`, {
         ...init,

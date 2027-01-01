@@ -248,6 +248,16 @@ export async function listReceiptsForCompany(
     });
 }
 
+/** A project's receipts as the customer's page reads them. */
+export async function listProjectReceiptRows(projectId: string) {
+    const { data, error } = await supabaseAdmin
+        .from('project_receipts')
+        .select('id, project_id, customer_id, receipt_number, amount, received_date, reference_number, voided_at')
+        .eq('project_id', projectId);
+    if (error) throw error;
+    return data ?? [];
+}
+
 export async function getReceiptRowById(id: string) {
     const { data, error } = await supabaseAdmin
         .from('project_receipts')

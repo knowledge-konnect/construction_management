@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPost } from '@/services/apiClient';
+import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
 import { toServiceResult, type ServiceResult } from '@/services/serviceResult';
 import { ProjectAttachmentRecord } from './types';
 
@@ -13,6 +13,7 @@ export function mapAttachmentRow(row: any): ProjectAttachmentRecord {
         mimeType: row.mime_type ?? null,
         fileSizeBytes: row.file_size_bytes !== undefined && row.file_size_bytes !== null ? Number(row.file_size_bytes) : null,
         visibilityStatus: row.visibility_status === 'published' ? 'published' : 'internal',
+        openUrl: row.open_url ?? null,
         createdAt: row.created_at ?? undefined,
     };
 }
@@ -28,7 +29,9 @@ export async function createProjectAttachmentResult(input: {
     projectId: string;
     progressUpdateId?: string | null;
     expenseId?: string | null;
-    storagePath: string;
+    /** A link, or fileContent: a file in base64. */
+    storagePath?: string;
+    fileContent?: string;
     originalFilename?: string;
     mimeType?: string | null;
     fileSizeBytes?: number | null;
@@ -46,6 +49,10 @@ export async function createProjectAttachmentResult(input: {
 export async function createProjectAttachment(input: Parameters<typeof createProjectAttachmentResult>[0]): Promise<ProjectAttachmentRecord | null> {
     const result = await createProjectAttachmentResult(input);
     return result.ok ? result.data : null;
+}
+export async function shareProjectAttachment(id: string, visibilityStatus: 'internal' | 'published'): Promise<ServiceResult<ProjectAttachmentRecord>> {
+    const result = toServiceResult(await apiPut<{ attachment: any }>(`/api/project-attachments/${id}`, { visibilityStatus }));
+    return result.ok ? { ok: true, data: mapAttachmentRow(result.data.attachment), status: result.status } : result;
 }
 export async function deleteProjectAttachmentResult(id: string): Promise<ServiceResult<true>> {
     const { error, status } = await apiDelete<{ ok: boolean }>(`/api/project-attachments/${id}`);

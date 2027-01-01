@@ -1,3 +1,5 @@
+import { documentUrls } from '../projectDocuments.js';
+import { sitePhotoUrls } from '../siteUpdates.js';
 import { getClientPortalMoney, type ClientPortalMoney } from '../projects/clientPortalMoney.js';
 import type { FastifyInstance } from 'fastify';
 import { findUserById, supabaseAdmin } from '../auth.js';
@@ -301,23 +303,34 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 .then((r) => { if (r.error) throw r.error; return r.data ?? []; }),
             supabaseAdmin
                 .from('project_progress_updates')
-                .select('id, project_id, title, description, created_at')
+                .select('id, project_id, title, description, created_at, project_stages!project_progress_updates_stage_id_fkey(name)')
                 .in('project_id', projectIdList)
                 .eq('visibility_status', 'published')
                 .order('created_at', { ascending: false })
                 .then((r) => r.data ?? []),
             supabaseAdmin
                 .from('project_attachments')
-                .select('id, project_id, original_filename, mime_type, created_at')
+                .select('id, project_id, original_filename, mime_type, storage_path, created_at')
                 .in('project_id', projectIdList)
                 .eq('visibility_status', 'published')
                 .is('deleted_at', null)
                 .then((r) => r.data ?? []),
             supabaseAdmin
                 .from('project_receipts')
-                .select('id, project_id, customer_id, amount, received_date, reference_number, voided_at')
+                .select('id, project_id, customer_id, receipt_number, amount, received_date, reference_number, voided_at')
                 .in('project_id', projectIdList)
                 .then((r) => r.data ?? []),
+        ]);
+
+        const companyOf = new Map(projectRows.map((row: any) => [row.id, row.company_id]));
+        // A photo or file link that cannot be made must not close the whole page
+        const withoutLinks = (error: unknown) => {
+            app.log.error(error, 'Failed to make links for the customer page');
+            return new Map<string, string>();
+        };
+        const [photoUrls, fileUrls] = await Promise.all([
+            sitePhotoUrls(allUpdates.filter((row: any) => companyOf.has(row.project_id)).slice(0, 200).map((row: any) => ({ id: row.id, project_id: row.project_id, company_id: companyOf.get(row.project_id) }))).catch(withoutLinks),
+            documentUrls(allAttachments).catch(withoutLinks),
         ]);
 
         // For investors: batch fetch investor rows and contributions for all allowed projects
@@ -429,7 +442,8 @@ export function registerProjectRoutes(app: FastifyInstance) {
                     name: project.name,
                     status: project.status,
                     siteAddress: project.site_address ?? null,
-                    description: project.description ?? null,
+                    // The builder's own notes. They were sent before, and no page shows them to a customer.
+                    description: null,
                     startDate: project.start_date ?? null,
                     expectedEndDate: project.expected_end_date ?? null,
                     actualEndDate: project.actual_end_date ?? null,
@@ -442,6 +456,14 @@ export function registerProjectRoutes(app: FastifyInstance) {
                     amountPaidByClient: user.role === 'client' ? amountPaidByClient : null,
                     outstandingAmount: user.role === 'client' ? outstandingAmount : null,
                     nextPaymentDueDate: money?.nextPaymentDueDate ?? null,
+                    invoices: (money?.invoices ?? []).map((row: any) => ({
+                        id: String(row.id),
+                        number: row.invoice_number ?? '',
+                        date: row.invoice_date ?? null,
+                        dueDate: row.due_date ?? null,
+                        amount: Number(row.grand_total ?? 0),
+                        outstanding: Number(row.outstanding_amount ?? 0),
+                    })),
                     paymentHistory: user.role === 'client'
                         ? receipts
                             .map((row: any) => ({
@@ -449,6 +471,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                                 date: row.received_date ?? null,
                                 amount: Number(row.amount ?? 0),
                                 reference: row.reference_number ?? null,
+                                number: row.receipt_number ?? null,
                             }))
                         : [],
                     myInvestment: user.role === 'investor' ? myInvestment : null,
@@ -464,12 +487,15 @@ export function registerProjectRoutes(app: FastifyInstance) {
                         id: String(row.id),
                         title: String(row.title ?? 'Project update'),
                         message: row.description ?? null,
+                        stage: [row.project_stages].flat()[0]?.name ?? null,
+                        photoUrl: photoUrls.get(row.id) ?? null,
                         createdAt: row.created_at ?? null,
                     })),
                     documents: attachments.map((row: any) => ({
                         id: String(row.id),
                         name: String(row.original_filename ?? 'Document'),
                         fileType: row.mime_type ?? null,
+                        url: fileUrls.get(row.id) ?? null,
                         createdAt: row.created_at ?? null,
                     })),
                 };

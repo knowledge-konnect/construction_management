@@ -1,12 +1,13 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SkeletonLoader } from '@/components/loading/Loaders';
 import {
-    ProjectAttachmentsPanel,
     ProjectExecutionPanel,
     ProjectFinancePanel,
     ProjectInventoryPanel,
     ProjectOverviewPanel,
 } from '@/components/projects/ProjectDetailTabs';
+import ProjectDocumentsPanel from '@/components/projects/ProjectDocumentsPanel';
+import WeeklyUpdateModal from '@/components/projects/WeeklyUpdateModal';
 import DataTable, { CellStack, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, PageHeader, PremiumCard, StatusPill, TabList } from '@/components/ui/DesignSystem';
 import RowMenu from '@/components/ui/RowMenu';
@@ -24,7 +25,7 @@ import { listMasterData, type MasterItem } from '@/services/masterData.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { listProjectStages } from '@/services/projectCost.service';
 import { createProjectResult, deleteProjectResult, getProject, listProjects, updateProjectResult, type ProjectRecord } from '@/services/project.service';
-import { Activity, CalendarClock, CheckCircle2, ChevronDown, Eye, FolderKanban, Info, MapPin, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Activity, CalendarClock, CheckCircle2, ChevronDown, Eye, FolderKanban, Info, MapPin, MessageCircle, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -1895,6 +1896,8 @@ export function ProjectDetailPage() {
     const [loadError, setLoadError] = useState<string | null>(null);
     const [projectToDelete, setProjectToDelete] = useState<ProjectRecord | null>(null);
     const [deletingProject, setDeletingProject] = useState(false);
+    const [weeklyOpen, setWeeklyOpen] = useState(false);
+    const [photosVersion, setPhotosVersion] = useState(0);
     const [savingProjectStatus, setSavingProjectStatus] = useState(false);
 
     useEffect(() => {
@@ -2071,10 +2074,13 @@ export function ProjectDetailPage() {
                     </div>
 
                     <div className="flex items-center justify-end gap-2 self-start">
+                        {canManage && project.customer && project.status !== 'cancelled' ? (
+                            <AppButton variant="secondary" className="whitespace-nowrap" onClick={() => setWeeklyOpen(true)}><MessageCircle className="h-4 w-4" /> Weekly update</AppButton>
+                        ) : null}
                         {canManage ? (
                             <AppButton
                                 variant="primary"
-                                className="w-[136px] shrink-0 justify-center"
+                                className="shrink-0 justify-center"
                                 onClick={() => navigate(`/projects/${project.id}/edit`)}
                             >
                                 <Pencil className="h-4 w-4" />
@@ -2102,6 +2108,8 @@ export function ProjectDetailPage() {
             {resolvedActiveTab === 'Execution' ? (
                 <ProjectExecutionPanel
                     projectId={project.id}
+                    canManage={canManage}
+                    photosVersion={photosVersion}
                     onProjectUpdated={refreshProject}
                 />
             ) : null}
@@ -2121,8 +2129,9 @@ export function ProjectDetailPage() {
                 <ProjectInventoryPanel project={project} />
             ) : null}
 
-            {resolvedActiveTab === 'Documents' ? <ProjectAttachmentsPanel projectId={project.id} canManage={canManage} project={project} /> : null}
+            {resolvedActiveTab === 'Documents' ? <ProjectDocumentsPanel project={project} canManage={canManage} /> : null}
 
+            {weeklyOpen ? <WeeklyUpdateModal projectId={project.id} onClose={() => setWeeklyOpen(false)} onShared={() => setPhotosVersion((version) => version + 1)} /> : null}
             {projectToDelete ? (
                 <ConfirmDialog
                     open={Boolean(projectToDelete)}

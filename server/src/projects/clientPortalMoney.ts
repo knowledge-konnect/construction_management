@@ -6,6 +6,8 @@ import { listInvoicesForCompany } from '../invoices.js';
 export interface ClientPortalMoney {
     contractValue: number;
     receipts: any[];
+    /** Every issued invoice, paid ones too. */
+    invoices: any[];
     nextPaymentDueDate: string | null;
 }
 
@@ -42,16 +44,16 @@ async function findOwnCustomerIds(companyId: string, email: string): Promise<Set
 export async function getClientPortalMoney(project: any, projectReceipts: any[], email: string): Promise<ClientPortalMoney> {
     const companyId = String(project.company_id);
     const invoices = (await listInvoicesForCompany(companyId, project.id) as any[])
-        .filter((invoice) => invoice.status !== 'Draft' && invoice.status !== 'Cancelled' && Number(invoice.outstanding_amount ?? 0) > 0);
-    const firstDue = (rows: any[]) => rows.map((row) => row.due_date).filter(Boolean).sort()[0] ?? null;
+        .filter((invoice) => invoice.status !== 'Draft' && invoice.status !== 'Cancelled');
+    const firstDue = (rows: any[]) => rows.filter((row) => Number(row.outstanding_amount ?? 0) > 0).map((row) => row.due_date).filter(Boolean).sort()[0] ?? null;
     const receipts = projectReceipts.filter((row) => !row?.voided_at);
 
     if (projectRestrictsCustomer(project)) {
-        return { contractValue: Number(project.contract_amount ?? 0), receipts, nextPaymentDueDate: firstDue(invoices) };
+        return { contractValue: Number(project.contract_amount ?? 0), receipts, invoices, nextPaymentDueDate: firstDue(invoices) };
     }
 
     const own = await findOwnCustomerIds(companyId, email);
-    if (own.size === 0) return { contractValue: 0, receipts: [], nextPaymentDueDate: null };
+    if (own.size === 0) return { contractValue: 0, receipts: [], invoices: [], nextPaymentDueDate: null };
     const { data: bookings, error } = await supabaseAdmin
         .from('documents')
         .select('grand_total, customer_id, booking_receipt_details(booking_status)')
@@ -66,6 +68,7 @@ export async function getClientPortalMoney(project: any, projectReceipts: any[],
     return {
         contractValue: (bookings ?? []).filter((row: any) => !isCancelled(row)).reduce((sum: number, row: any) => sum + Number(row.grand_total ?? 0), 0),
         receipts: receipts.filter(isOwn),
+        invoices: invoices.filter(isOwn),
         nextPaymentDueDate: firstDue(invoices.filter(isOwn)),
     };
 }

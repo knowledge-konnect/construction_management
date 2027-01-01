@@ -8,33 +8,24 @@ import { ProjectInvestorsPanel } from '@/components/projects/tabs/ProjectInvesto
 import DataTable, { CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import RowMenu from '@/components/ui/RowMenu';
 import { AppButton, EmptyState, Modal, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
-import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { BUSINESS_MODEL_OPTIONS, calculateProjectedMargin } from '@/lib/businessModels';
-import { type FlatBilling } from '@/lib/flatBilling';
-import { type Quotation } from '@/lib/models';
-import { safeHttpUrl } from '@/lib/safeUrl';
 import { computeStageProgress } from '@/lib/stageProgress';
 import { todayISODate } from '@/lib/defaults';
 import { formatDate, formatINR } from '@/lib/utils';
-import { getDocument } from '@/services/document.service';
-import { listFlatBillings } from '@/services/flatBilling.service';
 import { listSitePhotos, type SitePhoto } from '@/services/siteUpdates.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { getProject, updateProject, type ProjectRecord } from '@/services/project.service';
 import {
     cancelPurchaseOrderResult,
     createMaterialReceiptResult,
-    createProjectAttachmentResult,
     createProjectProgressUpdate,
     createProjectStageResult,
     createPurchaseOrderResult,
     deleteMaterialReceipt,
-    deleteProjectAttachment,
     deleteProjectProgressUpdate,
     deleteProjectStageResult,
     listMaterialReceipts,
-    listProjectAttachments,
     listProjectExpenses,
     listProjectInvestors,
     listProjectProgressUpdates,
@@ -45,7 +36,6 @@ import {
     updateProjectStageResult,
     updatePurchaseOrderStatus,
     type MaterialReceiptRecord,
-    type ProjectAttachmentRecord,
     type ProjectExpenseRecord,
     type ProjectProgressUpdateRecord,
     type ProjectProgressVisibility,
@@ -67,8 +57,8 @@ import {
 import { getProjectFinancials } from '@/services/report.service';
 import { paymentMethodLabel } from '@/lib/paymentMethods';
 import { activeReceiptTotal, fourNumbers } from '@/lib/financeDisplay';
-import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Link2, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 const stageStatuses: ProjectStageStatus[] = ['pending', 'in_progress', 'completed', 'on_hold', 'skipped'];
@@ -414,18 +404,16 @@ export function ProjectOverviewPanel({ project, showMoney = true, onChanged }: {
     );
 }
 
-export function ProjectExecutionPanel({ projectId, onProjectUpdated }: { projectId: string; onProjectUpdated?: () => Promise<void> | void }) {
+export function ProjectExecutionPanel({ projectId, canManage, photosVersion, onProjectUpdated }: { projectId: string; canManage: boolean; /** Changes when photos were shared somewhere else. */ photosVersion: number; onProjectUpdated?: () => Promise<void> | void }) {
     const [photos, setPhotos] = useState<SitePhoto[]>([]);
-    useEffect(() => {
-        let active = true;
-        void listSitePhotos(projectId).then((rows) => { if (active) setPhotos(rows); });
-        return () => { active = false; };
-    }, [projectId]);
+    const loadPhotos = useCallback(async () => setPhotos(await listSitePhotos(projectId)), [projectId]);
+    useEffect(() => void loadPhotos(), [loadPhotos, photosVersion]);
+    const onShared = canManage ? () => void loadPhotos() : undefined;
 
     return (
         <div className="space-y-4">
-            <ProjectStagePanel projectId={projectId} photos={photos} onProjectUpdated={onProjectUpdated} />
-            <ProjectProgressPanel projectId={projectId} photos={photos} />
+            <ProjectStagePanel projectId={projectId} photos={photos} onShared={onShared} onProjectUpdated={onProjectUpdated} />
+            <ProjectProgressPanel projectId={projectId} photos={photos} canManage={canManage} onShared={onShared} />
         </div>
     );
 }
@@ -1428,7 +1416,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
     );
 }
 
-export function ProjectStagePanel({ projectId, photos, onProjectUpdated }: { projectId: string; photos: SitePhoto[]; onProjectUpdated?: () => Promise<void> | void }) {
+export function ProjectStagePanel({ projectId, photos, onShared, onProjectUpdated }: { projectId: string; photos: SitePhoto[]; onShared?: () => void; onProjectUpdated?: () => Promise<void> | void }) {
     const [stages, setStages] = useState<ProjectStageRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
@@ -1569,7 +1557,7 @@ export function ProjectStagePanel({ projectId, photos, onProjectUpdated }: { pro
         { key: 'stage', header: 'Stage', cell: (stage) => (
             <div>
                 <span className="font-medium text-[var(--text)]">{stage.name}</span>
-                <SitePhotos photos={photos.filter((photo) => photo.stageId === stage.id)} limit={3} />
+                <SitePhotos photos={photos.filter((photo) => photo.stageId === stage.id)} limit={3} onShared={onShared} />
             </div>
         ) },
         ...(stages.some((stage) => stage.plannedStartDate) ? [{ key: 'startdate', header: 'Start date', cell: (stage: ProjectStageRecord) => <CellText>{stage.plannedStartDate ? formatDate(stage.plannedStartDate) : '-'}</CellText> }] : []),
@@ -1694,7 +1682,7 @@ export function ProjectStagePanel({ projectId, photos, onProjectUpdated }: { pro
     );
 }
 
-export function ProjectProgressPanel({ projectId, photos }: { projectId: string; photos: SitePhoto[] }) {
+export function ProjectProgressPanel({ projectId, photos, canManage, onShared }: { projectId: string; photos: SitePhoto[]; canManage: boolean; onShared?: () => void }) {
     const [updates, setUpdates] = useState<ProjectProgressUpdateRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
@@ -1730,9 +1718,10 @@ export function ProjectProgressPanel({ projectId, photos }: { projectId: string;
         }
     };
 
+    // The photos change when one is shown to the customer, and so does its update
     useEffect(() => {
         void loadUpdates();
-    }, [projectId]);
+    }, [projectId, photos]);
 
     const orderedUpdates = useMemo(() => {
         const asTime = (value?: string | null) => {
@@ -1844,7 +1833,7 @@ export function ProjectProgressPanel({ projectId, photos }: { projectId: string;
                                     </div>
                                 </div>
                                 {update.description ? <p className="mt-2 text-sm text-[var(--text-muted)]">{update.description}</p> : null}
-                                <SitePhotos photos={photos.filter((photo) => photo.id === update.id)} />
+                                <SitePhotos photos={photos.filter((photo) => photo.id === update.id)} onShared={onShared} />
                                 <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
                                     {update.stageName ? <span>Stage: {update.stageName}</span> : null}
                                     <span>{update.updateDate ? formatDate(update.updateDate) : 'Date pending'}</span>
@@ -1872,11 +1861,13 @@ export function ProjectProgressPanel({ projectId, photos }: { projectId: string;
                             <Field label="Progress % (note for this update)">
                                 <input type="number" min="0" max="100" className={inputClass} value={form.progressPercentage} onChange={(event) => setForm((prev) => ({ ...prev, progressPercentage: event.target.value }))} />
                             </Field>
-                            <Field label="Who can see this">
-                                <select className={inputClass} value={form.visibilityStatus} onChange={(event) => setForm((prev) => ({ ...prev, visibilityStatus: event.target.value as ProjectProgressVisibility }))}>
-                                    {progressVisibilityStatuses.map((status) => <option key={status} value={status}>{status === 'draft' ? 'Only your team' : 'The customer sees this'}</option>)}
-                                </select>
-                            </Field>
+                            {canManage ? (
+                                <Field label="Who can see this">
+                                    <select className={inputClass} value={form.visibilityStatus} onChange={(event) => setForm((prev) => ({ ...prev, visibilityStatus: event.target.value as ProjectProgressVisibility }))}>
+                                        {progressVisibilityStatuses.map((status) => <option key={status} value={status}>{status === 'draft' ? 'Only your team' : 'The customer sees this'}</option>)}
+                                    </select>
+                                </Field>
+                            ) : null}
                             <Field label="Update date">
                                 <input type="date" className={inputClass} value={form.updateDate} onChange={(event) => setForm((prev) => ({ ...prev, updateDate: event.target.value }))} />
                             </Field>
@@ -2011,263 +2002,6 @@ function ProjectReceiptPanel({ projectId }: { projectId: string }) {
                 Total received <span className="font-semibold tabular-nums text-[var(--text)]">{formatINR(activeReceiptTotal(receipts))}</span>
                 {receipts.some((receipt) => receipt.voidedAt) ? ' · cancelled receipts are not counted' : ''}
             </p>
-        </>
-    );
-}
-
-export function ProjectAttachmentsPanel({ projectId, canManage, project }: { projectId: string; canManage: boolean; project: ProjectRecord }) {
-    const [items, setItems] = useState<ProjectAttachmentRecord[]>([]);
-    const [sourceQuotation, setSourceQuotation] = useState<Quotation | null>(null);
-    const [bookingReceipts, setBookingReceipts] = useState<FlatBilling[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [modalOpen, setModalOpen] = useState(false);
-    const [deleteId, setDeleteId] = useState<string | null>(null);
-    const [saving, setSaving] = useState(false);
-    const [form, setForm] = useState<{ storagePath: string; originalFilename: string; mimeType: string; visibility: 'internal' | 'published' }>({ storagePath: '', originalFilename: '', mimeType: '', visibility: 'internal' });
-    const { company } = useCompany();
-    const { push } = useToast();
-
-    const loadAttachments = async () => {
-        setLoading(true);
-        const [attachments, quotation, bookingRows] = await Promise.all([
-            listProjectAttachments(projectId),
-            canManage && company?.companyId && project.sourceDocumentId ? getDocument(project.sourceDocumentId, company.companyId) : Promise.resolve(null),
-            canManage && company?.companyId ? listFlatBillings(company.companyId) : Promise.resolve([]),
-        ]);
-        setItems(attachments);
-        setSourceQuotation(quotation);
-        setBookingReceipts(bookingRows);
-        setLoading(false);
-    };
-
-    useEffect(() => {
-        void loadAttachments();
-    }, [projectId, project.sourceDocumentId, company?.companyId]);
-
-    const handleCreate = async (event: React.FormEvent) => {
-        event.preventDefault();
-        if (!form.storagePath.trim()) {
-            push('error', 'Document link is required.');
-            return;
-        }
-        if (!safeHttpUrl(form.storagePath)) {
-            push('error', 'Document link must start with http:// or https://.');
-            return;
-        }
-
-        setSaving(true);
-        const created = await createProjectAttachmentResult({
-            projectId,
-            storagePath: form.storagePath.trim(),
-            originalFilename: form.originalFilename.trim() || 'Document',
-            mimeType: form.mimeType.trim() || null,
-            visibilityStatus: form.visibility,
-        });
-        setSaving(false);
-
-        if (!created.ok) {
-            push('error', created.error || 'Could not add this document right now. Check the link and try again.');
-            return;
-        }
-
-        push('success', 'Document added successfully.');
-        setModalOpen(false);
-        setForm({ storagePath: '', originalFilename: '', mimeType: '', visibility: 'internal' });
-        await loadAttachments();
-    };
-
-    const handleDelete = async () => {
-        if (!deleteId) return;
-        const ok = await deleteProjectAttachment(deleteId);
-        setDeleteId(null);
-        if (!ok) {
-            push('error', 'Could not delete this document right now. Please try again.');
-            return;
-        }
-        push('success', 'Document deleted successfully.');
-        await loadAttachments();
-    };
-
-    const isAttachmentInCategory = (item: ProjectAttachmentRecord, category: 'quotation' | 'booking' | 'agreement' | 'other') => {
-        const text = `${item.originalFilename || ''} ${item.storagePath || ''}`.toLowerCase();
-        const isQuotation = text.includes('quotation') || text.includes('quote');
-        const isBooking = text.includes('booking') || text.includes('receipt');
-        const isAgreement = text.includes('agreement') || text.includes('jda');
-        if (category === 'quotation') return isQuotation;
-        if (category === 'booking') return isBooking;
-        if (category === 'agreement') return isAgreement;
-        return !isQuotation && !isBooking && !isAgreement;
-    };
-
-    const quotationAttachments = items.filter((item) => isAttachmentInCategory(item, 'quotation'));
-    const bookingAttachments = items.filter((item) => isAttachmentInCategory(item, 'booking'));
-    const agreementAttachments = items.filter((item) => isAttachmentInCategory(item, 'agreement'));
-    const otherAttachments = items.filter((item) => isAttachmentInCategory(item, 'other'));
-    const recentBookingReceipts = [...bookingReceipts]
-        .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime())
-        .slice(0, 5);
-    const quotationCount = (sourceQuotation ? 1 : 0) + quotationAttachments.length;
-    const bookingCount = recentBookingReceipts.length + bookingAttachments.length;
-    const agreementCount = agreementAttachments.length;
-    const otherCount = otherAttachments.length;
-
-    const renderAttachmentRows = (rows: ProjectAttachmentRecord[], emptyMessage: string) => {
-        if (rows.length === 0) {
-            return <div className="mt-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-muted)]">{emptyMessage}</div>;
-        }
-
-        return (
-            <div className="mt-3 space-y-2">
-                {rows.map((item) => (
-                    <div key={item.id} className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border)] p-3">
-                        <div>
-                            <p className="font-medium text-[var(--text)]">{item.originalFilename || 'Document'} <span className="ml-1 align-middle"><StatusPill label={item.visibilityStatus === 'published' ? 'Customer-visible' : 'Internal'} tone={item.visibilityStatus === 'published' ? 'success' : 'neutral'} /></span></p>
-                            <p className="mt-1 text-xs text-[var(--text-muted)]">{item.mimeType || 'file'} - {item.createdAt ? formatDate(item.createdAt) : 'Recent'}</p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            {safeHttpUrl(item.storagePath) ? (
-                                <a href={safeHttpUrl(item.storagePath) ?? undefined} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] p-2 text-[var(--text-secondary)] hover:bg-[var(--surface-soft)]">
-                                    <Link2 className="h-4 w-4" /> Open
-                                </a>
-                            ) : (
-                                <span title="This stored link is not a web address, so it is not opened from here." className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] p-2 text-xs text-[var(--text-muted)]">
-                                    <Link2 className="h-4 w-4" /> Link not openable
-                                </span>
-                            )}
-                            {canManage ? <AppButton variant="danger" className={tableDeleteButtonClass} onClick={() => setDeleteId(item.id)}><Trash2 className="h-4 w-4" /></AppButton> : null}
-                        </div>
-                    </div>
-                ))}
-            </div>
-        );
-    };
-
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading documents...</div>;
-
-    return (
-        <>
-            <PremiumCard className="p-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Documents</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Project-linked files and references.</p>
-                    </div>
-                    {canManage ? <AppButton variant="primary" onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> Add document</AppButton> : null}
-                </div>
-
-                {canManage ? (
-                    <>
-                        <div className="mt-4 grid gap-3 md:grid-cols-2">
-                            <a href="/quotations" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
-                                Open quotations
-                            </a>
-                            <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
-                                Open flat bookings
-                            </a>
-                        </div>
-
-                        <p className="mt-5 text-sm text-[var(--text-muted)]">
-                            {project.sourceDocumentId ? 'The source quotation, its BOQ and payment schedule are shown on the Overview tab.' : 'No source quotation is linked to this project.'}
-                        </p>
-
-                        <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-                            <p className="font-medium">Recent flat bookings</p>
-                            {recentBookingReceipts.length === 0 ? (
-                                <p className="mt-2 text-sm text-[var(--text-muted)]">No recent flat bookings.</p>
-                            ) : (
-                                <div className="mt-2 space-y-1">
-                                    {recentBookingReceipts.map((receipt) => (
-                                        <div key={receipt.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm">
-                                            <div>
-                                                <p className="font-medium text-[var(--text)]">{receipt.receiptNumber || 'Receipt'}</p>
-                                                <p className="text-xs text-[var(--text-muted)]">{receipt.updatedAt ? formatDate(receipt.updatedAt) : 'Recent'}</p>
-                                            </div>
-                                            <span className="text-xs text-[var(--text-muted)]">{receipt.buyerName || 'Buyer pending'}</span>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    </>
-                ) : null}
-
-                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-                    <p className="font-medium">Agreements</p>
-                    {project.businessModel === 'property_development' && project.developmentArrangement === 'joint_development' ? (
-                        <div className="mt-2 grid gap-3 md:grid-cols-2">
-                            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Joint Development Agreement (JDA) reference</p>
-                                <p className="mt-1 text-sm text-[var(--text)]">{project.jdaAgreementReference || 'N/A'}</p>
-                            </div>
-                            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Joint Development Agreement (JDA) date</p>
-                                <p className="mt-1 text-sm text-[var(--text)]">{project.jdaAgreementDate ? formatDate(project.jdaAgreementDate) : 'N/A'}</p>
-                            </div>
-                            <div className="rounded-xl border border-[var(--surface-soft)] px-3 py-2.5 md:col-span-2">
-                                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">Joint Development Agreement (JDA) document</p>
-                                {safeHttpUrl(project.jdaAgreementDocumentUrl) ? (
-                                    <a href={safeHttpUrl(project.jdaAgreementDocumentUrl) ?? undefined} target="_blank" rel="noreferrer noopener" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-[var(--primary)] hover:underline">
-                                        Open JDA document
-                                        <Link2 className="h-3.5 w-3.5" />
-                                    </a>
-                                ) : (
-                                    <p className="mt-1 text-sm text-[var(--text)]">N/A</p>
-                                )}
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="mt-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] p-3 text-sm text-[var(--text-muted)]">No Joint Development Agreement (JDA) details for this project type.</div>
-                    )}
-                </div>
-
-                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-                    <p className="font-medium">Other attachments</p>
-                    {renderAttachmentRows(otherAttachments, 'No other attachments yet.')}
-                </div>
-
-                {items.length === 0 ? (
-                    <div className="mt-4"><EmptyState icon={<FileText className="h-5 w-5" />} title="No project attachments yet" description="Add drawings, permits, or supporting files." /></div>
-                ) : null}
-            </PremiumCard>
-
-            {modalOpen && (
-                <Modal eyebrow="Document" title="Add document" onClose={() => setModalOpen(false)} size="lg">
-                    <form onSubmit={handleCreate} className="space-y-4">
-                        <div className="grid gap-3">
-                            <Field label="Document link (https://…)" required>
-                                <input className={inputClass} placeholder="https://" value={form.storagePath} onChange={(event) => setForm((prev) => ({ ...prev, storagePath: event.target.value }))} />
-                            </Field>
-                            <Field label="File name">
-                                <input className={inputClass} value={form.originalFilename} onChange={(event) => setForm((prev) => ({ ...prev, originalFilename: event.target.value }))} />
-                            </Field>
-                            <Field label="Mime type">
-                                <input className={inputClass} value={form.mimeType} onChange={(event) => setForm((prev) => ({ ...prev, mimeType: event.target.value }))} />
-                            </Field>
-                            <Field label="Who can see this">
-                                <select className={inputClass} value={form.visibility} onChange={(event) => setForm((prev) => ({ ...prev, visibility: event.target.value as 'internal' | 'published' }))}>
-                                    <option value="internal">Internal only — your team</option>
-                                    <option value="published">Shared with the customer and investors who have portal access to this project</option>
-                                </select>
-                            </Field>
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={saving}>{saving ? 'Saving...' : 'Add document'}</AppButton>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
-            <ConfirmDialog
-                open={!!deleteId}
-                title="Delete document?"
-                message="This will remove the selected document from the project."
-                danger
-                confirmLabel="Delete document"
-                onConfirm={handleDelete}
-                onCancel={() => setDeleteId(null)}
-            />
         </>
     );
 }

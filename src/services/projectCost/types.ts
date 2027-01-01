@@ -191,6 +191,8 @@ export interface ProjectAttachmentRecord {
     mimeType?: string | null;
     fileSizeBytes?: number | null;
     visibilityStatus: 'internal' | 'published';
+    /** Where to open it. A stored file gets a new link each time the list is loaded. */
+    openUrl: string | null;
     createdAt?: string;
 }
 export interface ProjectClientAccessRecord {
