@@ -1,5 +1,6 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
+import InviteLinkModal, { type PortalInvite } from '@/components/projects/InviteLinkModal';
+import { AppButton, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import { Field, Select, TextInput } from '@/components/ui/Form';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
@@ -9,7 +10,7 @@ import {
     createProjectClientAccessResult,
     createProjectInvestorResult,
     inviteProjectInvestor,
-    deleteProjectInvestorResult,
+    revokeProjectInvestorAccess,
     listProjectClientAccess,
     listProjectInvestors,
     revokeProjectClientAccessResult,
@@ -17,8 +18,7 @@ import {
     type ProjectInvestorRecord,
 } from '@/services/projectCost.service';
 import { investorAccessStatus } from '@/lib/investorStatus';
-import { formatDate } from '@/lib/utils';
-import { ShieldCheck, Trash2, Users } from 'lucide-react';
+import { Trash2, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 const titleCaseStatus = (value?: string | null) => (value ? value.charAt(0).toUpperCase() + value.slice(1) : '');
@@ -38,7 +38,7 @@ export default function AccessManagementPage() {
     const [selectedPartyId, setSelectedPartyId] = useState('');
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
-    const [invite, setInvite] = useState<{ name: string; email: string; mobile: string; url: string; expiresAt: string; what: string } | null>(null);
+    const [invite, setInvite] = useState<PortalInvite | null>(null);
     const [saving, setSaving] = useState(false);
     const [loadingProjects, setLoadingProjects] = useState(true);
     const [loadingAccess, setLoadingAccess] = useState(false);
@@ -87,7 +87,7 @@ export default function AccessManagementPage() {
             ]);
             if (requestId !== accessRequestRef.current) return;
             setCustomerAccessRows(customerRows.filter((row) => row.invitationStatus === 'pending' || row.invitationStatus === 'accepted'));
-            setInvestorAccessRows(investorRows.filter((row) => row.isActive));
+            setInvestorAccessRows(investorRows.filter((row) => row.isActive && row.invitationStatus !== 'revoked'));
         } catch {
             if (requestId !== accessRequestRef.current) return;
             setLoadError('Could not load access for this project. Please try again.');
@@ -121,13 +121,7 @@ export default function AccessManagementPage() {
 
     const showInvite = (link: { token: string; expiresAt: string }, what: string) => {
         const contact = availableContacts.find((party) => party.id === selectedPartyId);
-        setInvite({ name: name.trim(), email: email.trim(), mobile: (contact?.mobile ?? '').replace(/\D/g, ''), url: `${window.location.origin}/invite/${link.token}`, expiresAt: link.expiresAt, what });
-    };
-    const inviteMessage = invite
-        ? [`Hello ${invite.name},`, `${company?.settings?.companyName || 'We'} invited you to ${invite.what} in BuilderDocs.`, `Open this link: ${invite.url}`, `Create an account with this email: ${invite.email}`, `The link works once, until ${formatDate(invite.expiresAt)}.`].join('\n')
-        : '';
-    const copyInvite = () => {
-        void (navigator.clipboard?.writeText(inviteMessage) ?? Promise.reject(new Error('no clipboard'))).then(() => push('success', 'Message copied.'), () => push('error', 'Could not copy. Select the link and copy it.'));
+        setInvite({ name: name.trim(), email: email.trim(), mobile: contact?.mobile ?? '', ...link, what });
     };
 
     const handleCreateAccess = async (event: React.FormEvent) => {
@@ -214,7 +208,7 @@ export default function AccessManagementPage() {
     };
 
     const revokeInvestor = async (id: string) => {
-        const result = await deleteProjectInvestorResult(id);
+        const result = await revokeProjectInvestorAccess(id);
         if (!result.ok) {
             push('error', result.error || 'Could not revoke investor access right now. Please try again.');
             return;
@@ -235,18 +229,7 @@ export default function AccessManagementPage() {
 
     return (
         <div className="space-y-6">
-            {invite && (
-                <Modal eyebrow="Portal access" title={`Send this link to ${invite.name}`} onClose={() => setInvite(null)} size="lg">
-                    <div className="space-y-3 text-sm text-[var(--text-secondary)]">
-                        <p>It works once, only for <span className="font-medium text-[var(--text)]">{invite.email}</span>, until {formatDate(invite.expiresAt)}. It is shown only now. If it is lost, invite the person again.</p>
-                        <TextInput readOnly aria-label="Invitation link" value={invite.url} onFocus={(event) => event.currentTarget.select()} />
-                        <div className="flex flex-wrap justify-end gap-2">
-                            <AppButton variant="secondary" onClick={copyInvite}>Copy message</AppButton>
-                            <AppButton variant="primary" onClick={() => window.open(`https://wa.me/${invite.mobile.length === 10 ? `91${invite.mobile}` : invite.mobile}?text=${encodeURIComponent(inviteMessage)}`, '_blank', 'noopener,noreferrer')}>Send on WhatsApp</AppButton>
-                        </div>
-                    </div>
-                </Modal>
-            )}
+            {invite ? <InviteLinkModal invite={invite} onClose={() => setInvite(null)} /> : null}
             <PageHeader
                 eyebrow="Security"
                 title="Portal Access"

@@ -1,8 +1,13 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
+import ProjectMoneyNumbers from '@/components/projects/ProjectMoneyNumbers';
+import ProjectNextSteps from '@/components/projects/ProjectNextSteps';
+import ProjectPeopleCard from '@/components/projects/ProjectPeopleCard';
+import SitePhotos from '@/components/projects/SitePhotos';
 import SourceQuotationCard from '@/components/projects/SourceQuotationCard';
 import { ProjectInvestorsPanel } from '@/components/projects/tabs/ProjectInvestorsPanel';
 import DataTable, { CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
-import { AppButton, EmptyState, Modal, PremiumCard, SkeletonRow, StatusPill } from '@/components/ui/DesignSystem';
+import RowMenu from '@/components/ui/RowMenu';
+import { AppButton, EmptyState, Modal, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { BUSINESS_MODEL_OPTIONS, calculateProjectedMargin } from '@/lib/businessModels';
@@ -14,42 +19,36 @@ import { todayISODate } from '@/lib/defaults';
 import { formatDate, formatINR } from '@/lib/utils';
 import { getDocument } from '@/services/document.service';
 import { listFlatBillings } from '@/services/flatBilling.service';
+import { listSitePhotos, type SitePhoto } from '@/services/siteUpdates.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { getProject, updateProject, type ProjectRecord } from '@/services/project.service';
 import {
     cancelPurchaseOrderResult,
     createMaterialReceiptResult,
     createProjectAttachmentResult,
-    createProjectClientAccessResult,
     createProjectProgressUpdate,
-    createProjectReceipt,
     createProjectStageResult,
     createPurchaseOrderResult,
     deleteMaterialReceipt,
     deleteProjectAttachment,
     deleteProjectProgressUpdate,
-    deleteProjectReceipt,
     deleteProjectStageResult,
     listMaterialReceipts,
     listProjectAttachments,
-    listProjectClientAccess,
     listProjectExpenses,
+    listProjectInvestors,
     listProjectProgressUpdates,
     listProjectReceipts,
     listProjectStages,
     listPurchaseOrdersForProject,
-    revokeProjectClientAccessResult,
     updateProjectProgressUpdate,
-    updateProjectReceipt,
     updateProjectStageResult,
     updatePurchaseOrderStatus,
     type MaterialReceiptRecord,
     type ProjectAttachmentRecord,
-    type ProjectClientAccessRecord,
     type ProjectExpenseRecord,
     type ProjectProgressUpdateRecord,
     type ProjectProgressVisibility,
-    type ProjectReceiptPaymentMethod,
     type ProjectReceiptRecord,
     type ProjectStageRecord,
     type ProjectStageStatus,
@@ -66,14 +65,14 @@ import {
     type ProjectUnitSummary,
 } from '@/services/projectUnit.service';
 import { getProjectFinancials } from '@/services/report.service';
-import { activeReceiptTotal } from '@/lib/financeDisplay';
-import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Link2, MessageCircle, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
+import { paymentMethodLabel } from '@/lib/paymentMethods';
+import { activeReceiptTotal, fourNumbers } from '@/lib/financeDisplay';
+import { ArrowUpRight, CalendarClock, FileText, FolderKanban, Link2, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 const stageStatuses: ProjectStageStatus[] = ['pending', 'in_progress', 'completed', 'on_hold', 'skipped'];
 const progressVisibilityStatuses: ProjectProgressVisibility[] = ['draft', 'published'];
-const receiptMethods: ProjectReceiptPaymentMethod[] = ['cash', 'upi', 'bank_transfer', 'cheque', 'other'];
 
 const inputClass = 'w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]';
 const labelClass = 'mb-1.5 block text-sm font-medium text-[var(--text-secondary)]';
@@ -113,22 +112,6 @@ export const projectTabs = [
 
 export type ProjectTab = (typeof projectTabs)[number];
 
-const statusLabelMap: Record<string, string> = {
-    planned: 'Planned',
-    in_progress: 'In progress',
-    on_hold: 'On hold',
-    completed: 'Completed',
-    cancelled: 'Cancelled',
-};
-
-const statusToneMap: Record<string, 'neutral' | 'success' | 'warning' | 'danger' | 'info'> = {
-    planned: 'neutral',
-    in_progress: 'info',
-    on_hold: 'warning',
-    completed: 'success',
-    cancelled: 'danger',
-};
-
 const stageStatusLabelMap: Record<ProjectStageStatus, string> = {
     pending: 'Not Started',
     in_progress: 'In Progress',
@@ -138,8 +121,7 @@ const stageStatusLabelMap: Record<ProjectStageStatus, string> = {
 };
 
 /** showMoney is false for staff: the server does not give them amounts, so nothing about money is asked for or shown. */
-export function ProjectOverviewPanel({ project, showMoney = true }: { project: ProjectRecord; showMoney?: boolean }) {
-    const [loading, setLoading] = useState(true);
+export function ProjectOverviewPanel({ project, showMoney = true, onChanged }: { project: ProjectRecord; showMoney?: boolean; onChanged: () => Promise<void> | void }) {
     const [error, setError] = useState<string | null>(null);
     const [landownerParty, setLandownerParty] = useState<PartyRecord | null>(null);
     const [materialSupplySnapshot, setMaterialSupplySnapshot] = useState<{
@@ -179,7 +161,6 @@ export function ProjectOverviewPanel({ project, showMoney = true }: { project: P
         let active = true;
 
         const load = async () => {
-            setLoading(true);
             setError(null);
             try {
                 let nextLandowner: PartyRecord | null = null;
@@ -280,7 +261,7 @@ export function ProjectOverviewPanel({ project, showMoney = true }: { project: P
                     ...receiptRows.slice(0, 2).map((receipt) => ({
                         id: `receipt-${receipt.id}`,
                         label: receipt.receiptNumber || 'Payment received',
-                        description: `${receipt.paymentMethod} • ${formatINR(Number(receipt.amount ?? 0))}`,
+                        description: `${paymentMethodLabel(receipt.paymentMethod)} • ${formatINR(Number(receipt.amount ?? 0))}`,
                         date: receipt.receivedDate ?? receipt.createdAt ?? null,
                         tone: 'success' as const,
                         href: `?tab=Finance`,
@@ -309,8 +290,6 @@ export function ProjectOverviewPanel({ project, showMoney = true }: { project: P
                 console.error(err);
                 if (!active) return;
                 setError('Could not load overview summary right now.');
-            } finally {
-                if (active) setLoading(false);
             }
         };
 
@@ -336,104 +315,45 @@ export function ProjectOverviewPanel({ project, showMoney = true }: { project: P
         landCost: project.landCost,
     });
 
-    const formatCurrencyValue = (value: number | null | undefined) => {
-        if (value === null || value === undefined) return 'N/A';
-        return formatINR(Number(value));
-    };
-
-    const formatCountValue = (value: number | null | undefined) => {
-        if (value === null || value === undefined) return 'N/A';
-        return String(value);
-    };
-
-    const kpiCards = useMemo(() => {
-        switch (project.businessModel) {
-            case 'property_development': {
-                const projectedSales = project.projectedSalesValue == null ? 'N/A' : formatCurrencyValue(project.projectedSalesValue);
-                return [
-                    { label: 'Expected Sales', value: projectedSales, tone: 'Expected revenue' },
-                    { label: 'Project Budget', value: project.budgetAmount == null ? 'N/A' : formatCurrencyValue(project.budgetAmount), tone: 'Construction cost' },
-                    { label: 'Expected Profit', value: projectedProfit === null ? 'N/A' : formatCurrencyValue(projectedProfit), tone: 'Estimated' },
-                ];
-            }
-            case 'civil_works_contract':
-                return [
-                    { label: 'Contract Amount', value: formatCurrencyValue(project.contractAmount), tone: 'Expected revenue' },
-                    { label: 'Project Budget', value: project.budgetAmount == null ? 'N/A' : formatCurrencyValue(project.budgetAmount), tone: 'Expected cost' },
-                    { label: 'Expected Profit', value: projectedProfit === null ? 'N/A' : formatCurrencyValue(projectedProfit), tone: 'Expected' },
-                ];
-            case 'material_supply':
-                return [
-                    { label: 'Purchase Value', value: materialSupplySnapshot.orderValue == null ? 'N/A' : formatCurrencyValue(materialSupplySnapshot.orderValue), tone: 'Purchase orders' },
-                    { label: 'Delivery Status', value: materialSupplySnapshot.deliveryStatus ?? 'N/A', tone: 'Purchase orders' },
-                    { label: 'Pending Delivery', value: materialSupplySnapshot.pendingDeliveryQuantity == null ? 'N/A' : `${materialSupplySnapshot.pendingDeliveryQuantity} units`, tone: 'Purchase orders' },
-                ];
-            case 'contract_construction':
-            default:
-                return [
-                    { label: 'Contract Value', value: formatCurrencyValue(project.contractAmount), tone: 'Expected revenue' },
-                    { label: 'Project Budget', value: project.budgetAmount == null ? 'N/A' : formatCurrencyValue(project.budgetAmount), tone: 'Expected cost' },
-                    { label: 'Expected Profit', value: projectedProfit === null ? 'N/A' : formatCurrencyValue(projectedProfit), tone: 'Expected' },
-                ];
-        }
-    }, [materialSupplySnapshot.deliveryStatus, materialSupplySnapshot.orderValue, materialSupplySnapshot.pendingDeliveryQuantity, project.budgetAmount, project.builderShareUnits, project.businessModel, project.contractAmount, project.developmentArrangement, project.landCost, project.landownerShareUnits, project.projectedSalesValue, project.totalProjectFlats, projectedProfit]);
+    const amountOrNothing = (value: number | null | undefined) => (value ? formatINR(Number(value)) : null);
 
     const customer = project.customer ?? null;
     const customerContact = [customer?.mobile, customer?.email].filter(Boolean).join(' • ');
     const customerPlace = [customer?.city, customer?.state].filter(Boolean).join(', ');
-    const overviewFields: Array<{ label: string; value: string; detail?: string | null; wide?: boolean }> = [
-        { label: 'Customer', value: customer?.name || 'No customer linked', detail: customerContact || customerPlace || null },
-        { label: 'Site address', value: project.siteAddress || 'Address pending', detail: project.siteAddress ? null : (customer?.address ? `Customer address: ${customer.address}` : null) },
-        { label: 'Start date', value: project.startDate ? formatDate(project.startDate) : 'Pending' },
-        { label: 'Expected completion', value: project.expectedEndDate ? formatDate(project.expectedEndDate) : 'Pending' },
-        { label: 'Project category', value: project.projectTypeSnapshot || 'Not selected' },
+    const supply = showMoney && project.businessModel === 'material_supply' ? materialSupplySnapshot : null;
+    // Only what is filled in. An empty field tells the builder nothing.
+    const overviewFields = ([
+        { label: 'Customer', value: customer?.name, detail: customerContact || customerPlace },
+        { label: 'Site address', value: project.siteAddress || customer?.address },
+        { label: 'Start date', value: project.startDate ? formatDate(project.startDate) : null },
+        { label: 'Expected completion', value: project.expectedEndDate ? formatDate(project.expectedEndDate) : null },
+        { label: 'Project category', value: project.projectTypeSnapshot },
         { label: 'Business type', value: businessTypeLabel, detail: project.businessModel === 'property_development' ? developmentTypeLabel : null },
-        ...(!showMoney ? [] : project.businessModel === 'property_development'
-            ? [{ label: 'Expected sales value', value: formatCurrencyValue(project.projectedSalesValue) }]
-            : [{ label: 'Contract amount', value: formatCurrencyValue(project.contractAmount), detail: project.sourceDocumentId ? 'From the source quotation total' : null }]),
-        ...(landownerParty ? [{ label: 'Landowner', value: landownerParty.name, detail: project.jdaAgreementReference ? `JDA ${project.jdaAgreementReference}` : null }] : []),
-        { label: 'Project notes', value: project.description?.trim() || 'No notes added', wide: true },
-    ];
-
-    const quickNavigation = [
-        { label: 'Execution', href: `?tab=Execution`, helper: 'Stages and updates' },
-        { label: 'Finance', href: `?tab=Finance`, helper: 'Costs and receipts' },
-        ...(project.businessModel === 'property_development' ? [{ label: 'Flats & Units', href: `?tab=Inventory`, helper: 'Flats and builder / landowner split' }] : []),
-        { label: 'Documents', href: `?tab=Documents`, helper: 'Files and attachments' },
-    ];
+        ...(showMoney ? [
+            project.businessModel === 'property_development'
+                ? { label: 'Expected sales value', value: amountOrNothing(project.projectedSalesValue) }
+                : { label: 'Contract amount', value: amountOrNothing(project.contractAmount), detail: project.sourceDocumentId ? 'From the source quotation total' : null },
+            { label: 'Project budget', value: amountOrNothing(project.budgetAmount) },
+            { label: 'Expected profit', value: projectedProfit === null ? null : formatINR(projectedProfit) },
+        ] : []),
+        { label: 'Purchase value', value: amountOrNothing(supply?.orderValue) },
+        { label: 'Delivery', value: supply?.deliveryStatus, detail: supply?.pendingDeliveryQuantity ? `${supply.pendingDeliveryQuantity} units still to come` : null },
+        { label: 'Landowner', value: landownerParty?.name, detail: project.jdaAgreementReference ? `JDA ${project.jdaAgreementReference}` : null },
+        { label: 'Project notes', value: project.description?.trim(), wide: true },
+    ] as Array<{ label: string; value?: string | null; detail?: string | null; wide?: boolean }>).filter((field) => field.value);
 
     return (
         <div className="space-y-6">
             {error && <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">{error}</div>}
 
-            {showMoney ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {kpiCards.map((item) => (
-                    <PremiumCard key={item.label} className="p-5">
-                        <div className="flex items-start justify-between gap-3">
-                            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">{item.label}</p>
-                            <span className="rounded-full border border-[var(--info-border)] bg-[var(--info-soft)] px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-[var(--info-fg)]">
-                                {item.tone}
-                            </span>
-                        </div>
-                        {loading ? <SkeletonRow className="mt-4 h-7 w-24" /> : <p className="mt-4 text-xl font-semibold text-[var(--text)]">{item.value}</p>}
-                    </PremiumCard>
-                ))}
-            </div> : null}
+            {showMoney ? (
+                <>
+                    <ProjectNextSteps project={project} onChanged={onChanged} />
+                    <ProjectMoneyNumbers projectId={project.id} />
+                </>
+            ) : null}
 
-            <PremiumCard className="p-5">
-                <p className="text-base font-semibold text-[var(--text)]">Project information</p>
-                <dl className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
-                    {overviewFields.map((field) => (
-                        <div key={field.label} className={`min-w-0 ${field.wide ? 'sm:col-span-2 lg:col-span-4' : ''}`}>
-                            <dt className="text-xs font-medium text-[var(--text-muted)]">{field.label}</dt>
-                            <dd className="mt-1 whitespace-pre-line break-words text-sm font-semibold text-[var(--text)]">{field.value}</dd>
-                            {field.detail ? <dd className="mt-0.5 break-words text-xs text-[var(--text-muted)]">{field.detail}</dd> : null}
-                        </div>
-                    ))}
-                </dl>
-            </PremiumCard>
-
-            <div className="grid gap-4 xl:grid-cols-[1.5fr_0.9fr]">
+            <div className={recentActivity.length > 0 ? 'grid gap-4 xl:grid-cols-[1.5fr_0.9fr]' : ''}>
                 <PremiumCard className="p-5">
                     <div className="flex items-center justify-between gap-3">
                         <p className="text-base font-semibold text-[var(--text)]">Project progress</p>
@@ -450,25 +370,44 @@ export function ProjectOverviewPanel({ project, showMoney = true }: { project: P
                             <p className="text-xs text-[var(--text-muted)]">Current stage</p>
                             <p className="mt-1 text-sm font-semibold text-[var(--text)]">{projectProgress.currentStage || 'Not started'}</p>
                         </div>
-                        <div>
-                            <p className="text-xs text-[var(--text-muted)]">Expected completion</p>
-                            <p className="mt-1 text-sm font-semibold text-[var(--text)]">{projectProgress.expectedCompletionDate ? formatDate(projectProgress.expectedCompletionDate) : 'Pending'}</p>
-                        </div>
+                        {projectProgress.expectedCompletionDate ? (
+                            <div>
+                                <p className="text-xs text-[var(--text-muted)]">Expected completion</p>
+                                <p className="mt-1 text-sm font-semibold text-[var(--text)]">{formatDate(projectProgress.expectedCompletionDate)}</p>
+                            </div>
+                        ) : null}
                     </div>
                 </PremiumCard>
 
-                <PremiumCard className="p-5">
-                    <p className="text-base font-semibold text-[var(--text)]">Recent activity</p>
-                    <div className="mt-3 space-y-2">
-                        {recentActivity.length > 0 ? recentActivity.slice(0, 4).map((item) => (
-                            <a key={item.id} href={item.href} className="block rounded-lg border border-[var(--border)] px-3 py-2 hover:border-[var(--primary)]">
-                                <p className="text-sm font-medium text-[var(--text)]">{item.label}</p>
-                                <p className="mt-0.5 text-xs text-[var(--text-muted)]">{item.description}</p>
-                            </a>
-                        )) : <p className="text-sm text-[var(--text-muted)]">No recent activity yet.</p>}
-                    </div>
-                </PremiumCard>
+                {recentActivity.length > 0 ? (
+                    <PremiumCard className="p-5">
+                        <p className="text-base font-semibold text-[var(--text)]">Recent activity</p>
+                        <div className="mt-3 space-y-2">
+                            {recentActivity.slice(0, 4).map((item) => (
+                                <a key={item.id} href={item.href} className="block rounded-lg border border-[var(--border)] px-3 py-2 hover:border-[var(--primary)]">
+                                    <p className="text-sm font-medium text-[var(--text)]">{item.label}</p>
+                                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{item.description}</p>
+                                </a>
+                            ))}
+                        </div>
+                    </PremiumCard>
+                ) : null}
             </div>
+
+            {showMoney ? <ProjectPeopleCard project={project} /> : null}
+
+            <PremiumCard className="p-5">
+                <p className="text-base font-semibold text-[var(--text)]">Project information</p>
+                <dl className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {overviewFields.map((field) => (
+                        <div key={field.label} className={`min-w-0 ${field.wide ? 'sm:col-span-2 lg:col-span-4' : ''}`}>
+                            <dt className="text-xs font-medium text-[var(--text-muted)]">{field.label}</dt>
+                            <dd className="mt-1 whitespace-pre-line break-words text-sm font-semibold text-[var(--text)]">{field.value}</dd>
+                            {field.detail ? <dd className="mt-0.5 break-words text-xs text-[var(--text-muted)]">{field.detail}</dd> : null}
+                        </div>
+                    ))}
+                </dl>
+            </PremiumCard>
 
             {showMoney ? <SourceQuotationCard sourceDocumentId={project.sourceDocumentId} contractAmount={Number(project.contractAmount ?? 0)} /> : null}
         </div>
@@ -476,22 +415,23 @@ export function ProjectOverviewPanel({ project, showMoney = true }: { project: P
 }
 
 export function ProjectExecutionPanel({ projectId, onProjectUpdated }: { projectId: string; onProjectUpdated?: () => Promise<void> | void }) {
+    const [photos, setPhotos] = useState<SitePhoto[]>([]);
+    useEffect(() => {
+        let active = true;
+        void listSitePhotos(projectId).then((rows) => { if (active) setPhotos(rows); });
+        return () => { active = false; };
+    }, [projectId]);
+
     return (
         <div className="space-y-4">
-            <PremiumCard className="p-4">
-                <p className="text-base font-semibold text-[var(--text)]">Execution</p>
-                <p className="mt-1 text-sm text-[var(--text-muted)]">Track stages and site updates.</p>
-            </PremiumCard>
-            <ProjectStagePanel projectId={projectId} onProjectUpdated={onProjectUpdated} />
-            <ProjectProgressPanel projectId={projectId} />
+            <ProjectStagePanel projectId={projectId} photos={photos} onProjectUpdated={onProjectUpdated} />
+            <ProjectProgressPanel projectId={projectId} photos={photos} />
         </div>
     );
 }
 
 export function ProjectFinancePanel({
     projectId,
-    customerMobile,
-    projectName,
     contractValue = 0,
     projectBudget = 0,
     onManageExpenses,
@@ -499,8 +439,6 @@ export function ProjectFinancePanel({
     onManageReceipts,
 }: {
     projectId: string;
-    customerMobile?: string | null;
-    projectName?: string;
     contractValue?: number | null;
     projectBudget?: number | null;
     onManageExpenses: () => void;
@@ -509,6 +447,7 @@ export function ProjectFinancePanel({
 }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [hasInvestors, setHasInvestors] = useState(false);
     const [summary, setSummary] = useState({
         businessModel: 'contract_construction' as NonNullable<ProjectRecord['businessModel']>,
         contractValue: 0,
@@ -520,13 +459,10 @@ export function ProjectFinancePanel({
         bookingReceiptCollections: 0,
         bookingReceiptOutstanding: 0,
         billed: 0,
-        appliedPayments: 0,
         invoiceOutstanding: 0,
         unappliedAdvances: 0,
         netOutstanding: 0,
-        supplierPayments: 0,
-        supplierOutstanding: 0,
-        unpaidDirectExpenses: 0,
+        totalProjectExpenseOutstanding: 0,
         investorFunding: 0,
         expectedProjectMargin: null as number | null,
         budgetRemaining: 0,
@@ -538,10 +474,12 @@ export function ProjectFinancePanel({
         setLoading(true);
         setError(null);
         try {
-            const [projectRow, financial] = await Promise.all([
+            const [projectRow, financial, investors] = await Promise.all([
                 getProject(projectId),
                 getProjectFinancials(projectId),
+                listProjectInvestors(projectId),
             ]);
+            setHasInvestors(investors.length > 0);
             if (!financial) throw new Error('Project financial API returned no data');
 
             const businessModel = projectRow?.businessModel ?? 'contract_construction';
@@ -560,13 +498,10 @@ export function ProjectFinancePanel({
                 bookingReceiptCollections: financial.bookingReceiptCollections,
                 bookingReceiptOutstanding: financial.bookingReceiptOutstanding,
                 billed: financial.billed,
-                appliedPayments: financial.appliedPayments,
                 invoiceOutstanding: financial.invoiceOutstanding,
                 unappliedAdvances: financial.unappliedAdvances,
                 netOutstanding: financial.netOutstanding,
-                supplierPayments: financial.supplierPayments,
-                supplierOutstanding: financial.supplierOutstanding,
-                unpaidDirectExpenses: financial.unpaidDirectExpenses ?? 0,
+                totalProjectExpenseOutstanding: financial.totalProjectExpenseOutstanding ?? 0,
                 investorFunding: financial.investorContributions,
                 expectedProjectMargin: financial.expectedProjectMargin,
                 budgetRemaining: hasProjectBudget ? budget - financial.actualCost : 0,
@@ -589,18 +524,15 @@ export function ProjectFinancePanel({
     const showInvestorFunding = summary.investorFunding > 0 || summary.businessModel === 'property_development';
 
     const financialSummaryCards = [
-        summary.businessModel === 'property_development'
-            ? { label: 'Expected sales value', value: formatINR(summary.contractValue), helper: 'Expected sale value of the units' }
-            : { label: 'Project value', value: formatINR(summary.contractValue), helper: 'Total project value' },
-        ...(showBudget ? [{ label: 'Project budget', value: formatINR(summary.projectBudget), helper: 'Approved estimated cost' }] : []),
-        { label: 'Expense bills', value: formatINR(summary.actualCost), helper: 'Valid supplier and internal bills' },
-        { label: 'Payments received', value: formatINR(summary.customerCollections), helper: summary.businessModel === 'property_development' ? 'Project receipts plus paid flat booking installments' : 'Project receipts, excluding cancelled' },
-        { label: 'Supplier paid', value: formatINR(summary.supplierPayments), helper: 'Recorded payments, excluding cancelled' },
-        { label: 'Pending to Supplier', value: formatINR(summary.supplierOutstanding), helper: 'Supplier bills less recorded payments' },
-        { label: 'Unpaid direct expenses', value: formatINR(summary.unpaidDirectExpenses), helper: 'Direct expenses not yet marked paid' },
-        ...(showInvestorFunding ? [{ label: 'Investor funding', value: formatINR(summary.investorFunding), helper: 'Contributions linked to this project' }] : []),
-        { label: 'Cash In – Cash Out', value: formatINR(summary.netCashFlow), helper: 'Payments received minus project costs paid. Not a bank balance.' },
+        ...fourNumbers(summary),
+        { label: 'Cash in hand from this project', value: summary.netCashFlow, helper: 'Money received minus money paid. Not a bank balance.' },
+        ...(showInvestorFunding ? [{ label: 'Investor funding', value: summary.investorFunding, helper: 'Not counted in the numbers above' }] : []),
     ];
+    const invoiceCards = [
+        { label: 'Invoiced', value: summary.billed, helper: 'Issued invoices' },
+        { label: 'Not paid yet', value: summary.invoiceOutstanding, helper: 'Before using advances' },
+        { label: 'Advance left', value: summary.unappliedAdvances, helper: 'Received, not used for an invoice yet' },
+    ].filter((item) => item.value > 0);
 
     return (
         <div className="space-y-6">
@@ -608,14 +540,13 @@ export function ProjectFinancePanel({
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <p className="text-base font-semibold text-[var(--text)]">Financial summary</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Actual money in, money out and project budget status.</p>
+                        <p className="mt-1 text-sm text-[var(--text-muted)]">Money in, money out and the budget.</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                         <AppButton variant="secondary" onClick={() => void loadSummary()} loading={loading} loadingText="Refreshing…">
                             <RefreshCcw className="h-4 w-4" /> Refresh
                         </AppButton>
-                        <AppButton variant="secondary" onClick={onManageInvoices}>Open Invoices</AppButton>
-                        <AppButton variant="secondary" onClick={onManageReceipts}>Open Receipts</AppButton>
+                        <AppButton variant="secondary" onClick={onManageInvoices}>Open invoices</AppButton>
                     </div>
                 </div>
 
@@ -627,30 +558,23 @@ export function ProjectFinancePanel({
                     {financialSummaryCards.map((item) => (
                         <div key={item.label} className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
                             <p className="text-xs font-semibold text-[var(--text-muted)]">{item.label}</p>
-                            <p className="mt-2 text-lg font-semibold tabular-nums text-[var(--text)]">{loading ? '…' : item.value}</p>
+                            <p className="mt-2 text-lg font-semibold tabular-nums text-[var(--text)]">{loading ? '…' : formatINR(item.value)}</p>
                             <p className="mt-1 text-xs text-[var(--text-muted)]">{item.helper}</p>
                         </div>
                     ))}
                 </div>
 
-                <div className="mt-4">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">Invoices and receipts</p>
-                    <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-                        {[
-                            { label: 'Invoiced', value: summary.billed, helper: 'Issued invoices' },
-                            { label: 'Adjusted against invoices', value: summary.appliedPayments, helper: 'Receipts adjusted against these invoices' },
-                            { label: 'Pending from Customer', value: summary.invoiceOutstanding, helper: 'Invoiced less payments adjusted' },
-                            { label: 'Not yet adjusted', value: summary.unappliedAdvances, helper: 'Project receipts not yet adjusted against an invoice' },
-                            { label: 'Pending after advances', value: summary.netOutstanding, helper: "Pending from customer less each customer's advances" },
-                        ].map((item) => (
+                {!loading && invoiceCards.length > 0 ? (
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                        {invoiceCards.map((item) => (
                             <div key={item.label} className="rounded-xl border border-[var(--border)] p-3">
                                 <p className="text-xs font-semibold text-[var(--text-muted)]">{item.label}</p>
-                                <p className="mt-1 text-base font-semibold tabular-nums text-[var(--text)]">{loading ? '…' : formatINR(item.value)}</p>
+                                <p className="mt-1 text-base font-semibold tabular-nums text-[var(--text)]">{formatINR(item.value)}</p>
                                 <p className="mt-1 text-xs text-[var(--text-muted)]">{item.helper}</p>
                             </div>
                         ))}
                     </div>
-                </div>
+                ) : null}
 
                 {summary.businessModel === 'property_development' && (
                     <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -669,32 +593,21 @@ export function ProjectFinancePanel({
                     </div>
                 )}
 
-                <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                    <div className="flex items-center justify-between gap-3">
-                        <div>
-                            <p className="text-xs font-semibold text-[var(--text-muted)]">Budget status</p>
-                            <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                                {loading
-                                    ? 'Loading budget summary…'
-                                    : showBudget
-                                        ? `${formatINR(Math.max(summary.budgetRemaining, 0))} remaining against the project budget`
-                                        : 'No project budget has been set'}
+                {showBudget && !loading ? (
+                    <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
+                        <div className="flex items-center justify-between gap-3">
+                            <p className="text-sm text-[var(--text)]">
+                                {summary.budgetRemaining >= 0
+                                    ? <><span className="font-semibold">{formatINR(summary.budgetRemaining)}</span> left of the {formatINR(summary.projectBudget)} budget</>
+                                    : <><span className="font-semibold">{formatINR(-summary.budgetRemaining)}</span> over the {formatINR(summary.projectBudget)} budget</>}
                             </p>
+                            <StatusPill label={summary.budgetRemaining >= 0 ? 'On track' : 'Over budget'} tone={summary.budgetRemaining >= 0 ? 'success' : 'warning'} />
                         </div>
-                        <StatusPill
-                            label={loading ? 'Loading' : !showBudget ? 'Not set' : summary.budgetRemaining >= 0 ? 'On track' : 'Over budget'}
-                            tone={loading || !showBudget ? 'neutral' : summary.budgetRemaining >= 0 ? 'success' : 'warning'}
-                        />
+                        <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--border)]">
+                            <div className="h-full rounded-full bg-[var(--primary)]" style={{ width: `${Math.max(0, Math.min(100, summary.budgetUtilization))}%` }} />
+                        </div>
                     </div>
-                    {showBudget && (
-                        <>
-                            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--border)]">
-                                <div className="h-full rounded-full bg-[var(--primary)]" style={{ width: `${Math.max(0, Math.min(100, summary.budgetUtilization))}%` }} />
-                            </div>
-                            <p className="mt-2 text-xs text-[var(--text-muted)]">Budget utilization: {loading ? '…' : `${Math.round(summary.budgetUtilization)}%`}</p>
-                        </>
-                    )}
-                </div>
+                ) : null}
 
                 {summary.expectedProjectMargin !== null && (
                     <p className="mt-3 text-sm text-[var(--text-muted)]">
@@ -707,7 +620,7 @@ export function ProjectFinancePanel({
                 <div className="mb-3 flex items-center justify-between gap-3">
                     <div>
                         <p className="text-sm font-semibold text-[var(--text)]">Project expenses</p>
-                        <p className="mt-1 text-xs text-[var(--text-muted)]">Summary and latest entries. Add, pay or cancel expenses on the Expenses page.</p>
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">The latest ones. Add, pay or cancel on the Expenses page.</p>
                     </div>
                     <AppButton variant="secondary" onClick={onManageExpenses}><ArrowUpRight className="h-4 w-4" /> Open Expenses</AppButton>
                 </div>
@@ -716,21 +629,18 @@ export function ProjectFinancePanel({
 
             <PremiumCard className="p-4 sm:p-5">
                 <div className="mb-3 flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-sm font-semibold text-[var(--text)]">Customer receipts</p>
-                        <p className="mt-1 text-xs text-[var(--text-muted)]">Read-only view of customer payments received.</p>
-                    </div>
-                    <AppButton variant="secondary" onClick={onManageReceipts}><ArrowUpRight className="h-4 w-4" /> Open Receipts</AppButton>
+                    <p className="text-sm font-semibold text-[var(--text)]">Payments received</p>
+                    <AppButton variant="secondary" onClick={onManageReceipts}><ArrowUpRight className="h-4 w-4" /> Open payments</AppButton>
                 </div>
-                <ProjectReceiptPanel projectId={projectId} customerMobile={customerMobile} projectName={projectName} readOnly />
+                <ProjectReceiptPanel projectId={projectId} />
             </PremiumCard>
 
-            <PremiumCard className="p-4 sm:p-5">
-                <div className="mb-3 flex items-center justify-between gap-3">
-                    <div><p className="text-sm font-semibold text-[var(--text)]">Investors and contributions</p></div>
-                </div>
-                <ProjectInvestorsPanel projectId={projectId} />
-            </PremiumCard>
+            {hasInvestors ? (
+                <section className="space-y-3">
+                    <h2 className="text-sm font-semibold text-[var(--text)]">Investors and contributions</h2>
+                    <ProjectInvestorsPanel projectId={projectId} />
+                </section>
+            ) : null}
         </div>
     );
 }
@@ -1518,7 +1428,7 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
     );
 }
 
-export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: string; onProjectUpdated?: () => Promise<void> | void }) {
+export function ProjectStagePanel({ projectId, photos, onProjectUpdated }: { projectId: string; photos: SitePhoto[]; onProjectUpdated?: () => Promise<void> | void }) {
     const [stages, setStages] = useState<ProjectStageRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
@@ -1613,6 +1523,20 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
         await onProjectUpdated?.();
     };
 
+    const move = async (stage: ProjectStageRecord, status: ProjectStageStatus) => {
+        setSaving(true);
+        const saved = await updateProjectStageResult(stage.id, { status });
+        setSaving(false);
+        if (!saved.ok) {
+            push('error', saved.error || 'Could not update this stage right now. Please try again.');
+            return;
+        }
+        push('success', status === 'completed' ? `${stage.name} is finished.` : `${stage.name} has started.`);
+        await loadStages();
+        if (saved.data.projectStatusSuggestion === 'completed') setCompletePromptOpen(true);
+        else await onProjectUpdated?.();
+    };
+
     const handleMarkProjectCompleted = async () => {
         setCompletePromptOpen(false);
         const updatedProject = await updateProject(projectId, { status: 'completed' });
@@ -1642,9 +1566,14 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
 
     const stageProgress = computeStageProgress(stages);
     const stagesColumns: Column<(typeof stages)[number]>[] = [
-        { key: 'stage', header: 'Stage', cell: (stage) => <span className="font-medium text-[var(--text)]">{stage.name}</span> },
-        { key: 'startdate', header: 'Start date', cell: (stage) => <CellText>{stage.plannedStartDate ? formatDate(stage.plannedStartDate) : '-'}</CellText> },
-        { key: 'expectedcompletion', header: 'Expected completion', cell: (stage) => <CellText>{stage.plannedEndDate ? formatDate(stage.plannedEndDate) : '-'}</CellText> },
+        { key: 'stage', header: 'Stage', cell: (stage) => (
+            <div>
+                <span className="font-medium text-[var(--text)]">{stage.name}</span>
+                <SitePhotos photos={photos.filter((photo) => photo.stageId === stage.id)} limit={3} />
+            </div>
+        ) },
+        ...(stages.some((stage) => stage.plannedStartDate) ? [{ key: 'startdate', header: 'Start date', cell: (stage: ProjectStageRecord) => <CellText>{stage.plannedStartDate ? formatDate(stage.plannedStartDate) : '-'}</CellText> }] : []),
+        ...(stages.some((stage) => stage.plannedEndDate) ? [{ key: 'expectedcompletion', header: 'Expected completion', cell: (stage: ProjectStageRecord) => <CellText>{stage.plannedEndDate ? formatDate(stage.plannedEndDate) : '-'}</CellText> }] : []),
         { key: 'status', header: 'Status', cell: (stage) => <StatusPill label={stageStatusLabelMap[stage.status] ?? stage.status} tone={stage.status === 'completed' ? 'success' : stage.status === 'skipped' ? 'warning' : stage.status === 'in_progress' ? 'info' : stage.status === 'on_hold' ? 'warning' : 'neutral'} /> },
         { key: 'completion', header: 'Completion', cell: (stage) => <CellText>{stage.status === 'skipped' ? '—' : `${stage.completionPercentage}%`}</CellText> },
         {
@@ -1653,8 +1582,15 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
             kind: 'actions',
             cell: (stage) => (
                 <RowActions>
-                    <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openEdit(stage)} />
-                    <RowActionButton label="Delete" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteId(stage.id)} />
+                    {stage.status === 'pending' || stage.status === 'on_hold' ? <AppButton variant="secondary" className="!min-h-[36px] !px-3 !py-1 text-xs" disabled={saving} onClick={() => void move(stage, 'in_progress')}>{stage.status === 'pending' ? 'Start' : 'Continue'}</AppButton> : null}
+                    {stage.status === 'in_progress' ? <AppButton variant="primary" className="!min-h-[36px] !px-3 !py-1 text-xs" disabled={saving} onClick={() => void move(stage, 'completed')}>Finish</AppButton> : null}
+                    <RowMenu
+                        label={`More actions for ${stage.name}`}
+                        items={[
+                            { label: 'Edit', icon: <Pencil className="h-4 w-4" />, onSelect: () => openEdit(stage) },
+                            { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setDeleteId(stage.id) },
+                        ]}
+                    />
                 </RowActions>
             ),
         },
@@ -1665,8 +1601,7 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
             <PremiumCard className="p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Project stages</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Track the project lifecycle across physical milestones.</p>
+                        <p className="text-base font-semibold text-[var(--text)]">Work stages</p>
                         {stageProgress.percent !== null ? (
                             <p className="mt-1 text-sm font-medium text-[var(--text)]">
                                 Overall progress: {stageProgress.percent}%
@@ -1759,7 +1694,7 @@ export function ProjectStagePanel({ projectId, onProjectUpdated }: { projectId: 
     );
 }
 
-export function ProjectProgressPanel({ projectId }: { projectId: string }) {
+export function ProjectProgressPanel({ projectId, photos }: { projectId: string; photos: SitePhoto[] }) {
     const [updates, setUpdates] = useState<ProjectProgressUpdateRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
@@ -1889,7 +1824,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                 <div className="flex items-center justify-between gap-3">
                     <div>
                         <p className="text-base font-semibold text-[var(--text)]">Site updates</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Recent progress reports and field observations.</p>
+                        <p className="mt-1 text-sm text-[var(--text-muted)]">Photos and notes from the site.</p>
                     </div>
                     <AppButton variant="primary" onClick={openCreate}><Plus className="h-4 w-4" /> Add update</AppButton>
                 </div>
@@ -1903,16 +1838,17 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                                 <div className="flex items-center justify-between gap-3">
                                     <p className="font-semibold text-[var(--text)]">{update.title}</p>
                                     <div className="flex items-center gap-2">
-                                        <StatusPill label={update.visibilityStatus} tone={update.visibilityStatus === 'published' ? 'success' : 'neutral'} />
+                                        <StatusPill label={update.visibilityStatus === 'published' ? 'Customer sees this' : 'Only your team'} tone={update.visibilityStatus === 'published' ? 'success' : 'neutral'} />
                                         <AppButton variant="ghost" className={tableEditButtonClass} onClick={() => openEdit(update)}><Pencil className="h-4 w-4" /></AppButton>
                                         <AppButton variant="danger" className={tableDeleteButtonClass} onClick={() => setDeleteId(update.id)}><Trash2 className="h-4 w-4" /></AppButton>
                                     </div>
                                 </div>
-                                <p className="mt-2 text-sm text-[var(--text-muted)]">{update.description || 'No notes for this update.'}</p>
+                                {update.description ? <p className="mt-2 text-sm text-[var(--text-muted)]">{update.description}</p> : null}
+                                <SitePhotos photos={photos.filter((photo) => photo.id === update.id)} />
                                 <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
                                     {update.stageName ? <span>Stage: {update.stageName}</span> : null}
                                     <span>{update.updateDate ? formatDate(update.updateDate) : 'Date pending'}</span>
-                                    <span>{update.progressPercentage !== null && update.progressPercentage !== undefined ? `${update.progressPercentage}% progress` : 'Progress pending'}</span>
+                                    {update.progressPercentage !== null && update.progressPercentage !== undefined ? <span>{update.progressPercentage}% progress</span> : null}
                                 </div>
                             </div>
                         ))}
@@ -1936,9 +1872,9 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                             <Field label="Progress % (note for this update)">
                                 <input type="number" min="0" max="100" className={inputClass} value={form.progressPercentage} onChange={(event) => setForm((prev) => ({ ...prev, progressPercentage: event.target.value }))} />
                             </Field>
-                            <Field label="Visibility">
+                            <Field label="Who can see this">
                                 <select className={inputClass} value={form.visibilityStatus} onChange={(event) => setForm((prev) => ({ ...prev, visibilityStatus: event.target.value as ProjectProgressVisibility }))}>
-                                    {progressVisibilityStatuses.map((status) => <option key={status} value={status}>{status === 'draft' ? 'Draft — internal, still being prepared' : 'Published — visible to project viewers'}</option>)}
+                                    {progressVisibilityStatuses.map((status) => <option key={status} value={status}>{status === 'draft' ? 'Only your team' : 'The customer sees this'}</option>)}
                                 </select>
                             </Field>
                             <Field label="Update date">
@@ -1948,7 +1884,7 @@ export function ProjectProgressPanel({ projectId }: { projectId: string }) {
                                 <textarea className={`${inputClass} min-h-[96px]`} value={form.description} onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} />
                             </Field>
                         </div>
-                        <p className="-mt-2 text-xs text-[var(--text-muted)]">Draft updates stay internal. Published updates are visible to project viewers. Project progress is calculated from the stages, not from this percentage.</p>
+                        <p className="-mt-2 text-xs text-[var(--text-muted)]">Project progress is calculated from the stages, not from this percentage.</p>
 
                         <div className="flex justify-end gap-2 pt-1">
                             <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>
@@ -1996,10 +1932,6 @@ export function ProjectExpensePanel({ projectId, limit = 8 }: { projectId: strin
     // Paid and balance come from the server (same rules as the reports); a direct expense is paid in full or not at all.
     const paidOf = (expense: ProjectExpenseRecord) => expense.paidAmount ?? (expense.expenseType === 'direct' && expense.status === 'paid' ? Number(expense.billAmount ?? 0) : 0);
     const dueOf = (expense: ProjectExpenseRecord) => expense.outstandingAmount ?? Math.max(0, Number(expense.billAmount ?? 0) - paidOf(expense));
-    const totals = active.reduce(
-        (acc, expense) => ({ spent: acc.spent + Number(expense.billAmount ?? 0), paid: acc.paid + paidOf(expense), due: acc.due + dueOf(expense) }),
-        { spent: 0, paid: 0, due: 0 },
-    );
     const dateOf = (expense: ProjectExpenseRecord) => Date.parse(expense.billDate || expense.createdAt || '') || 0;
     const latest = [...active].sort((a, b) => dateOf(b) - dateOf(a)).slice(0, limit);
 
@@ -2027,20 +1959,6 @@ export function ProjectExpensePanel({ projectId, limit = 8 }: { projectId: strin
 
     return (
         <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-[var(--border)] p-3">
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Spent</p>
-                    <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--text)]">{formatINR(totals.spent)}</p>
-                </div>
-                <div className="rounded-xl border border-[var(--border)] p-3">
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Paid</p>
-                    <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--success-fg)]">{formatINR(totals.paid)}</p>
-                </div>
-                <div className="rounded-xl border border-[var(--border)] p-3">
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Still to pay</p>
-                    <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--text)]">{formatINR(totals.due)}</p>
-                </div>
-            </div>
             <div>
                 <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
                     Latest expenses{active.length > latest.length ? ` (${latest.length} of ${active.length})` : ''}
@@ -2051,116 +1969,26 @@ export function ProjectExpensePanel({ projectId, limit = 8 }: { projectId: strin
     );
 }
 
-export function ProjectReceiptPanel({ projectId, customerMobile, projectName, readOnly = false }: { projectId: string; customerMobile?: string | null; projectName?: string; readOnly?: boolean }) {
+/** Read-only list of the customer payments. They are added and cancelled on the Invoices & Payments page. */
+function ProjectReceiptPanel({ projectId }: { projectId: string }) {
     const [receipts, setReceipts] = useState<ProjectReceiptRecord[]>([]);
     const [loading, setLoading] = useState(true);
-    const [modalOpen, setModalOpen] = useState(false);
-    const [editing, setEditing] = useState<ProjectReceiptRecord | null>(null);
-    const [deleteId, setDeleteId] = useState<string | null>(null);
-    const [saving, setSaving] = useState(false);
-    const [form, setForm] = useState({
-        receiptNumber: '',
-        amount: '',
-        paymentMethod: 'cash' as ProjectReceiptPaymentMethod,
-        receivedDate: '',
-        referenceNumber: '',
-        notes: '',
-    });
-    const { push } = useToast();
-
-    const loadReceipts = async () => {
-        setLoading(true);
-        setReceipts(await listProjectReceipts(projectId));
-        setLoading(false);
-    };
 
     useEffect(() => {
-        void loadReceipts();
+        let active = true;
+        setLoading(true);
+        void listProjectReceipts(projectId).then((rows) => {
+            if (!active) return;
+            setReceipts(rows);
+            setLoading(false);
+        });
+        return () => { active = false; };
     }, [projectId]);
 
-    const openCreate = () => {
-        setEditing(null);
-        setForm({ receiptNumber: `RCP-${Date.now()}`, amount: '', paymentMethod: 'cash', receivedDate: '', referenceNumber: '', notes: '' });
-        setModalOpen(true);
-    };
+    if (loading) return <p className="text-sm text-[var(--text-muted)]">Loading payments…</p>;
+    if (receipts.length === 0) return <EmptyState icon={<CalendarClock className="h-5 w-5" />} title="No payments yet" description="Payments from the customer appear here." />;
 
-    const openEdit = (receipt: ProjectReceiptRecord) => {
-        setEditing(receipt);
-        setForm({
-            receiptNumber: receipt.receiptNumber,
-            amount: String(receipt.amount ?? ''),
-            paymentMethod: receipt.paymentMethod,
-            receivedDate: asInputDate(receipt.receivedDate),
-            referenceNumber: receipt.referenceNumber || '',
-            notes: receipt.notes || '',
-        });
-        setModalOpen(true);
-    };
-
-    const handleSave = async (event: React.FormEvent) => {
-        event.preventDefault();
-        const amount = parseNumber(form.amount);
-        if (amount === null || amount <= 0) {
-            push('error', 'Amount must be greater than 0.');
-            return;
-        }
-        if (!form.receiptNumber.trim()) {
-            push('error', 'Receipt number is required.');
-            return;
-        }
-
-        setSaving(true);
-        const payload = {
-            receiptNumber: form.receiptNumber.trim(),
-            amount,
-            paymentMethod: form.paymentMethod,
-            receivedDate: form.receivedDate || null,
-            referenceNumber: form.referenceNumber.trim() || null,
-            notes: form.notes.trim() || null,
-        };
-
-        const result = editing
-            ? await updateProjectReceipt(editing.id, payload)
-            : await createProjectReceipt({ projectId, ...payload });
-        setSaving(false);
-
-        if (!result) {
-            push('error', editing ? 'Could not update this receipt right now. Please try again.' : 'Could not create this receipt right now. Please try again.');
-            return;
-        }
-
-        push('success', editing ? 'Receipt updated successfully.' : 'Receipt created successfully.');
-        setModalOpen(false);
-        await loadReceipts();
-    };
-
-    const handleDelete = async () => {
-        if (!deleteId) return;
-        const ok = await deleteProjectReceipt(deleteId);
-        setDeleteId(null);
-        if (!ok) {
-            push('error', 'Could not delete this receipt right now. Please try again.');
-            return;
-        }
-        push('success', 'Receipt deleted successfully.');
-        await loadReceipts();
-    };
-
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading payments received...</div>;
-
-    const receiptActionsColumn: Column<ProjectReceiptRecord> = {
-        key: 'actions',
-        header: 'Actions',
-        kind: 'actions',
-        cell: (receipt) => receipt.voidedAt ? <CellText>—</CellText> : (
-            <RowActions>
-                <RowActionButton label="Edit" icon={<Pencil className="h-4 w-4" />} onClick={() => openEdit(receipt)} />
-                <RowActionButton label="Delete" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteId(receipt.id)} />
-            </RowActions>
-        ),
-    };
-
-    const receiptsColumns: Column<ProjectReceiptRecord>[] = [
+    const columns: Column<ProjectReceiptRecord>[] = [
         {
             key: 'receipt',
             header: 'Receipt',
@@ -2172,85 +2000,17 @@ export function ProjectReceiptPanel({ projectId, customerMobile, projectName, re
             ),
         },
         { key: 'date', header: 'Date', cell: (receipt) => <CellText>{receipt.receivedDate ? formatDate(receipt.receivedDate) : '-'}</CellText> },
-        { key: 'method', header: 'Method', cell: (receipt) => <CellText>{receipt.paymentMethod}</CellText> },
+        { key: 'method', header: 'Method', cell: (receipt) => <CellText>{paymentMethodLabel(receipt.paymentMethod)}</CellText> },
         { key: 'amount', header: 'Amount', align: 'right', cell: (receipt) => <span className={receipt.voidedAt ? 'font-medium text-[var(--text-muted)] line-through' : 'font-medium text-[var(--text)]'}>{formatINR(Number(receipt.amount ?? 0))}</span> },
-        ...(!readOnly ? [receiptActionsColumn] : []),
     ];
 
     return (
         <>
-            <PremiumCard className="p-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Payments received</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">{readOnly ? 'Read-only view.' : 'Customer receipts and payment references.'}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        {!readOnly && <AppButton variant="primary" onClick={openCreate}><Plus className="h-4 w-4" /> Add receipt</AppButton>}
-                        {!readOnly && customerMobile ? (
-                            <a href={`https://wa.me/${customerMobile}?text=${encodeURIComponent(`Project: ${projectName || 'Project'}\nPayment received summary\nTotal payments received: ${formatINR(activeReceiptTotal(receipts))}`)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-[var(--success-border)] bg-[var(--success-soft)] px-3 py-2 text-sm font-medium text-[var(--success-fg)]">
-                                <MessageCircle className="h-4 w-4" /> Share summary
-                            </a>
-                        ) : null}
-                    </div>
-                </div>
-
-                {receipts.length === 0 ? (
-                    <div className="mt-4"><EmptyState icon={<CalendarClock className="h-5 w-5" />} title="No payments recorded" description="Add customer receipts for this project." /></div>
-                ) : (
-                    <>
-                        <DataTable className="mt-4" caption="Receipts" columns={receiptsColumns} rows={receipts} rowKey={(receipt) => String(receipt.id)} />
-                        <p className="mt-3 text-right text-sm text-[var(--text-muted)]">
-                            Total received <span className="font-semibold tabular-nums text-[var(--text)]">{formatINR(activeReceiptTotal(receipts))}</span>
-                            {receipts.some((receipt) => receipt.voidedAt) ? ' · cancelled receipts are not counted' : ''}
-                        </p>
-                    </>
-                )}
-            </PremiumCard>
-
-            {!readOnly && modalOpen && (
-                <Modal eyebrow="Receipt" title={editing ? 'Edit receipt' : 'Add receipt'} onClose={() => setModalOpen(false)} size="lg">
-                    <form onSubmit={handleSave} className="space-y-4">
-                        <div className="grid gap-3 md:grid-cols-2">
-                            <Field label="Receipt number" required>
-                                <input className={inputClass} value={form.receiptNumber} onChange={(event) => setForm((prev) => ({ ...prev, receiptNumber: event.target.value }))} />
-                            </Field>
-                            <Field label="Amount" required>
-                                <input type="number" min="0" step="0.01" className={inputClass} value={form.amount} onChange={(event) => setForm((prev) => ({ ...prev, amount: event.target.value }))} />
-                            </Field>
-                            <Field label="Payment method">
-                                <select className={inputClass} value={form.paymentMethod} onChange={(event) => setForm((prev) => ({ ...prev, paymentMethod: event.target.value as ProjectReceiptPaymentMethod }))}>
-                                    {receiptMethods.map((method) => <option key={method} value={method}>{method}</option>)}
-                                </select>
-                            </Field>
-                            <Field label="Received date">
-                                <input type="date" className={inputClass} value={form.receivedDate} onChange={(event) => setForm((prev) => ({ ...prev, receivedDate: event.target.value }))} />
-                            </Field>
-                            <Field label="Reference number">
-                                <input className={inputClass} value={form.referenceNumber} onChange={(event) => setForm((prev) => ({ ...prev, referenceNumber: event.target.value }))} />
-                            </Field>
-                            <Field label="Notes">
-                                <textarea className={`${inputClass} min-h-[96px]`} value={form.notes} onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))} />
-                            </Field>
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={saving}>{saving ? 'Saving...' : editing ? 'Save changes' : 'Add receipt'}</AppButton>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
-            <ConfirmDialog
-                open={!!deleteId}
-                title="Delete receipt?"
-                message="This will remove the selected receipt from project records."
-                danger
-                confirmLabel="Delete receipt"
-                onConfirm={handleDelete}
-                onCancel={() => setDeleteId(null)}
-            />
+            <DataTable caption="Payments received" columns={columns} rows={receipts} rowKey={(receipt) => String(receipt.id)} />
+            <p className="mt-3 text-right text-sm text-[var(--text-muted)]">
+                Total received <span className="font-semibold tabular-nums text-[var(--text)]">{formatINR(activeReceiptTotal(receipts))}</span>
+                {receipts.some((receipt) => receipt.voidedAt) ? ' · cancelled receipts are not counted' : ''}
+            </p>
         </>
     );
 }
@@ -2505,163 +2265,6 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                 message="This will remove the selected document from the project."
                 danger
                 confirmLabel="Delete document"
-                onConfirm={handleDelete}
-                onCancel={() => setDeleteId(null)}
-            />
-        </>
-    );
-}
-
-const titleCaseStatus = (value?: string | null) => (value ? value.charAt(0).toUpperCase() + value.slice(1) : '');
-
-export function ProjectClientAccessPanel({ projectId }: { projectId: string }) {
-    const [accessRows, setAccessRows] = useState<ProjectClientAccessRecord[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [modalOpen, setModalOpen] = useState(false);
-    const [deleteId, setDeleteId] = useState<string | null>(null);
-    const [saving, setSaving] = useState(false);
-    const [availableContacts, setAvailableContacts] = useState<PartyRecord[]>([]);
-    const [selectedContactId, setSelectedContactId] = useState('');
-    const [selectedContactEmail, setSelectedContactEmail] = useState('');
-    const { push } = useToast();
-
-    const loadAccess = async () => {
-        setLoading(true);
-        setAccessRows(await listProjectClientAccess(projectId));
-        setLoading(false);
-    };
-
-    useEffect(() => {
-        void loadAccess();
-    }, [projectId]);
-
-    useEffect(() => {
-        if (!modalOpen) return;
-
-        let active = true;
-        const loadCustomerContacts = async () => {
-            const contacts = await listParties(undefined, 'customer', '', { activeOnly: true });
-            if (!active) return;
-            setAvailableContacts(contacts.filter((party) => party.isCustomer && party.isActive));
-        };
-
-        void loadCustomerContacts();
-        return () => {
-            active = false;
-        };
-    }, [modalOpen]);
-
-    const handleCreate = async (event: React.FormEvent) => {
-        event.preventDefault();
-        const email = selectedContactEmail.trim();
-        if (!selectedContactId && !email) {
-            push('error', 'Select an active customer before granting access.');
-            return;
-        }
-
-        setSaving(true);
-        const created = await createProjectClientAccessResult({ projectId, email });
-        setSaving(false);
-
-        if (!created.ok) {
-            push('error', created.error || 'Could not grant customer access right now. Please try again.');
-            return;
-        }
-
-        push('success', 'Customer access granted successfully.');
-        setSelectedContactId('');
-        setSelectedContactEmail('');
-        setModalOpen(false);
-        await loadAccess();
-    };
-
-    const handleDelete = async () => {
-        if (!deleteId) return;
-        const result = await revokeProjectClientAccessResult(deleteId);
-        setDeleteId(null);
-        if (!result.ok) {
-            push('error', result.error || 'Could not revoke customer access right now. Please try again.');
-            return;
-        }
-        push('success', 'Customer access revoked successfully.');
-        await loadAccess();
-    };
-
-    if (loading) return <div className="rounded-2xl border border-[var(--border)] bg-white p-6 text-sm text-[var(--text-muted)]">Loading customer access...</div>;
-
-    return (
-        <>
-            <PremiumCard className="p-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Customer access</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Who has access to project updates and shared financial visibility.</p>
-                    </div>
-                    <AppButton variant="primary" onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> Grant access</AppButton>
-                </div>
-                {accessRows.length === 0 ? (
-                    <div className="mt-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-soft)] p-4 text-sm text-[var(--text-muted)]">No customer access assigned yet.</div>
-                ) : (
-                    <div className="mt-4 space-y-2">
-                        {accessRows.map((row) => (
-                            <div key={row.id} className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-white px-3 py-2.5">
-                                <div>
-                                    <p className="text-sm font-medium text-[var(--text)]">{row.email}</p>
-                                    <p className="text-xs text-[var(--text-muted)]">Invited {row.invitedAt ? formatDate(row.invitedAt) : 'recently'}</p>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <StatusPill label={titleCaseStatus(row.invitationStatus)} tone={row.invitationStatus === 'accepted' ? 'success' : row.invitationStatus === 'pending' ? 'info' : 'warning'} />
-                                    <AppButton variant="danger" className={tableDeleteButtonClass} onClick={() => setDeleteId(row.id)}><Trash2 className="h-4 w-4" /></AppButton>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </PremiumCard>
-
-            {modalOpen && (
-                <Modal eyebrow="Customer access" title="Grant customer access" onClose={() => setModalOpen(false)} size="md">
-                    <form onSubmit={handleCreate} className="space-y-4">
-                        <Field label="Customer" required>
-                            <select
-                                className={inputClass}
-                                value={selectedContactId}
-                                onChange={(event) => {
-                                    const nextValue = event.target.value;
-                                    setSelectedContactId(nextValue);
-                                    const selectedParty = availableContacts.find((party) => party.id === nextValue);
-                                    setSelectedContactEmail(selectedParty?.email ?? '');
-                                }}
-                            >
-                                <option value="">Select an existing customer</option>
-                                {availableContacts.map((party) => (
-                                    <option key={party.id} value={party.id}>{party.name} {party.email ? `- ${party.email}` : ''}</option>
-                                ))}
-                            </select>
-                        </Field>
-
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text-secondary)]">
-                            <span className="font-medium">Email:</span> {selectedContactEmail || 'No customer selected'}
-                        </div>
-
-                        <div className="rounded-xl border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-fg)]">
-                            The customer must already have an application account. If not, invite or create the user account first.
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <AppButton variant="secondary" onClick={() => setModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={saving || !selectedContactId}>{saving ? 'Saving...' : 'Grant access'}</AppButton>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
-            <ConfirmDialog
-                open={!!deleteId}
-                title="Revoke customer access?"
-                message="This will revoke selected customer access to project updates."
-                danger
-                confirmLabel="Revoke customer access"
                 onConfirm={handleDelete}
                 onCancel={() => setDeleteId(null)}
             />

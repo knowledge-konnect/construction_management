@@ -125,7 +125,7 @@ export async function listSiteUpdates(companyId: string, { projectId, userId }: 
     if (projectId && !UUID.test(projectId)) return [];
     let query = supabaseAdmin
         .from('project_progress_updates')
-        .select('id, project_id, stage_id, title, description, created_by, created_at, projects!project_id!inner(name, company_id, deleted_at)')
+        .select('id, project_id, stage_id, title, description, visibility_status, created_by, created_at, projects!project_id!inner(name, company_id, deleted_at)')
         .eq('projects.company_id', companyId)
         .is('projects.deleted_at', null);
     if (projectId) query = query.eq('project_id', projectId);
@@ -151,10 +151,12 @@ export async function listSiteUpdates(companyId: string, { projectId, userId }: 
             id: row.id,
             projectId: row.project_id,
             projectName: [row.projects].flat()[0]?.name ?? '',
+            stageId: row.stage_id ?? null,
             stage: row.stage_id ? row.title : null,
             note: row.description ?? '',
             by: names.get(row.created_by) ?? '',
             at: row.created_at,
+            shared: row.visibility_status === 'published',
             photoUrl: photos.get(photoPath(companyId, row.project_id, row.id)) ?? null,
         }))
         .filter((row) => row.photoUrl); // updates written on the website have no photo
