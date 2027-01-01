@@ -163,7 +163,7 @@ export default function ProjectStep() {
     <div className="space-y-6">
       <SectionCard title="Quotation Information">
         <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
-          <Field label="Quotation Number" required>
+          <Field label="Quotation Number">
             {canOverrideNumber ? (
               <TextInput
                 value={numberDraft}

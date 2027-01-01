@@ -275,7 +275,10 @@ export async function createPurchaseOrderForProject(projectId: string, companyId
         .select('*')
         .single();
 
-    if (poError) throw poError;
+    if (poError) {
+        if ((poError as any).code === '23505') throw Object.assign(new Error('This purchase order number is already used. Enter a different number.'), { statusCode: 409 });
+        throw poError;
+    }
 
     const lineRows = lines.map((line) => ({
         purchase_order_id: poData.id,
@@ -399,6 +402,16 @@ export async function cancelPurchaseOrder(id: string, companyId: string) {
         const err: any = new Error('Purchase order not found.');
         err.statusCode = 404;
         throw err;
+    }
+
+    const { count, error: receiptError } = await supabaseAdmin
+        .from('material_receipts')
+        .select('id', { count: 'exact', head: true })
+        .eq('purchase_order_id', id)
+        .eq('status', 'accepted');
+    if (receiptError) throw receiptError;
+    if ((count ?? 0) > 0) {
+        throw Object.assign(new Error('Material was already received on this order, so it cannot be cancelled. Mark it as completed instead.'), { statusCode: 409 });
     }
 
     const { data, error } = await supabaseAdmin

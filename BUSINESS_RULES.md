@@ -195,6 +195,8 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - Purchase orders belong to a company/project and reference a supplier party.
 - PO number is unique within a company.
 - PO statuses: `draft`, `approved`, `cancelled`, `closed`.
+- An order made on the website is `approved` at once: only owners and admins can create one. A delivery needs an approved order. An order with an accepted delivery cannot be cancelled; mark it completed.
+- "Enter supplier bill" on a delivered order opens the supplier bill form filled from the order. The bill description starts with `<PO number>:`, which is how the order shows that its bill exists. There is no database link.
 - PO line quantity/rate/line amount are non-negative; total is subtotal plus tax.
 - Material receipts belong to a PO and supplier party and belong to the same company/project scope.
 - Material receipt status: `draft`, `accepted`, `rejected`.
@@ -216,6 +218,8 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - Client access is project-specific and email-based, optionally linked to a user.
 - Invitation status must be `accepted` for client-project access.
 - Pending/revoked/expired invitations do not authorize the client dashboard.
+- Giving access to an email without a customer account creates an invitation link (7 days, one use, only the token hash is stored). The customer signs up through it with exactly that email, and a plain account becomes a `client`. Inviting again replaces the link. An email that already has a customer account gets access at once.
+- On an apartment project a buyer sees only their own bookings, payments and invoice dates in the portal (matched by contact email, then mobile number). On other projects the customer sees the project's contract value and payments.
 
 ## 12. Quotations
 

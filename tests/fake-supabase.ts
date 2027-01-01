@@ -23,6 +23,7 @@ export function createFakeDb() {
         let pendingUpdate: Row | null = null;
         let pendingInsert: Row | null = null;
         let pendingDelete = false;
+        let page: [number, number] | null = null;
         const matches = () => rows.filter((row) => filters.every((keep) => keep(row)));
         const run = () => {
             if (pendingInsert) {
@@ -46,6 +47,7 @@ export function createFakeDb() {
             select: () => chain,
             order: () => chain,
             limit: () => chain,
+            range: (from: number, to: number) => { page = [from, to]; return chain; },
             eq: (column: string, value: unknown) => { filters.push((row) => row[column] === value); return chain; },
             neq: (column: string, value: unknown) => { filters.push((row) => row[column] !== value); return chain; },
             in: (column: string, values: unknown[]) => { filters.push((row) => values.includes(row[column])); return chain; },
@@ -58,7 +60,7 @@ export function createFakeDb() {
             delete: () => { pendingDelete = true; return chain; },
             maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
             single: async () => ({ data: run()[0] ?? null, error: null }),
-            then: (resolve: (value: unknown) => void) => { const data = run(); resolve({ data, error: null, count: data.length }); },
+            then: (resolve: (value: unknown) => void) => { const all = run(); resolve({ data: page ? all.slice(page[0], page[1] + 1) : all, error: null, count: all.length }); },
         };
         return chain;
     };

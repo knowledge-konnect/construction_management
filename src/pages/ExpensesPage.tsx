@@ -21,7 +21,7 @@ import {
 } from '@/services/projectCost.service';
 import { CreditCard, Eye, Pencil, Plus, ReceiptText, Trash2, TrendingUp, WalletCards, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 
 function formatCurrency(value: number) {
     return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(value ?? 0));
@@ -58,6 +58,9 @@ export default function ExpensesPage() {
     const [expenses, setExpenses] = useState<ProjectExpenseRecord[]>([]);
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
     const [loading, setLoading] = useState(true);
+    const location = useLocation();
+    // A bill started from a purchase order. Kept here because the address updates below drop the navigation state.
+    const [startingBill, setStartingBill] = useState(() => (location.state as { newBill?: Pick<typeof emptyForm, 'supplierPartyId' | 'supplierName' | 'billAmount' | 'description'> } | null)?.newBill ?? null);
     const [modalOpen, setModalOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -218,6 +221,14 @@ export default function ExpensesPage() {
         setStatusAtModalOpen('unpaid');
         setModalOpen(true);
     };
+
+    useEffect(() => {
+        if (!startingBill || loading) return;
+        setStartingBill(null);
+        openCreateModal();
+        setSelectedSupplierContactId(startingBill.supplierPartyId);
+        setForm((prev) => ({ ...prev, ...startingBill, expenseType: 'supplier_bill', category: 'Materials', status: 'unpaid' }));
+    }, [startingBill, loading]);
 
     const openEditModal = (expense: ProjectExpenseRecord) => {
         setEditingId(expense.id);

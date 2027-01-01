@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { supabaseAdmin } from '../../auth.js';
 import { acceptInvestorInvitation, getInvestorInvitationPreview, publicInvitationRow, inviteProjectInvestor, revokeProjectInvestorAccess } from '../../projects/investorInvitations.js';
 import { requireAuth } from '../../authz.js';
+import { acceptClientInvitation, getClientInvitationPreview } from '../../projects/clientInvitations.js';
 import { authorizeCompany, authorizeOwnedResource, COMPANY_MANAGEMENT_ROLES } from '../../authz.js';
 import { createInvestorContributionForInvestor, createProjectInvestorForProject, deleteInvestorContributionRow, deleteProjectInvestorRow, getInvestorContributionHistory, getInvestorContributionRowById, getProjectInvestorCompanyIdById, getProjectInvestorRowById, listInvestorContributionsForInvestor, listProjectInvestorsForProject, updateInvestorContributionRow, updateProjectInvestorRow } from '../../projects.js';
 import { readVoidReason } from '../../dbConflict.js';
@@ -147,7 +148,8 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
     });
     app.get('/api/invitations/:token', { config: { rateLimit: { max: 30, timeWindow: '15 minutes' } } }, async (request, reply) => {
         try {
-            return reply.send(await getInvestorInvitationPreview((request.params as { token: string }).token));
+            const { token } = request.params as { token: string };
+            return reply.send((await getClientInvitationPreview(token)) ?? { kind: 'investor', ...(await getInvestorInvitationPreview(token)) });
         } catch (err: any) {
             if (err?.statusCode !== 400) app.log.error(err, 'Failed to read invitation');
             return invitationError(reply, err, 'Failed to read the invitation.');
@@ -157,7 +159,8 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
         const userId = requireAuth(request, reply);
         if (!userId) return;
         try {
-            const result = await acceptInvestorInvitation((request.params as { token: string }).token, userId);
+            const { token } = request.params as { token: string };
+            const result = (await acceptClientInvitation(token, userId)) ?? { kind: 'investor', ...(await acceptInvestorInvitation(token, userId)) };
             return reply.send({ ok: true, ...result });
         } catch (err: any) {
             if (err?.statusCode !== 400) app.log.error(err, 'Failed to accept invitation');

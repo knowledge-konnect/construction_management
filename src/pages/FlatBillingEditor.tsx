@@ -108,6 +108,9 @@ interface ValidationErrors {
 
 type BillingDraft = Omit<FlatBilling, 'id' | 'createdAt' | 'updatedAt'>;
 
+/** Stages left without an amount are not part of the plan, so they are not checked, saved or printed. */
+const filledPayments = (payments: FlatBilling['payments']) => payments.filter((p) => Boolean(p.amount));
+
 function validate(b: BillingDraft, projectUnitsList: ProjectUnitRecord[] = []): ValidationErrors {
   const e: ValidationErrors = {};
   const allowedFloorLabels = new Set(
@@ -158,15 +161,10 @@ function validate(b: BillingDraft, projectUnitsList: ProjectUnitRecord[] = []): 
 
   if (!b.date) e.date = 'Date is required';
 
-  const rowsWithStage = b.payments.filter((p) => p.stage.trim());
-  if (rowsWithStage.length === 0) {
-    e.payments = 'Select at least one payment stage';
-  } else {
-    const bad = rowsWithStage.find((p) => !p.amount || p.amount <= 0);
-    if (bad) e.payments = 'Each payment stage must have an amount greater than 0';
-    const missingStageAmount = rowsWithStage.find((p) => p.stage.trim() && (!p.amount || p.amount <= 0));
-    if (missingStageAmount) e.payments = 'Each payment stage must have an amount greater than 0';
-  }
+  const planned = filledPayments(b.payments);
+  if (planned.length === 0) e.payments = 'Enter the amount of at least one payment stage';
+  else if (planned.some((p) => !p.stage.trim())) e.payments = 'Choose the payment stage for every amount';
+  else if (planned.some((p) => !(p.amount > 0))) e.payments = 'Each amount must be greater than 0';
 
   return e;
 }
@@ -348,7 +346,7 @@ export default function FlatBillingEditor() {
     if (!user || !company) return;
     setIsSaving(true);
     const now = new Date().toISOString();
-    const rec: FlatBilling = { id: id || uuid(), ...billing, createdAt: now, updatedAt: now };
+    const rec: FlatBilling = { id: id || uuid(), ...billing, payments: filledPayments(billing.payments), createdAt: now, updatedAt: now };
     let result: Awaited<ReturnType<typeof saveFlatBilling>>;
     try {
       result = await saveFlatBilling(rec, company.companyId, user.id);
@@ -370,7 +368,7 @@ export default function FlatBillingEditor() {
     if (isGeneratingPdf) return;
     setIsGeneratingPdf(true);
     const now = new Date().toISOString();
-    const rec: FlatBilling = { id: id || uuid(), ...billing, createdAt: now, updatedAt: now };
+    const rec: FlatBilling = { id: id || uuid(), ...billing, payments: filledPayments(billing.payments), createdAt: now, updatedAt: now };
     try {
       const { generateFlatBillingPDFImpl } = await import('@/lib/flatBillingPdf');
       await generateFlatBillingPDFImpl(rec, settings);
@@ -428,7 +426,7 @@ export default function FlatBillingEditor() {
           <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#1E2A32]">{formatINR(scheduledAmount)}</p>
         </div>
         <div className="rounded-2xl border border-[#D8D2C4] bg-white p-4 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Pending from Customer</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Not planned yet</p>
           <p className={`mt-2 text-2xl font-bold tracking-[-0.04em] ${outstandingBalance > 0 ? 'text-amber-600' : outstandingBalance < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
             {formatINR(outstandingBalance)}
           </p>
@@ -614,13 +612,6 @@ export default function FlatBillingEditor() {
           </div>
         </SectionCard>
 
-        <SectionCard title="Total Booking Cost">
-          <div className="rounded-2xl border border-[#D8D2C4] bg-[linear-gradient(135deg,#F1EEE7_0%,#F1EEE7_100%)] p-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#8C6B38]">Agreed booking value</p>
-            <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#1E2A32]">{flatTotal > 0 ? formatINR(flatTotal) : '—'}</p>
-          </div>
-        </SectionCard>
-
         <SectionCard
           title="Payment Schedule"
           description="Planned installment schedule only. These rows do not represent actual money already received."
@@ -685,7 +676,7 @@ export default function FlatBillingEditor() {
                 <span className="font-semibold text-emerald-600">{formatINR(scheduledAmount)}</span>
               </div>
               <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <span className="text-slate-500">Pending from Customer:</span>
+                <span className="text-slate-500">Not planned yet:</span>
                 <span className={`font-semibold ${outstandingBalance > 0 ? 'text-amber-600' : outstandingBalance < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
                   {formatINR(outstandingBalance)}
                 </span>

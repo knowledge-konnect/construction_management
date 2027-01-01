@@ -23,7 +23,7 @@ export function registerPurchaseOrdersRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to list project purchase orders');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to load purchase orders.' });
@@ -71,7 +71,7 @@ export function registerPurchaseOrdersRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to create project purchase order');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to save purchase order.' });
@@ -96,7 +96,7 @@ export function registerPurchaseOrdersRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to update project purchase order');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to update purchase order.' });
@@ -118,7 +118,7 @@ export function registerPurchaseOrdersRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to update project purchase order status');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to update purchase order status.' });
@@ -135,7 +135,7 @@ export function registerPurchaseOrdersRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to cancel project purchase order');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-            if (statusCode === 400 || statusCode === 403 || statusCode === 404) {
+            if (statusCode === 400 || statusCode === 403 || statusCode === 404 || statusCode === 409) {
                 return reply.status(statusCode).send({ error: err.message });
             }
             return reply.status(500).send({ error: 'Failed to cancel purchase order.' });
