@@ -5,7 +5,6 @@ import {
     authorizeOwnedResource,
     COMPANY_MANAGEMENT_ROLES,
     getPrimaryMembership,
-    QUOTATION_ROLES,
     requireAuth,
     type CompanyRole,
 } from '../authz.js';
@@ -240,7 +239,7 @@ export function registerQuotationRoutes(app: FastifyInstance) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
-            if (!QUOTATION_ROLES.includes(membership.role)) {
+            if (!COMPANY_MANAGEMENT_ROLES.includes(membership.role)) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
@@ -280,7 +279,7 @@ export function registerQuotationRoutes(app: FastifyInstance) {
         const body = (request.body ?? {}) as { status?: string; note?: string };
         const to = normalizeDbStatus(body.status);
         if (to !== 'Sent' && to !== 'Accepted' && to !== 'Rejected') return reply.status(400).send({ error: 'Choose sent, accepted or rejected.' });
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
         try {
             const row = await getQuotationRowById(id);
@@ -322,6 +321,9 @@ export function registerQuotationRoutes(app: FastifyInstance) {
             const membership = await getPrimaryMembership(userId);
             if (!membership) {
                 return reply.send({ quotations: [] });
+            }
+            if (!COMPANY_MANAGEMENT_ROLES.includes(membership.role)) {
+                return reply.status(403).send({ error: 'Forbidden.' });
             }
 
             const quotations = await getQuotationRowsForCompany(membership.companyId);
@@ -370,7 +372,7 @@ export function registerQuotationRoutes(app: FastifyInstance) {
                 quotation = await getQuotationRowById(id);
                 return quotation?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -394,7 +396,7 @@ export function registerQuotationRoutes(app: FastifyInstance) {
                 if (error) throw error;
                 return data?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 

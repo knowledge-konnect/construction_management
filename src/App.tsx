@@ -171,7 +171,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<ProjectCreatePage />)}
+                        {withRouteLoader(<RequireManagement><ProjectCreatePage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -183,7 +183,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<ProjectEditPage />)}
+                        {withRouteLoader(<RequireManagement><ProjectEditPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -195,7 +195,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<AccessManagementPage />)}
+                        {withRouteLoader(<RequireManagement><AccessManagementPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -207,7 +207,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<QuotationsPage />)}
+                        {withRouteLoader(<RequireManagement><QuotationsPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -219,7 +219,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<QuotationBuilder />)}
+                        {withRouteLoader(<RequireManagement><QuotationBuilder /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -231,7 +231,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<QuotationBuilder />)}
+                        {withRouteLoader(<RequireManagement><QuotationBuilder /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -279,7 +279,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<InvestorsPage />)}
+                        {withRouteLoader(<RequireManagement><InvestorsPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -303,7 +303,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<CompanyExpensesPage />)}
+                        {withRouteLoader(<RequireManagement><CompanyExpensesPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -327,7 +327,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<InvoicesPage />)}
+                        {withRouteLoader(<RequireManagement><InvoicesPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -339,7 +339,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<ReceiptsPage />)}
+                        {withRouteLoader(<RequireManagement><ReceiptsPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -351,7 +351,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<FlatBillingPage />)}
+                        {withRouteLoader(<RequireManagement><FlatBillingPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -375,7 +375,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<FlatBillingPage />)}
+                        {withRouteLoader(<RequireManagement><FlatBillingPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -387,7 +387,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<FlatBillingEditor />)}
+                        {withRouteLoader(<RequireManagement><FlatBillingEditor /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -399,7 +399,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<FlatBillingEditor />)}
+                        {withRouteLoader(<RequireManagement><FlatBillingEditor /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -411,7 +411,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<TemplatesPage />)}
+                        {withRouteLoader(<RequireManagement><TemplatesPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -423,7 +423,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<SettingsPage />)}
+                        {withRouteLoader(<RequireManagement><SettingsPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -435,7 +435,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<TeamPage />)}
+                        {withRouteLoader(<RequireManagement><TeamPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>

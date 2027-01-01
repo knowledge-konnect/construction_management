@@ -16,6 +16,7 @@ import {
     type ProjectClientAccessRecord,
     type ProjectInvestorRecord,
 } from '@/services/projectCost.service';
+import { investorAccessStatus } from '@/lib/investorStatus';
 import { formatDate } from '@/lib/utils';
 import { ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -27,8 +28,6 @@ export default function AccessManagementPage() {
     const { company } = useCompany();
     const canManage = company?.callerRole === 'owner' || company?.callerRole === 'admin';
     const accessRequestRef = useRef(0);
-    const [canViewFinancials, setCanViewFinancials] = useState(false);
-    const [canViewClientReceipts, setCanViewClientReceipts] = useState(false);
     const [pendingRevoke, setPendingRevoke] = useState<{ type: 'customer' | 'investor'; id: string; label: string } | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
@@ -111,8 +110,6 @@ export default function AccessManagementPage() {
         setSelectedPartyId('');
         setName('');
         setEmail('');
-        setCanViewFinancials(false);
-        setCanViewClientReceipts(false);
     }, [selectedProjectId, accessType]);
 
     const handleContactSelect = (partyId: string) => {
@@ -185,9 +182,9 @@ export default function AccessManagementPage() {
             email: trimmedEmail,
             phone: null,
             investmentPercentage: null,
-            canViewFinancials,
+            canViewFinancials: false,
             canApprovePayments: false,
-            canViewClientReceipts,
+            canViewClientReceipts: false,
             isActive: true,
         });
         setSaving(false);
@@ -201,8 +198,6 @@ export default function AccessManagementPage() {
         if (invited.ok) showInvite(invited.data, 'follow your investment');
         else push('error', invited.error);
         setSelectedPartyId('');
-        setCanViewFinancials(false);
-        setCanViewClientReceipts(false);
         setName('');
         setEmail('');
         await loadProjectAccess(selectedProjectId);
@@ -319,20 +314,6 @@ export default function AccessManagementPage() {
                                 <TextInput type="email" value={email} readOnly placeholder="Filled from the selected contact" />
                             </Field>
 
-                            {accessType === 'investor' && (
-                                <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                                    <p className="text-sm font-medium text-[var(--text-secondary)]">Investor can see</p>
-                                    <label className="flex items-center gap-2 text-sm text-[var(--text)]">
-                                        <input type="checkbox" checked={canViewFinancials} onChange={(event) => setCanViewFinancials(event.target.checked)} />
-                                        Project financials
-                                    </label>
-                                    <label className="flex items-center gap-2 text-sm text-[var(--text)]">
-                                        <input type="checkbox" checked={canViewClientReceipts} onChange={(event) => setCanViewClientReceipts(event.target.checked)} />
-                                        Customer receipts
-                                    </label>
-                                </div>
-                            )}
-
                             <p className="text-sm text-[var(--text-secondary)]">
                                 You get a link to send on WhatsApp. The {accessType} opens it, creates an account with this email, and sees only this project.
                             </p>
@@ -354,7 +335,7 @@ export default function AccessManagementPage() {
                                 <p className="mt-1 text-sm text-[var(--text-muted)]">Current access for this project</p>
                             </div>
                             <div className="rounded-full bg-[var(--surface-alt)] px-2.5 py-1 text-xs font-semibold text-[var(--primary-fg)]">
-                                {customerAccessRows.length + investorAccessRows.length} active
+                                {[...customerAccessRows, ...investorAccessRows].filter((row) => row.invitationStatus === 'accepted').length} joined
                             </div>
                         </div>
 
@@ -407,7 +388,7 @@ export default function AccessManagementPage() {
                                                         <p className="text-xs text-[var(--text-muted)]">{row.email || 'No email linked'}</p>
                                                     </div>
                                                     <div className="flex items-center gap-2">
-                                                        <StatusPill label={row.isActive ? 'Active' : 'Revoked'} tone={row.isActive ? 'success' : 'warning'} />
+                                                        <StatusPill {...investorAccessStatus(row)} />
                                                         <button aria-label="Revoke investor access" type="button" disabled={!canManage} onClick={() => setPendingRevoke({ type: 'investor', id: row.id, label: row.name })} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] text-[var(--danger-fg)] hover:bg-[var(--danger-soft)]">
                                                             <Trash2 className="h-4 w-4" />
                                                         </button>

@@ -4,7 +4,7 @@ import {
     authorizeCompany,
     authorizeOwnedResource,
     getPrimaryMembership,
-    QUOTATION_ROLES,
+    COMPANY_MANAGEMENT_ROLES,
     requireAuth,
 } from '../authz.js';
 import {
@@ -18,7 +18,7 @@ import { validateFlatBillingPayload } from '../validation.js';
 
 export function registerFlatBillingRoutes(app: FastifyInstance) {
     app.get('/api/flat-billings', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
         const projectId = (request.query as { projectId?: string } | undefined)?.projectId ?? null;
@@ -70,7 +70,7 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
                 flatBilling = await getFlatBillingRow(id);
                 return flatBilling?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -104,7 +104,7 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
-            if (!QUOTATION_ROLES.includes(membership.role)) {
+            if (!COMPANY_MANAGEMENT_ROLES.includes(membership.role)) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
@@ -136,7 +136,7 @@ export function registerFlatBillingRoutes(app: FastifyInstance) {
                 if (error) throw error;
                 return data?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 

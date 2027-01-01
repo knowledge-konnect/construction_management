@@ -266,6 +266,11 @@ export type StageUpdateResult = { ok: true; updates: Record<string, unknown> } |
  * starts gets an actual start date, and finishing gets an actual end date (reopening clears it).
  * `existing` is null for a new stage. `today` is the India date (yyyy-mm-dd).
  */
+/** A project as staff see it: nothing about its price, budget or profit. */
+export function withoutMoney<T extends Record<string, any>>(project: T): T {
+    return { ...project, contract_amount: null, budget_amount: null, projected_sales_value: null, land_cost: null };
+}
+
 /** The last day something happened on a project: a site update, a work stage started or finished, or the project added. */
 export function lastActivityDate(project: { created_at?: string | null }, stages: Array<{ actual_start_date?: string | null; actual_end_date?: string | null }>, latestUpdate: string | null): string | null {
     const days = [latestUpdate, project.created_at, ...stages.flatMap((stage) => [stage.actual_start_date, stage.actual_end_date])]

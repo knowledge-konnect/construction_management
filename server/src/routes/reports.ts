@@ -4,8 +4,6 @@ import { fetchAllRows, fetchAllRowsForIds } from '../fetchAll.js';
 import {
     authorizeCompany,
     COMPANY_MANAGEMENT_ROLES,
-    COMPANY_READ_ROLES,
-    QUOTATION_ROLES,
 } from '../authz.js';
 import { calculateProjectedMargin } from '../businessModels.js';
 import { companyOverheadByCategory } from '../companyOverhead.js';
@@ -336,7 +334,7 @@ export function registerReportRoutes(app: FastifyInstance) {
     });
 
     app.get('/api/reports/projects', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_READ_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (membership) {
             const { status, from, to, projectId } = request.query as { status?: string; from?: string; to?: string; projectId?: string };
             const fromDate = parseDateOrNull(from);
@@ -798,9 +796,9 @@ export function registerReportRoutes(app: FastifyInstance) {
         }
     });
 
-    // Staff can read this one, so it must never include company overhead.
+    // Quotation value and project costs only. Company overhead is in the company summary.
     app.get('/api/reports/summary', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
         try {

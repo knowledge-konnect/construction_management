@@ -7,7 +7,8 @@ Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) first. Database details belong in 
 - Company creation requires an authenticated user with no existing company membership.
 - The company creator becomes `owner` and is linked through `company_users`.
 - Company roles are `owner`, `admin`, and `staff`.
-- `owner`/`admin` manage company settings and sensitive records; `staff` has operational read/write permissions where routes allow `QUOTATION_ROLES`.
+- `owner`/`admin` manage company settings and sensitive records; `staff` works with projects, work stages, site updates, customers and suppliers (routes that allow `QUOTATION_ROLES`).
+- `staff` never sees money. Quotations, invoices, receipts, flat bookings, their PDFs, customer statements, reports and creating or editing a project are owner/admin only, and the server removes the amounts (contract, budget, expected sales, land cost) from the projects it gives to staff.
 - External `client` and `investor` auth roles are not company members.
 - The backend treats multiple active company memberships as unsupported and resolves a single primary membership.
 
@@ -171,7 +172,7 @@ Project statuses are `planned`, `in_progress`, `on_hold`, `completed`, and `canc
 
 ### Customer statement
 
-- Customers page → Statement (`GET /api/customer-statement?partyId=|customerId=&from=&to=`, owner/admin/staff, scoped to the caller's company).
+- Customers page → Statement (`GET /api/customer-statement?partyId=|customerId=&from=&to=`, owner/admin, scoped to the caller's company).
 - A contact's statement covers the finance customer linked to it plus customers with the same mobile number and no contact link, which is how apartment bookings record a buyer, so all of one buyer's bookings and payments appear together.
 - Transactions: issued invoices are debits (invoice date) and non-voided receipts are credits (received date), with a running balance. Voided receipts are listed and marked but never counted; draft and cancelled invoices are left out.
 - Opening balance = issued invoices less non-voided receipts dated before the From date. Closing balance = opening + invoiced − payments in the period; a negative closing balance means the customer is in credit.
@@ -279,7 +280,7 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
   - Monthly and yearly series: `projectRevenue`, `projectResult`, `profitAfterOverhead`, `overhead`, `overheadPaid`, `companyNetCashFlowAfterOverhead`.
 - Overhead counts on its expense date and overhead paid on its paid date, so in a date range paid plus unpaid need not equal overhead.
 - When overhead cannot be read because migration 0052 is not applied, these fields are `null` and the screens say "Not available". They are never shown as zero.
-- Overhead figures are owner/admin only. `/api/reports/summary` is open to staff, so it never includes overhead.
+- Overhead figures are owner/admin only. `/api/reports/summary` is also owner/admin only and does not include overhead.
 - Dashboard "overdue", "coming up" and flat sales (`/api/reports/dashboard-full`; logic in `server/src/dashboardInsights.ts`). The dashboard shows customers, suppliers and cash as three separate figures, never added together.
   - Dates are India calendar days (`Asia/Kolkata`) compared as `YYYY-MM-DD`, returned as `asOf`. A due date of today is not overdue until tomorrow. A record with no due date is never overdue.
   - `customerOverdue` = the balance (issued invoice total less allocations from non-voided receipts) of issued invoices whose due date has passed, summed; `count` is the number of such invoices. It is the gross figure: unapplied customer advances are not payments and are never set against overdue invoices. The dashboard shows advances beside it ("advances received, not applied to invoices"). The headline "pending from customers" still nets each customer's own advances (above), so overdue can exceed a prepaid customer's net pending; it never exceeds the gross `totalOutstanding`. Draft and cancelled invoices are excluded.

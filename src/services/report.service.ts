@@ -556,6 +556,11 @@ export async function getProjectFinancials(projectId: string): Promise<{ contrac
         budgetRemaining: Number(data.summary.budgetRemaining ?? 0),
         budgetUtilization: Number(data.summary.budgetUtilization ?? 0),
         netCashFlow: Number(data.summary.netCashFlow ?? 0),
+        directExpensesPaid: Number(data.summary.directExpensesPaid ?? 0),
+        projectCashOut: Number(data.summary.projectCashOut ?? 0),
+        projectNetCashFlow: Number(data.summary.projectNetCashFlow ?? data.summary.netCashFlow ?? 0),
+        unpaidDirectExpenses: Number(data.summary.unpaidDirectExpenses ?? 0),
+        totalProjectExpenseOutstanding: Number(data.summary.totalProjectExpenseOutstanding ?? 0),
     };
 }
 

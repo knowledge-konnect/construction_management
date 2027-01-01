@@ -4,7 +4,7 @@ import {
     authorizeCompany,
     authorizeOwnedResource,
     getPrimaryMembership,
-    QUOTATION_ROLES,
+    COMPANY_MANAGEMENT_ROLES,
     requireAuth,
 } from '../authz.js';
 import {
@@ -22,7 +22,7 @@ import { matchAdvancesToInvoice, matchSafely } from '../receiptMatching.js';
 
 export function registerInvoiceRoutes(app: FastifyInstance) {
     app.get('/api/invoices', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
         const projectId = (request.query as { projectId?: string } | undefined)?.projectId ?? null;
@@ -67,7 +67,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
                 invoice = await getInvoiceRowById(id);
                 return invoice?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -100,7 +100,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
-            if (!QUOTATION_ROLES.includes(membership.role)) {
+            if (!COMPANY_MANAGEMENT_ROLES.includes(membership.role)) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
@@ -135,7 +135,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
                 const existing = await getInvoiceRowById(id);
                 return existing?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -161,7 +161,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
                 const existing = await getInvoiceRowById(id);
                 return existing?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -187,7 +187,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
                 const existing = await getInvoiceRowById(id);
                 return existing?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -212,7 +212,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
                 const existing = await getInvoiceRowById(id);
                 return existing?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -237,7 +237,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
                 const invoice = await getInvoiceRowById(id);
                 return invoice?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 

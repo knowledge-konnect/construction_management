@@ -3,6 +3,7 @@ import CustomerStatementPanel from '@/components/CustomerStatementPanel';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, Modal, PageHeader } from '@/components/ui/DesignSystem';
 import { Checkbox, Field, Select, TextInput } from '@/components/ui/Form';
+import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { INDIAN_STATES } from '@/lib/constants';
 import { formatDate, isValidEmail, isValidMobile, isValidPincode } from '@/lib/utils';
@@ -41,6 +42,7 @@ const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 export default function CustomersPage() {
   const { push } = useToast();
+  const { company } = useCompany();
   const [searchParams, setSearchParams] = useSearchParams();
   const [parties, setParties] = useState<PartyRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -239,7 +241,7 @@ export default function CustomersPage() {
       kind: 'actions',
       cell: (p) => (
         <RowActions>
-          <RowActionButton label="Statement" icon={<FileText className="h-4 w-4" />} onClick={() => setStatementFor(p)} />
+          {company?.callerRole !== 'staff' ? <RowActionButton label="Statement" icon={<FileText className="h-4 w-4" />} onClick={() => setStatementFor(p)} /> : null}
           <RowActionButton label="Edit customer" icon={<Pencil className="h-4 w-4" />} onClick={() => openEdit(p)} />
           <RowActionButton label="Delete customer" tone="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteId(p.id)} />
         </RowActions>

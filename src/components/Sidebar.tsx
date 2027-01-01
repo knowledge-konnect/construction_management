@@ -55,14 +55,14 @@ const navGroups: NavGroup[] = [
         title: 'Projects',
         items: [
             { to: '/projects', label: 'Projects', icon: FolderKanban },
-            { to: '/quotations', label: 'Quotations', icon: ClipboardList },
+            { to: '/quotations', label: 'Quotations', icon: ClipboardList, roles: ADMIN_ROLES },
         ],
     },
     {
         title: 'Finance',
         items: [
             // Label matches the page title and breadcrumb (and differs from the "Finance" group name).
-            { to: '/invoices', label: 'Invoices & Payments', icon: ReceiptText, match: ['/invoices', '/billing'] },
+            { to: '/invoices', label: 'Invoices & Payments', icon: ReceiptText, match: ['/invoices', '/billing'], roles: ADMIN_ROLES },
             {
                 to: '/expenses',
                 label: 'Expenses',
@@ -78,7 +78,7 @@ const navGroups: NavGroup[] = [
     {
         title: 'Operations',
         items: [
-            { to: '/client-receipts', label: 'Flat Bookings', icon: Building2, match: ['/client-receipts', '/flat-billing'] },
+            { to: '/client-receipts', label: 'Flat Bookings', icon: Building2, match: ['/client-receipts', '/flat-billing'], roles: ADMIN_ROLES },
             { to: '/suppliers', label: 'Suppliers', icon: Factory },
         ],
     },
