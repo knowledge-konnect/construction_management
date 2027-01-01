@@ -5,7 +5,7 @@ import { AutosaveController, type SaveOutcome } from '@/lib/autosaveController';
 import { createEmptyQuotation, DEFAULT_SETTINGS } from '@/lib/defaults';
 import type { Quotation } from '@/lib/models';
 import { quotationRepo } from '@/lib/storage';
-import { calcCommercial } from '@/lib/utils';
+import { calcCommercial, calcValidUntil } from '@/lib/utils';
 import { fetchLatestFromServer, getDocument, saveDocument } from '@/services/document.service';
 import {
   createContext,
@@ -200,6 +200,8 @@ export function BuilderProvider({ children }: { children: ReactNode }) {
       const settings = company?.settings ?? DEFAULT_SETTINGS;
       const q = createEmptyQuotation();
       q.quotationNumber = '';
+      q.validity = settings.defaultValidity;
+      q.validUntil = calcValidUntil(q.quotationDate, settings.defaultValidity);
       q.tax.name = settings.defaultTaxName;
       q.tax.rate = settings.defaultTaxRate;
       q.terms = settings.defaultTerms.map((t) => ({ ...t, id: uuid() }));

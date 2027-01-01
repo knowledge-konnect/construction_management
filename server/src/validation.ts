@@ -305,7 +305,7 @@ export function validateQuotationPayload(quotation: any): string | null {
             additionalCharges += amount;
         }
 
-        const discountType = quotation.discount?.type ?? 'None';
+        const discountType = quotation.discount?.type || 'None';
         const discountValue = Number(quotation.discount?.value ?? 0);
         const discountBase = boqSubtotal + additionalCharges;
         if (!['None', 'Percentage', 'Fixed Amount'].includes(discountType)) return 'Select a valid discount type.';

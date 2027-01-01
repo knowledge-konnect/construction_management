@@ -1,3 +1,4 @@
+import { validateQuotationForGeneration } from '@/lib/quotationValidation';
 import BrandLogo from '@/components/BrandLogo';
 import { useBuilder } from '@/context/BuilderContext';
 import { useCompany } from '@/context/CompanyContext';
@@ -23,14 +24,10 @@ export default function PreviewStep() {
 
   if (!settings) return null;
   const warnings: string[] = [];
-  const blockers: string[] = [];
-  if (!q.customer.name) blockers.push('Customer name is required');
-  if (!q.project.name) blockers.push('Project name is required');
-  if (q.boqSections.length === 0 || q.boqSections.every((s) => s.items.length === 0)) blockers.push('BOQ is empty');
+  // The same rules as the PDF button, so nothing is refused after this page says it is ready
+  const blockers: string[] = validateQuotationForGeneration(q).map((issue) => issue.message);
   if (!settings.companyName) blockers.push('Company name is required in Settings');
   if (!q.customer.mobile) warnings.push('Customer mobile is missing');
-  const paymentTotal = calcPaymentPercentTotal(q.paymentSchedule);
-  if (Math.abs(paymentTotal - 100) > 0.01) blockers.push(`Payment schedule totals ${formatNumber(paymentTotal)}% and must total 100%`);
   if (q.terms.length === 0) warnings.push('No terms and conditions added');
 
   return (

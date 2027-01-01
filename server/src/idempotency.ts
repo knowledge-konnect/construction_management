@@ -34,6 +34,7 @@ export const PROTECTED_ROUTES = new Set<string>([
     '/api/project-purchase-orders',
     '/api/project-purchase-orders/:id/cancel',
     '/api/project-material-receipts',
+    '/api/projects/:projectId/payment-plan/:stageId/ask',
     '/api/subscription/checkout',
     '/api/subscription/verify',
 ]);

@@ -53,7 +53,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
             if (!userId) return false;
             const created = await createCompanyService(userId, settings);
             if (created) {
-                setCompany(created);
+                setCompany({ ...created, callerRole: created.callerRole ?? 'owner' }); // the person who creates a company owns it
                 return true;
             }
             return false;
@@ -66,7 +66,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
             if (!company) return false;
             const updated = await updateCompanySettingsService(company.companyId, settings);
             if (updated) {
-                setCompany(updated);
+                setCompany((previous) => ({ ...updated, callerRole: updated.callerRole ?? previous?.callerRole ?? null }));
                 return true;
             }
             return false;

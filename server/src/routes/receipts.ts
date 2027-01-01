@@ -20,6 +20,7 @@ import {
 } from '../receipts.js';
 import { readVoidReason } from '../dbConflict.js';
 import { peekNextDocumentNumber } from '../sequence.js';
+import { matchReceiptToInvoices, matchSafely } from '../receiptMatching.js';
 
 export function registerReceiptRoutes(app: FastifyInstance) {
     app.get('/api/receipts', async (request, reply) => {
@@ -106,7 +107,8 @@ export function registerReceiptRoutes(app: FastifyInstance) {
                 { ...body.receipt, company_id: membership.companyId },
                 userId,
             );
-            return reply.status(201).send({ receipt });
+            await matchSafely(() => matchReceiptToInvoices(receipt.id, membership.companyId), app.log);
+            return reply.status(201).send({ receipt: (await getReceiptRowById(receipt.id)) ?? receipt });
         } catch (err: any) {
             app.log.error(err, 'Failed to create receipt');
             const statusCode = typeof err?.statusCode === 'number' ? err.statusCode : 500;
@@ -163,6 +165,10 @@ export function registerReceiptRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
+            // Taking a payment off its invoice is for owners and admins, as in the DELETE of an allocation below
+            if (!COMPANY_MANAGEMENT_ROLES.includes(membership.role) && ((await getReceiptRowById(id))?.allocatedAmount ?? 0) > 0) {
+                return reply.status(403).send({ error: 'This payment has paid an invoice. Ask the owner to cancel it.' });
+            }
             await deleteReceiptRow(id, membership.companyId, { userId: membership.userId, reason: readVoidReason(request.body) });
             return reply.send({ ok: true });
         } catch (err: any) {

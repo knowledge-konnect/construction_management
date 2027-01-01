@@ -123,7 +123,7 @@ Projects add business-model fields:
 | `project_receipts` | Project may be null after migration 0035; company/customer and receipt number, amount/date/method, void |
 | `project_investors` | Project/company user and party identity, investment percentage, view/approve flags, active flag |
 | `project_investor_contributions` | Positive contribution amount/date/reference/notes linked through investor/project/company |
-| `invoices` | Customer/project invoice details, status, supply type, tax/discount fields, allocation behavior |
+| `invoices` | Customer/project invoice details, status, supply type, tax/discount fields, allocation behavior. `payment_schedule_id` (0057) is the payment stage it asks for; one live invoice per stage |
 | `invoice_items` | Invoice line item rows |
 | `payment_allocations` | Links a receipt and invoice with an allocated amount |
 | `payment_allocation_reversals` | Migration 0045. One row per removed allocation: company, original allocation id, receipt, invoice, amount, when it was applied, required reason, who removed it and when |

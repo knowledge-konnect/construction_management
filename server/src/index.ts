@@ -11,6 +11,7 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerCompanyRoutes } from './routes/company.js';
 import { registerCustomerRoutes } from './routes/customers.js';
 import { registerFlatBillingRoutes } from './routes/flatBilling.js';
+import { registerGettingStartedRoutes } from './routes/gettingStarted.js';
 import { registerInvoiceRoutes } from './routes/invoices.js';
 import { registerMasterRoutes } from './routes/masters.js';
 import { registerMobileRoutes } from './routes/mobile.js';
@@ -114,6 +115,7 @@ registerFlatBillingRoutes(app);
 registerQuotationRoutes(app);
 registerCompanyExpenseRoutes(app);
 registerMobileRoutes(app);
+registerGettingStartedRoutes(app);
 
 // ─── Health endpoint ──────────────────────────────────────────────────────────
 app.get('/api/health', async () => ({ ok: true, time: new Date().toISOString(), uptime: process.uptime() }));

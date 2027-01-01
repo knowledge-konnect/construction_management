@@ -124,7 +124,8 @@ export function registerReportRoutes(app: FastifyInstance) {
                 const projectId = String(project.id);
                 const stages = stagesByProject.get(projectId) ?? [];
                 const inProgressStage = stages.find((s: any) => s.status === 'in_progress');
-                const currentStage = inProgressStage ?? stages[stages.length - 1] ?? null;
+                // No stage running: the next one to start. All done: the last one.
+                const currentStage = inProgressStage ?? stages.find((s: any) => s.status !== 'completed' && s.status !== 'skipped') ?? stages[stages.length - 1] ?? null;
                 const latestProgressDate = latestProgressDateByProject.get(projectId) ?? null;
 
                 // Same rule as the Projects list and the Overview: calculated from the stages. A site update's own
@@ -229,7 +230,8 @@ export function registerReportRoutes(app: FastifyInstance) {
                 const pid = String(project.id);
                 const stages = stagesByProject.get(pid) ?? [];
                 const inProgressStage = stages.find((s: any) => s.status === 'in_progress');
-                const currentStage = inProgressStage ?? stages[stages.length - 1] ?? null;
+                // No stage running: the next one to start. All done: the last one.
+                const currentStage = inProgressStage ?? stages.find((s: any) => s.status !== 'completed' && s.status !== 'skipped') ?? stages[stages.length - 1] ?? null;
                 // Same rule as the Projects list and the Overview: calculated from the stages. A site update's own
                 // percentage is a note on that update and no longer overrides it.
                 const progressPercent = computeStageProgress(stages).percent;

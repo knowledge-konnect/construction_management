@@ -68,6 +68,15 @@ function formatDate(value: unknown) {
     return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
 }
 
+/** Says where the money went, so nobody has to look for it. */
+function receiptSavedWords(receipt: any) {
+    const used = Number(receipt?.allocatedAmount ?? 0);
+    const advance = Number(receipt?.unallocatedAmount ?? 0);
+    if (used > 0 && advance > 0) return `Payment saved. ${formatCurrency(used)} paid invoices and ${formatCurrency(advance)} is kept as advance.`;
+    if (used > 0) return 'Payment saved and taken off the pending invoice.';
+    return 'Payment saved as an advance. It is used for the next invoice.';
+}
+
 export default function InvoicesPage() {
     const { company } = useCompany();
     const canManageFinance = company?.callerRole === 'owner' || company?.callerRole === 'admin';
@@ -499,8 +508,8 @@ export default function InvoicesPage() {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(11);
         doc.text('Receipt amount', margin + 6, 122);
-        doc.text('Adjusted against Invoice', margin + 6, 129);
-        doc.text('Not yet adjusted', margin + 6, 136);
+        doc.text('Used for invoices', margin + 6, 129);
+        doc.text('Advance left', margin + 6, 136);
         doc.setFont('helvetica', 'normal');
         doc.text(formatCurrency(receipt.amount ?? 0), pageWidth - margin - 6, 122, { align: 'right' });
         doc.text(formatCurrency(receipt.allocatedAmount ?? receipt.allocated_amount ?? 0), pageWidth - margin - 6, 129, { align: 'right' });
@@ -525,11 +534,25 @@ export default function InvoicesPage() {
 
     const openReceiptFormForCreate = () => {
         resetReceiptForm();
+        const owner = projectCustomerOptionId(projectMap.get(selectedProjectId), customerAlias);
+        if (owner) setReceiptForm((previous) => ({ ...previous, customerId: owner }));
         setEditingReceiptNumber('');
         loadNextReceiptNumber();
         setShowCreateReceiptForm(true);
         setShowCreateInvoiceForm(false);
     };
+
+    // "Payment received" on a project opens this page with the form ready: ?projectId=…&new=receipt&amount=…
+    useEffect(() => {
+        if (loading || searchParams.get('new') !== 'receipt') return;
+        openReceiptFormForCreate();
+        const amount = searchParams.get('amount');
+        if (amount) setReceiptForm((previous) => ({ ...previous, amount }));
+        const rest = new URLSearchParams(searchParams);
+        rest.delete('new');
+        rest.delete('amount');
+        setSearchParams(rest, { replace: true });
+    }, [loading, searchParams]);
 
     const handleDeleteInvoice = async () => {
         if (!deleteInvoiceId) return;
@@ -545,16 +568,8 @@ export default function InvoicesPage() {
 
     const handleDeleteReceipt = async () => {
         if (!deleteReceiptId) return;
-        const receipt = receipts.find((item) => item.id === deleteReceiptId);
-        const allocatedAmount = Number(receipt?.allocatedAmount ?? receipt?.allocated_amount ?? 0);
-        if (allocatedAmount > 0) {
-            push('error', 'Receipts adjusted against invoices are read-only and cannot be deleted.');
-            setDeleteReceiptId(null);
-            return;
-        }
-
         if (!receiptVoidReason.trim()) {
-            push('error', 'Enter a reason before cancelling this receipt.');
+            push('error', 'Enter a reason before cancelling this payment.');
             return;
         }
 
@@ -563,7 +578,7 @@ export default function InvoicesPage() {
             push('error', result.error);
             return;
         }
-        push('success', 'Receipt cancelled. It no longer counts as money received.');
+        push('success', 'Payment cancelled. It no longer counts as money received.');
         setDeleteReceiptId(null);
         setReceiptVoidReason('');
         await loadData();
@@ -705,7 +720,7 @@ export default function InvoicesPage() {
         const existingReceipt = editingReceiptId ? receipts.find((item) => item.id === editingReceiptId) : null;
         const allocatedAmount = Number(existingReceipt?.allocatedAmount ?? existingReceipt?.allocated_amount ?? 0);
         if (editingReceiptId && allocatedAmount > 0) {
-            push('error', 'Receipts adjusted against invoices are read-only and cannot be edited.');
+            push('error', 'This payment has paid an invoice, so it cannot be edited. Cancel it and record it again.');
             return;
         }
 
@@ -733,7 +748,7 @@ export default function InvoicesPage() {
                 return;
             }
 
-            push('success', editingReceiptId ? 'Receipt updated successfully.' : 'Receipt saved successfully.');
+            push('success', editingReceiptId ? 'Payment updated.' : receiptSavedWords(result.data?.receipt));
             setShowCreateReceiptForm(false);
             resetReceiptForm();
             await loadData();
@@ -992,14 +1007,14 @@ export default function InvoicesPage() {
         },
         {
             key: 'allocated',
-            header: 'Adjusted against Invoice',
+            header: 'Used for invoices',
             align: 'right',
             sortValue: (r) => Number(r.allocatedAmount ?? r.allocated_amount ?? 0),
             cell: (r) => <span className="tabular-nums text-[var(--text)]">{formatCurrency(r.allocatedAmount ?? r.allocated_amount ?? 0)}</span>,
         },
         {
             key: 'unallocated',
-            header: 'Not yet adjusted',
+            header: 'Advance left',
             align: 'right',
             sortValue: (r) => Number(r.unallocatedAmount ?? r.unallocated_amount ?? 0),
             cell: (r) => <span className="tabular-nums text-[var(--text)]">{formatCurrency(r.unallocatedAmount ?? r.unallocated_amount ?? 0)}</span>,
@@ -1013,7 +1028,7 @@ export default function InvoicesPage() {
                 const unallocatedAmount = Number(r.unallocatedAmount ?? r.unallocated_amount ?? 0);
                 const isVoided = Boolean(r.voidedAt || r.voided_at);
                 const readOnlyReceipt = allocatedAmount > 0 || isVoided;
-                const readOnlyReason = isVoided ? 'Cancelled receipts are read-only.' : 'Receipts adjusted against invoices are read-only.';
+                const readOnlyReason = isVoided ? 'Cancelled receipts are read-only.' : 'This payment has paid an invoice. To correct it, cancel it and record it again.';
 
                 return (
                     <RowActions>
@@ -1030,8 +1045,8 @@ export default function InvoicesPage() {
                         <AppButton
                             variant="secondary"
                             className="!min-h-[32px] !px-2 !py-1 text-xs"
-                            disabled={readOnlyReceipt}
-                            title={readOnlyReceipt ? (isVoided ? 'This receipt is already cancelled.' : 'Remove its adjustments against invoices (Adjusted) before cancelling.') : 'Cancel this receipt'}
+                            disabled={isVoided}
+                            title={isVoided ? 'This payment is already cancelled.' : 'Cancel this payment'}
                             onClick={() => setDeleteReceiptId(r.id)}
                         >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1058,16 +1073,16 @@ export default function InvoicesPage() {
                             }}
                         >
                             <Plus className="h-3.5 w-3.5" />
-                            Adjust
+                            Use for invoice
                         </AppButton>
                         {allocatedAmount > 0 && (
                             <AppButton
                                 variant="secondary"
                                 className="!min-h-[32px] !px-2.5 !py-1 text-xs"
-                                title="See which invoices this receipt was adjusted against"
+                                title="See which invoices this payment paid"
                                 onClick={() => void openAppliedPayments(r.id, r.receiptNumber ?? 'Receipt')}
                             >
-                                Adjusted
+                                See invoices
                             </AppButton>
                         )}
                     </RowActions>
@@ -1122,14 +1137,14 @@ export default function InvoicesPage() {
             />
             <ConfirmDialog
                 open={!!deleteReceiptId}
-                title="Cancel receipt?"
+                title="Cancel this payment?"
                 message={(
                     <>
-                        <p>The receipt stays in your records, marked cancelled, and stops counting as money received. A receipt adjusted against invoices must have those adjustments removed first.</p>
+                        <p>The payment stays in your records, marked cancelled, and stops counting as money received. If it paid an invoice, that amount becomes pending again.</p>
                         <VoidReasonField value={receiptVoidReason} onChange={setReceiptVoidReason} />
                     </>
                 )}
-                confirmLabel="Cancel receipt" cancelLabel="Keep receipt"
+                confirmLabel="Cancel payment" cancelLabel="Keep payment"
                 danger
                 onConfirm={() => void handleDeleteReceipt()}
                 onCancel={() => { setDeleteReceiptId(null); setReceiptVoidReason(''); }}
@@ -1152,7 +1167,7 @@ export default function InvoicesPage() {
                 onCancel={() => { setRemoveAllocation(null); setRemoveReason(''); }}
             />
             <PageHeader
-                title={selectedProjectId ? `Invoices & Receipts — ${projects.find((project) => project.id === selectedProjectId)?.name ?? 'Project'}` : 'Invoices & Receipts'}
+                title={selectedProjectId ? `Invoices & Payments — ${projects.find((project) => project.id === selectedProjectId)?.name ?? 'Project'}` : 'Invoices & Payments'}
                 description="Track invoices, customer payments, and project-level payments received in one place."
                 actions={
                     <div className="flex flex-wrap gap-2">
@@ -1165,7 +1180,7 @@ export default function InvoicesPage() {
                             }
                         }}>
                             <Plus className="h-4 w-4" />
-                            {showCreateReceiptForm ? 'Close receipt' : 'Add receipt'}
+                            {showCreateReceiptForm ? 'Close payment' : 'Add payment'}
                         </AppButton>
                         <AppButton onClick={() => {
                             if (showCreateInvoiceForm) {
@@ -1215,8 +1230,8 @@ export default function InvoicesPage() {
                 <StatCard compact label="Total Invoiced" value={formatCurrency(totals.billed)} sub="Invoiced amount" className="min-h-[96px]" />
                 <StatCard compact label="Pending from Customer" value={formatCurrency(totals.netOutstanding)} sub={totals.netOutstanding < totals.outstanding ? `After advances · before advances ${formatCurrency(totals.outstanding)}` : 'Pending from customers'} className="min-h-[96px]" />
                 <StatCard compact label="Total Payments Received" value={formatCurrency(totals.cashReceived)} sub="Actual cash in" className="min-h-[96px]" />
-                <StatCard compact label="Adjusted against Invoice" value={formatCurrency(totals.allocated)} sub="Receipts adjusted against invoices" className="min-h-[96px]" />
-                <StatCard compact label="Not yet adjusted" value={formatCurrency(totals.unallocated)} sub="Not yet adjusted against an invoice" className="min-h-[96px]" />
+                <StatCard compact label="Used for invoices" value={formatCurrency(totals.allocated)} sub="Payments that paid an invoice" className="min-h-[96px]" />
+                <StatCard compact label="Advance" value={formatCurrency(totals.unallocated)} sub="Paid, but no invoice yet" className="min-h-[96px]" />
             </div>
 
             {showCreateInvoiceForm && (
@@ -1351,7 +1366,7 @@ export default function InvoicesPage() {
             )}
 
             {showCreateReceiptForm && (
-                <Modal eyebrow="Receipt" title={editingReceiptId ? 'Edit receipt' : 'Create receipt'} onClose={() => { setShowCreateReceiptForm(false); resetReceiptForm(); }} size="xl">
+                <Modal eyebrow="Payment" title={editingReceiptId ? 'Edit payment' : 'Payment received'} onClose={() => { setShowCreateReceiptForm(false); resetReceiptForm(); }} size="xl">
                     <div className="grid gap-4 md:grid-cols-2">
                         <label className="space-y-2 text-sm text-[var(--text)] md:col-span-2">
                             <span>Receipt number</span>
@@ -1468,7 +1483,7 @@ export default function InvoicesPage() {
                             Cancel
                         </AppButton>
                         <AppButton onClick={() => void handleCreateReceipt()} loading={savingReceipt} loadingText={editingReceiptId ? 'Updating receipt' : 'Saving receipt'}>
-                            {editingReceiptId ? 'Update receipt' : 'Save receipt'}
+                            {editingReceiptId ? 'Update payment' : 'Save payment'}
                         </AppButton>
                     </div>
                 </Modal>
@@ -1495,7 +1510,7 @@ export default function InvoicesPage() {
 
                         <PremiumCard className="p-4 md:p-5">
                             <div className="mb-3 flex items-center justify-between">
-                                <h2 className="text-lg font-semibold text-[var(--text)]">Receipts</h2>
+                                <h2 className="text-lg font-semibold text-[var(--text)]">Payments received</h2>
                             </div>
                             <DataTable
                                 bare
@@ -1517,8 +1532,8 @@ export default function InvoicesPage() {
                                     <p className="mt-1 font-medium">{selectedProjectId ? projects.find((project) => project.id === selectedProjectId)?.name ?? 'Selected project' : 'All company projects'}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-secondary)]">Actual finance</p>
-                                    <p className="mt-1">Invoices and receipts are the main records for customer invoicing and payments received.</p>
+                                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-secondary)]">Payments and invoices</p>
+                                    <p className="mt-1">A payment pays the customer's oldest invoice by itself. Extra money stays as an advance and is used for the next invoice.</p>
                                 </div>
                                 <div>
                                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-secondary)]">Flat bookings</p>

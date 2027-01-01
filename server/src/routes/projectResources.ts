@@ -5,6 +5,7 @@ import { registerAccessRoutes } from './projectResources/access.js';
 import { registerExpensePaymentsRoutes } from './projectResources/expensePayments.js';
 import { registerInvestorsRoutes } from './projectResources/investors.js';
 import { registerPurchaseOrdersRoutes } from './projectResources/purchaseOrders.js';
+import { registerPaymentPlanRoutes } from './projectResources/paymentPlan.js';
 import { registerMaterialReceiptsRoutes } from './projectResources/materialReceipts.js';
 
 /** Registers every project sub-resource route (stages, progress, access, payments, investors, POs, material receipts). */
@@ -16,4 +17,5 @@ export function registerProjectResourceRoutes(app: FastifyInstance) {
     registerInvestorsRoutes(app);
     registerPurchaseOrdersRoutes(app);
     registerMaterialReceiptsRoutes(app);
+    registerPaymentPlanRoutes(app);
 }

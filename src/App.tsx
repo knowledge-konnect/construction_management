@@ -1,6 +1,7 @@
 ﻿import Layout from '@/components/Layout';
 import { AppLoader, RouteLoader } from '@/components/loading/Loaders';
 import ProtectedRoute from '@/components/ProtectedRoute';
+import RequireManagement from '@/components/RequireManagement';
 import RequireCompany from '@/components/RequireCompany';
 import ToastViewport from '@/components/ToastViewport';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
@@ -100,7 +101,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<DashboardPage />)}
+                        {withRouteLoader(<RequireManagement><DashboardPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -286,7 +287,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<ExpensesPage />)}
+                        {withRouteLoader(<RequireManagement><ExpensesPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>
@@ -358,7 +359,7 @@ export default function App() {
                   <ProtectedRoute>
                     <RequireCompany>
                       <Layout>
-                        {withRouteLoader(<ReportsPage />)}
+                        {withRouteLoader(<RequireManagement><ReportsPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>

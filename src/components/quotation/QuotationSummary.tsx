@@ -117,7 +117,7 @@ export default function QuotationSummary({ onGoToStep }: Props) {
 
       <p className={`mt-3 text-xs ${issues.length > 0 ? 'text-[var(--warning-fg)]' : 'text-[var(--success-fg)]'}`}>
         {issues.length > 0
-          ? `${issues.length} item${issues.length === 1 ? '' : 's'} to fix before generating the PDF.`
+          ? `To fix first: ${issues[0].message}${issues.length > 1 ? ` (and ${issues.length - 1} more)` : ''}`
           : 'Ready to generate the PDF.'}
       </p>
     </aside>
