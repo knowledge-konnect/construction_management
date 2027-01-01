@@ -774,7 +774,8 @@
 }
 
 .bd-page-enter {
-  animation: bd-page-in 0.18s ease-out both;
+  /* backwards, not both: a transform kept after the animation would cut off pop-ups inside the page */
+  animation: bd-page-in 0.18s ease-out backwards;
 }
 
 @keyframes bd-drawer-in {

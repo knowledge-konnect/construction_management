@@ -22,6 +22,8 @@ const PdfPreviewModal = lazy(() => import('@/components/quotation/PdfPreviewModa
 interface Props {
   quotations: Quotation[];
   onRefresh: () => void;
+  /** The next step after an accepted quotation is its project. */
+  onAccepted?: (quotationId: string) => void;
   showCreate?: boolean;
   canCreate?: boolean;
 }
@@ -40,7 +42,7 @@ const STATUS_DOT: Record<string, string> = {
 const controlClass =
   'rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-3 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]';
 
-export default function QuotationTable({ quotations, onRefresh, showCreate = true, canCreate = true }: Props) {
+export default function QuotationTable({ quotations, onRefresh, onAccepted, showCreate = true, canCreate = true }: Props) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { push } = useToast();
@@ -243,6 +245,7 @@ export default function QuotationTable({ quotations, onRefresh, showCreate = tru
       }
       push('success', `Marked as ${QUOTATION_STATUSES.find((s) => s.value === status)?.label ?? status}.`);
       onRefresh();
+      if (status === 'ACCEPTED') onAccepted?.(q.id);
     } finally {
       statusChangesInFlight.current.delete(q.id);
       setStatusUpdatingId(null);

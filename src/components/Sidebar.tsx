@@ -49,7 +49,7 @@ const ADMIN_ROLES = ['owner', 'admin'];
 const navGroups: NavGroup[] = [
     {
         title: 'Overview',
-        items: [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+        items: [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ADMIN_ROLES }],
     },
     {
         title: 'Projects',
@@ -62,11 +62,12 @@ const navGroups: NavGroup[] = [
         title: 'Finance',
         items: [
             // Label matches the page title and breadcrumb (and differs from the "Finance" group name).
-            { to: '/invoices', label: 'Invoices & Receipts', icon: ReceiptText, match: ['/invoices', '/billing'] },
+            { to: '/invoices', label: 'Invoices & Payments', icon: ReceiptText, match: ['/invoices', '/billing'] },
             {
                 to: '/expenses',
                 label: 'Expenses',
                 icon: IndianRupee,
+                roles: ADMIN_ROLES,
                 children: [
                     { to: '/expenses', label: 'Project Expenses', icon: HardHat },
                     { to: '/company-expenses', label: 'Office Expenses', icon: Landmark, roles: ADMIN_ROLES },
@@ -91,7 +92,7 @@ const navGroups: NavGroup[] = [
     },
     {
         title: 'Insights',
-        items: [{ to: '/reports', label: 'Reports', icon: BarChart3 }],
+        items: [{ to: '/reports', label: 'Reports', icon: BarChart3, roles: ADMIN_ROLES }],
     },
     {
         title: 'Administration',

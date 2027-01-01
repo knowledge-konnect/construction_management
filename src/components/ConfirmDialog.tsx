@@ -40,7 +40,7 @@ export default function ConfirmDialog({
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1E2A32]/50 p-4" onClick={onCancel}>
+    <div className="fixed inset-0 z-[60] !m-0 flex items-center justify-center bg-[#1E2A32]/50 p-4" onClick={onCancel}>
       <div
         ref={dialogRef}
         role="dialog"

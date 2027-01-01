@@ -18,6 +18,7 @@ import {
     updateInvoiceRow,
     validateInvoicePayload,
 } from '../invoices.js';
+import { matchAdvancesToInvoice, matchSafely } from '../receiptMatching.js';
 
 export function registerInvoiceRoutes(app: FastifyInstance) {
     app.get('/api/invoices', async (request, reply) => {
@@ -105,8 +106,10 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
 
             const invoice = await createInvoiceForCompany(membership.companyId, {
                 ...body.invoice,
+                payment_schedule_id: undefined, // set only by "Ask for payment", which checks the plan
                 company_id: membership.companyId,
             });
+            await matchSafely(() => matchAdvancesToInvoice(String(invoice?.id), membership.companyId), app.log);
             return reply.status(201).send({ invoice });
         } catch (err: any) {
             app.log.error(err, 'Failed to create invoice');
@@ -164,6 +167,7 @@ export function registerInvoiceRoutes(app: FastifyInstance) {
 
         try {
             const invoice = await issueInvoiceRow(id, membership.companyId);
+            await matchSafely(() => matchAdvancesToInvoice(id, membership.companyId), app.log);
             return reply.send({ invoice });
         } catch (err: any) {
             app.log.error(err, 'Failed to issue invoice');

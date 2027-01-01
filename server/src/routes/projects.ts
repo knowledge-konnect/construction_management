@@ -38,6 +38,7 @@ import {
 } from '../projects.js';
 import { computeStageProgress, describeDeleteBlockers, normalizeProjectBody, stageSetupNotice } from '../projects/projectRules.js';
 import { getProjectScopedAccessForRead, withExpenseAmounts } from '../routeHelpers.js';
+import { matchReceiptToInvoices, matchSafely } from '../receiptMatching.js';
 import { validateProjectPayload } from '../validation.js';
 import { readVoidReason } from '../dbConflict.js';
 import { investorRowGrantsAccess } from '../projects/investorInvitations.js';
@@ -782,6 +783,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
 
         try {
             const receipt = await createProjectReceiptForProject(payload.projectId, membership.companyId, payload, membership.userId);
+            await matchSafely(() => matchReceiptToInvoices(receipt.id, membership.companyId), app.log);
             return reply.status(201).send({ receipt });
         } catch (err: any) {
             app.log.error(err, 'Failed to create project receipt');

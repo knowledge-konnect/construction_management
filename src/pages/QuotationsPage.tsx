@@ -1,3 +1,4 @@
+import ConfirmDialog from '@/components/ConfirmDialog';
 import QuotationTable from '@/components/QuotationTable';
 import { SkeletonLoader } from '@/components/loading/Loaders';
 import { AppButton, PageHeader } from '@/components/ui/DesignSystem';
@@ -16,6 +17,8 @@ export default function QuotationsPage() {
   const [loading, setLoading] = useState(true);
   const [sub, setSub] = useState<SubscriptionSummary | null>(null);
   const [showingCachedData, setShowingCachedData] = useState(false);
+
+  const [acceptedId, setAcceptedId] = useState<string | null>(null);
 
   const refresh = async () => {
     if (!company) return;
@@ -70,8 +73,18 @@ export default function QuotationsPage() {
       {loading ? (
         <SkeletonLoader variant="table" rows={8} />
       ) : (
-        <QuotationTable quotations={quotations} onRefresh={refresh} canCreate />
+        <QuotationTable quotations={quotations} onRefresh={refresh} onAccepted={setAcceptedId} canCreate />
       )}
+
+      <ConfirmDialog
+        open={!!acceptedId}
+        title="Create the project now?"
+        message="The customer, amount and payment plan come from this quotation. Then you can ask for the advance."
+        confirmLabel="Create project"
+        cancelLabel="Later"
+        onConfirm={() => navigate(`/projects/new?quotationId=${acceptedId}`)}
+        onCancel={() => setAcceptedId(null)}
+      />
     </div>
   );
 }

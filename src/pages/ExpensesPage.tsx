@@ -5,6 +5,7 @@ import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/compone
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
+import { todayISODate } from '@/lib/defaults';
 import { listMasterData, type MasterItem } from '@/services/masterData.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import type { ProjectRecord } from '@/services/project.service';
@@ -211,6 +212,8 @@ export default function ExpensesPage() {
             projectId: selectedProjectId || (projects[0]?.id ?? ''),
             expenseType: workflow === 'supplier' ? 'supplier_bill' : 'direct',
             category: workflow === 'supplier' ? 'Materials' : 'Labour',
+            billDate: todayISODate(),
+            status: workflow === 'supplier' ? 'unpaid' : 'paid', // most small expenses are paid on the spot
         });
         setStatusAtModalOpen('unpaid');
         setModalOpen(true);

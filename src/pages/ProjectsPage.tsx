@@ -1,3 +1,4 @@
+import ProjectNextSteps from '@/components/projects/ProjectNextSteps';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SkeletonLoader } from '@/components/loading/Loaders';
 import {
@@ -130,7 +131,7 @@ const getProjectFormErrorMessage = (form: ProjectFormState): string | null => {
     }
 
     if (!form.projectTypeId.trim()) {
-        return 'Project category is required. Select a project type.';
+        return 'Select the project category.';
     }
 
     if (!form.businessModel) {
@@ -243,7 +244,7 @@ function getProjectFinancialSummary(project: ProjectRecord) {
         businessModel: project.businessModel ?? 'contract_construction',
         developmentArrangement: project.developmentArrangement ?? 'self',
         contractAmount: project.contractAmount,
-        budgetAmount: project.budgetAmount ?? 0,
+        budgetAmount: project.budgetAmount || '', // no cost entered: the profit is not known yet
         projectedSalesValue: project.projectedSalesValue ?? 0,
         landCost: project.landCost ?? 0,
     });
@@ -683,8 +684,7 @@ function ProjectFormLayout({
             return;
         }
         // Customer, name, site address and contract amount (the quotation grand total) come from the quotation;
-        // the quotation itself is not changed. A quotation has no business type, so it is chosen explicitly
-        // (unless the company only has one enabled).
+        // the quotation itself is not changed.
         const prefill = buildProjectPrefillFromQuotation(quotation);
         // A property development project has no contract amount, so the quotation total is not carried over to it.
         const isPropertyDevelopment = form.businessModel === 'property_development';
@@ -693,7 +693,8 @@ function ProjectFormLayout({
             ...prev,
             ...prefill,
             contractAmount,
-            businessModel: businessModelChosen || enabledModels.length === 1 ? prev.businessModel : '',
+            // A quotation is work for a customer, so it starts as a construction contract. It stays editable.
+            businessModel: businessModelChosen || enabledModels.length === 1 ? prev.businessModel : enabledModels.includes('contract_construction') ? 'contract_construction' : '',
         }));
         setAppliedPrefill({
             name: prefill.name,
@@ -775,6 +776,10 @@ function ProjectFormLayout({
         if (formError) {
             setValidationError(formError);
             push('error', formError);
+            // Show the field that is missing, which is often above the button
+            const field = document.getElementById(!form.name.trim() ? 'project-name' : !form.projectTypeId.trim() ? 'project-category' : !form.businessModel ? 'project-business-type' : '');
+            field?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            field?.focus({ preventScroll: true });
             return;
         }
 
@@ -914,6 +919,7 @@ function ProjectFormLayout({
                     <div className="grid gap-4 md:grid-cols-2">
                         <InputField label="Project name" required>
                             <input
+                                id="project-name"
                                 className={formFieldClass}
                                 value={form.name}
                                 placeholder="e.g. Green Heights Phase 2"
@@ -923,9 +929,11 @@ function ProjectFormLayout({
 
                         <InputField
                             label="Project category"
+                            required
                             helper={selectedProjectType?.description ?? 'Choose the category that best describes the project.'}
                         >
                             <select
+                                id="project-category"
                                 value={form.projectTypeId}
                                 onChange={(event) => {
                                     const nextValue = event.target.value;
@@ -955,6 +963,7 @@ function ProjectFormLayout({
 
                         <InputField label="Business type" required helper={BUSINESS_MODEL_OPTIONS.find((option) => option.value === form.businessModel)?.description ?? 'Choose the project business type.'}>
                             <select
+                                id="project-business-type"
                                 value={form.businessModel}
                                 onChange={(event) => {
                                     const nextModel = event.target.value as BusinessModel;
@@ -1950,8 +1959,8 @@ export function ProjectDetailPage() {
     const hasInventoryTab = project.businessModel === 'property_development' || project.businessModel === 'material_supply';
     const detailTabs = [
         { id: 'Overview', label: 'Overview' },
-        { id: 'Execution', label: 'Execution' },
-        { id: 'Finance', label: 'Finance' },
+        { id: 'Execution', label: 'Work progress' },
+        { id: 'Finance', label: 'Money' },
         ...(hasInventoryTab ? [{ id: 'Inventory', label: project.businessModel === 'material_supply' ? 'Materials' : 'Flats & Units' }] : []),
         { id: 'Documents', label: 'Documents' },
     ];
@@ -2081,7 +2090,17 @@ export function ProjectDetailPage() {
                 </div>
             </div>
 
-            {resolvedActiveTab === 'Overview' ? <ProjectOverviewPanel project={project} /> : null}
+            {canManage ? (
+                <ProjectNextSteps
+                    project={project}
+                    onChanged={async () => {
+                        const refreshed = await getProject(project.id);
+                        if (refreshed) setProject(refreshed);
+                    }}
+                />
+            ) : null}
+
+            {resolvedActiveTab === 'Overview' ? <ProjectOverviewPanel key={project.updatedAt ?? project.status} project={project} /> : null}
 
             {resolvedActiveTab === 'Execution' ? (
                 <ProjectExecutionPanel

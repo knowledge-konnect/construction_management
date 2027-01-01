@@ -290,7 +290,7 @@ export function Modal({
     }, []);
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--navy)]/50 p-3 sm:p-4" onClick={onClose}>
+        <div className="fixed inset-0 z-50 !m-0 flex items-center justify-center bg-[#1E2A32]/50 p-3 sm:p-4" onClick={onClose}>
             <div
                 ref={dialogRef}
                 role="dialog"

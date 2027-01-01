@@ -107,7 +107,7 @@ export default function ReportsPage() {
         const contractTotal = projectRows.reduce((sum, row) => sum + Number(row.contract_amount ?? 0), 0);
         const budgetTotal = projectRows.reduce((sum, row) => sum + (Number(row.budget_amount ?? 0) || 0), 0);
         const remainingBudget = budgetTotal > 0 ? budgetTotal - totals.expenseTotal : 0;
-        const budgetOverrun = Math.max(0, totals.expenseTotal - budgetTotal);
+        const budgetOverrun = budgetTotal > 0 ? Math.max(0, totals.expenseTotal - budgetTotal) : 0; // no budget entered, so nothing to compare with
         const collectionGap = Math.max(0, contractTotal - totals.receiptTotal);
         return {
             contractTotal,
@@ -257,7 +257,7 @@ export default function ReportsPage() {
                 <Metric label="Budgeted value" value={formatINR(financialHealth.budgetTotal)} />
                 <Metric label="Budget remaining" value={formatINR(financialHealth.remainingBudget)} />
                 <Metric label="Budget overrun" value={formatINR(financialHealth.budgetOverrun)} />
-                <Metric label="Pending from Customer" value={formatINR(financialHealth.collectionGap)} />
+                <Metric label="Contract value left to receive" value={formatINR(financialHealth.collectionGap)} />
             </div>
 
             {summary && summary.companyOverhead !== undefined && <CompanyResultPanel figures={summary} periodLabel={resultPeriod} />}
@@ -282,10 +282,10 @@ export default function ReportsPage() {
             <div className="grid gap-6 xl:grid-cols-2">
                 <PremiumCard className="overflow-hidden">
                     <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Customer follow-ups</h2>
+                        <h2 className="text-base font-semibold text-[var(--text)]">Contract value left to receive, by project</h2>
                     </div>
                     {followUps.client.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No pending customer payments.</div>
+                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">Everything on the contracts is received.</div>
                     ) : (
                         <div className="divide-y divide-[var(--border)]">
                             {followUps.client.map((item) => (

@@ -36,6 +36,7 @@ export interface InvoicePayload {
     invoice_number?: string | null;
     invoice_date?: string | null;
     due_date?: string | null;
+    payment_schedule_id?: string | null;
     status?: InvoiceStatus | string | null;
     notes?: string | null;
     is_gst_invoice?: boolean;
@@ -732,6 +733,9 @@ function invoiceRpcError(error: { code?: string; message?: string }) {
         '55000': [409, 'Issued or cancelled invoices are read-only and cannot be edited.'],
         '22023': [400, error.message || 'Invoice details are not valid.'],
     };
+    if (error.code === '23505' && error.message?.includes('ux_invoices_live_payment_stage')) {
+        return Object.assign(new Error('This payment was asked for already.'), { statusCode: 409 });
+    }
     const match = error.code ? known[error.code] : undefined;
     if (!match) return error;
     const err: any = new Error(match[1]);
@@ -807,6 +811,7 @@ export async function createInvoiceForCompany(companyId: string, payload: Invoic
         cgst_rate: financials.cgst_rate,
         sgst_rate: financials.sgst_rate,
         igst_rate: financials.igst_rate,
+        ...(payload.payment_schedule_id ? { payment_schedule_id: payload.payment_schedule_id } : {}),
     };
 
     // One transaction in the database: the invoice and all its items are saved together or not at all.

@@ -392,7 +392,7 @@ export async function updateReceiptRow(id: string, companyId: string, payload: a
         throw err;
     }
     if (existing.allocatedAmount > 0) {
-        const err: any = new Error('Receipts adjusted against invoices are read-only and cannot be edited or deleted.');
+        const err: any = new Error('This payment has paid an invoice, so it cannot be edited. Cancel it and record it again.');
         err.statusCode = 400;
         throw err;
     }
@@ -477,9 +477,16 @@ export async function deleteReceiptRow(id: string, companyId: string, actor?: Vo
         throw err;
     }
     if (existing.allocatedAmount > 0) {
-        const err: any = new Error('Receipts adjusted against invoices are read-only and cannot be edited or deleted.');
-        err.statusCode = 400;
-        throw err;
+        // Payments pay invoices by themselves, so cancelling one first gives its invoices their balance back.
+        // Each removal is recorded with the reason.
+        if (!actor?.reason) {
+            const err: any = new Error('This payment has paid an invoice. Give a reason to cancel it.');
+            err.statusCode = 400;
+            throw err;
+        }
+        for (const allocation of await listPaymentAllocationsForReceipt(id, companyId)) {
+            await removeReceiptAllocation(id, allocation.id, companyId, actor);
+        }
     }
 
     // Soft-void: set voided_at so the record remains in history.

@@ -79,7 +79,7 @@ export function validateQuotationForGeneration(quotation: Quotation): QuotationV
         additionalCharges += charge.amount;
     }
 
-    const discountType = quotation.discount.type;
+    const discountType = quotation.discount.type || 'None'; // not chosen means no discount
     const discountValue = quotation.discount.value;
     const discountBase = boqSubtotal + additionalCharges;
     if (!['None', 'Percentage', 'Fixed Amount'].includes(discountType)) {

@@ -291,3 +291,8 @@ export function defaultTemplates(): Template[] {
   ];
 }
 
+export function addDays(dateISO: string, days: number): string {
+  const date = new Date(`${dateISO}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}

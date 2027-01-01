@@ -11,6 +11,7 @@ import {
     WhoOwesYou,
     type ProjectStatusFilter,
 } from '@/components/dashboard/DashboardPanels';
+import GettingStarted from '@/components/dashboard/GettingStarted';
 import DataTable, { CellStack, type Column } from '@/components/ui/DataTable';
 import { AppButton, EmptyState, PageHeader, SkeletonRow, StatusPill } from '@/components/ui/DesignSystem';
 import { useAuth } from '@/context/AuthContext';
@@ -651,6 +652,8 @@ export default function DashboardPage() {
             {error && (
                 <div role="alert" className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">{error}</div>
             )}
+
+            {isAllProjectsView && <GettingStarted />}
 
             {/* 1. Money: customers, suppliers, cash. Three separate questions, never added together. */}
             {(loadingDashboard || dashboard) && (

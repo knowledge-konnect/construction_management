@@ -124,10 +124,10 @@ test('M3: the older receipt API cannot edit a voided receipt', async () => {
     assert.equal(writes.length, 0);
 });
 
-test('M3: the older receipt API cannot edit or void a receipt with applied payments', async () => {
+test('M3: the older receipt API cannot edit a receipt with applied payments, or void it without a reason', async () => {
     install({ project_receipts: { one: legacyRow() }, payment_allocations: { list: [{ allocated_amount: 200 }] } });
     await assert.rejects(updateProjectReceiptRow('r1', 'co1', { projectId: 'p2' }), (err: any) => err.statusCode === 400);
-    await assert.rejects(voidProjectReceiptRow('r1', 'co1', { userId: 'u1', reason: 'duplicate' }), (err: any) => err.statusCode === 400);
+    await assert.rejects(voidProjectReceiptRow('r1', 'co1', { userId: 'u1', reason: null }), (err: any) => err.statusCode === 400);
     assert.equal(writes.length, 0);
 });
 
