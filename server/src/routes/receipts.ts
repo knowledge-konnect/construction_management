@@ -5,7 +5,6 @@ import {
     authorizeOwnedResource,
     COMPANY_MANAGEMENT_ROLES,
     getPrimaryMembership,
-    QUOTATION_ROLES,
     requireAuth,
 } from '../authz.js';
 import {
@@ -24,7 +23,7 @@ import { matchReceiptToInvoices, matchSafely } from '../receiptMatching.js';
 
 export function registerReceiptRoutes(app: FastifyInstance) {
     app.get('/api/receipts', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
         const { projectId, customerId } = request.query as { projectId?: string; customerId?: string };
@@ -45,7 +44,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
 
     // Preview only: the number is assigned when the receipt is saved, so a concurrent save can take it first.
     app.get('/api/receipts/next-number', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
         try {
             const nextNumber = await peekNextDocumentNumber(membership.companyId, 'Receipt');
@@ -66,7 +65,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
                 const receipt = await getReceiptRowById(id);
                 return receipt?.companyId ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -97,7 +96,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
         if (requestedCompanyId && requestedCompanyId !== membership.companyId) {
             return reply.status(403).send({ error: 'Forbidden.' });
         }
-        if (!QUOTATION_ROLES.includes(membership.role)) {
+        if (!COMPANY_MANAGEMENT_ROLES.includes(membership.role)) {
             return reply.status(403).send({ error: 'Forbidden.' });
         }
 
@@ -133,7 +132,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
                 const receipt = await getReceiptRowById(id);
                 return receipt?.companyId ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -160,7 +159,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
                 const receipt = await getReceiptRowById(id);
                 return receipt?.companyId ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -191,7 +190,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
                 const receipt = await getReceiptRowById(id);
                 return receipt?.companyId ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 
@@ -226,7 +225,7 @@ export function registerReceiptRoutes(app: FastifyInstance) {
                 const receipt = await getReceiptRowById(id);
                 return receipt?.companyId ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 

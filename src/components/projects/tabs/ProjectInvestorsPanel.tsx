@@ -2,6 +2,7 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import VoidReasonField from '@/components/VoidReasonField';
 import DataTable, { CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, EmptyState, Modal, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
+import { investorAccessStatus } from '@/lib/investorStatus';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { formatDate, formatINR } from '@/lib/utils';
@@ -262,9 +263,9 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
             phone: selectedInvestorContact.mobile || null,
             investmentPercentage,
             isActive: true,
-            canViewFinancials: true,
+            canViewFinancials: false,
             canApprovePayments: false,
-            canViewClientReceipts: true,
+            canViewClientReceipts: false,
         });
         setSavingLink(false);
 
@@ -480,9 +481,7 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
         },
         { key: 'status', header: 'Status', cell: (investor) => <StatusPill label={investor.isActive ? 'Active' : 'Inactive'} tone={investor.isActive ? 'success' : 'neutral'} /> },
         ...(canManageInvestors ? [{ key: 'portal', header: 'Portal access', cell: (investor: ProjectInvestorRecord) => {
-            const expired = investor.invitationStatus === 'pending' && investor.invitationExpiresAt && new Date(investor.invitationExpiresAt).getTime() <= Date.now();
-            const label = expired ? 'Invite expired' : investor.invitationStatus === 'pending' ? 'Invited' : investor.invitationStatus === 'accepted' ? 'Accepted' : investor.invitationStatus === 'revoked' ? 'Revoked' : investor.userId ? 'Linked' : 'Not invited';
-            return <StatusPill label={label} tone={label === 'Accepted' || label === 'Linked' ? 'success' : 'neutral'} />;
+            return <StatusPill {...investorAccessStatus(investor)} />;
         } }] : []),
         ...(canManageInvestors ? [investorActionsColumn] : []),
     ];

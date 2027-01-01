@@ -11,6 +11,12 @@ import { useEffect, useState } from 'react';
 
 const TEAM_TABLE_PAGE_SIZE = 10;
 
+const ROLE_GUIDE = [
+  ['Owner', 'Sees and does everything, and decides who is an admin.'],
+  ['Admin', 'Everything with money: quotations, invoices, payments, expenses, reports, staff and settings.'],
+  ['Staff', 'Projects, work stages, site photos, customers and suppliers. No prices, invoices, payments or reports.'],
+];
+
 function RoleBadge({ role }: { role: TeamMember['role'] }) {
   const styles: Record<TeamMember['role'], string> = {
     owner: 'bg-[#8C6B38]/10 text-[var(--primary-fg)]',
@@ -219,7 +225,7 @@ export default function TeamPage() {
     <div className="space-y-6">
       <PageHeader
         title="Team"
-        description="Manage access, permissions, and active user status across your company workspace."
+        description="The people who work with you, and what each of them can do."
         actions={canManage && !showAddForm ? (
           <AppButton onClick={() => setShowAddForm(true)}>
             <Plus className="h-4 w-4" />
@@ -248,8 +254,8 @@ export default function TeamPage() {
               </Field>
               <Field label="Role" required>
                 <Select value={role} onChange={(e) => setRole(e.target.value as 'admin' | 'staff')}>
-                  <option value="staff">Staff — quotations &amp; customers</option>
-                  {isOwner && <option value="admin">Admin — company management too</option>}
+                  <option value="staff">Staff: work, photos and customers, no money</option>
+                  {isOwner && <option value="admin">Admin: everything, with money and team</option>}
                 </Select>
               </Field>
             </div>
@@ -278,6 +284,15 @@ export default function TeamPage() {
         </Modal>
       )}
 
+      <dl className="grid gap-3 md:grid-cols-3">
+        {ROLE_GUIDE.map(([name, can]) => (
+          <div key={name} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+            <dt className="text-sm font-semibold text-[var(--text)]">{name}</dt>
+            <dd className="mt-1 text-sm text-[var(--text-secondary)]">{can}</dd>
+          </div>
+        ))}
+      </dl>
+
       <DataTable
         caption="Team members"
         columns={columns}
@@ -292,7 +307,7 @@ export default function TeamPage() {
       <ConfirmDialog
         open={!!pendingRole}
         title="Change Team Member Role?"
-        message={`${pendingRole?.member.fullName || pendingRole?.member.email} will become ${pendingRole?.role === 'admin' ? 'an admin and be able to manage the company, team and access' : 'a staff member with limited access'}.`}
+        message={`${pendingRole?.member.fullName || pendingRole?.member.email} will become ${pendingRole?.role === 'admin' ? 'an admin and see everything: money, quotations, invoices, team and settings' : 'staff and see projects, work, photos and customers, but no money'}.`}
         confirmLabel="Change role"
         onConfirm={confirmRoleChange}
         onCancel={() => setPendingRole(null)}

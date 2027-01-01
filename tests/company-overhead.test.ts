@@ -266,12 +266,15 @@ test('overhead routes need a login and refuse staff without reading company expe
     assert.ok(!read.includes('company_expenses'));
 });
 
-test('the summary report staff can open does not read or return overhead', async () => {
-    install({ ...member('staff'), company_expenses: source.companyExpenses! });
+test('the summary report does not return overhead, and staff cannot open it', async () => {
+    install({ ...member('owner'), company_expenses: source.companyExpenses! });
     const res = await (await start()).inject({ url: '/api/reports/summary', headers });
     assert.equal(res.statusCode, 200);
     assert.ok(!read.includes('company_expenses'));
     assert.ok(!/overhead/i.test(res.body));
+
+    install(member('staff'));
+    assert.equal((await (await start()).inject({ url: '/api/reports/summary', headers })).statusCode, 403);
 });
 
 test('company summary: owner sees overhead for all projects, nothing when one project is selected', async () => {

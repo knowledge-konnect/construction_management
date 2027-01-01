@@ -1578,11 +1578,12 @@ export default function ProjectsPage() {
                 );
             },
         },
-        {
+        // Staff do not see money. The server leaves it out too.
+        ...(canManage ? [{
             key: 'financial',
             header: 'Financial summary',
-            sortValue: (p) => Number((p.businessModel === 'property_development' ? p.projectedSalesValue : p.contractAmount) ?? 0),
-            cell: (p) => {
+            sortValue: (p: ProjectRecord) => Number((p.businessModel === 'property_development' ? p.projectedSalesValue : p.contractAmount) ?? 0),
+            cell: (p: ProjectRecord) => {
                 const summary = getProjectFinancialSummary(p);
                 const primary = splitLabeledValue(summary.primary);
                 const secondary = splitLabeledValue(summary.secondary);
@@ -1599,7 +1600,7 @@ export default function ProjectsPage() {
                     </dl>
                 );
             },
-        },
+        } satisfies Column<ProjectRecord>] : []),
         {
             key: 'status',
             header: 'Status',
@@ -1632,7 +1633,7 @@ export default function ProjectsPage() {
                 // Rows are clickable, so action clicks must not also open the project.
                 <div onClick={(event) => event.stopPropagation()}>
                     <RowActions>
-                        <RowActionButton label={`Edit ${p.name}`} icon={<Pencil className="h-4 w-4" />} onClick={() => navigate(`/projects/${p.id}/edit`)} />
+                        {canManage ? <RowActionButton label={`Edit ${p.name}`} icon={<Pencil className="h-4 w-4" />} onClick={() => navigate(`/projects/${p.id}/edit`)} /> : null}
                         <RowMenu
                             label={`More actions for ${p.name}`}
                             items={[
@@ -1650,13 +1651,13 @@ export default function ProjectsPage() {
         <div className="space-y-4">
             <PageHeader
                 title="Projects"
-                description="Track scope, timelines, budgets and delivery for every project."
-                actions={
+                description={canManage ? 'Track scope, timelines, budgets and delivery for every project.' : 'See the work, stages and dates of every project.'}
+                actions={canManage ? (
                     <AppButton onClick={() => navigate('/projects/new')}>
                         <Plus className="h-4 w-4" />
                         New project
                     </AppButton>
-                }
+                ) : undefined}
             />
 
             {/* Quick filters: one compact row instead of four tall cards */}
@@ -1960,7 +1961,7 @@ export function ProjectDetailPage() {
     const detailTabs = [
         { id: 'Overview', label: 'Overview' },
         { id: 'Execution', label: 'Work progress' },
-        { id: 'Finance', label: 'Money' },
+        ...(canManage ? [{ id: 'Finance', label: 'Money' }] : []),
         ...(hasInventoryTab ? [{ id: 'Inventory', label: project.businessModel === 'material_supply' ? 'Materials' : 'Flats & Units' }] : []),
         { id: 'Documents', label: 'Documents' },
     ];
@@ -2068,14 +2069,16 @@ export function ProjectDetailPage() {
                     </div>
 
                     <div className="flex items-center justify-end gap-2 self-start">
-                        <AppButton
-                            variant="primary"
-                            className="w-[136px] shrink-0 justify-center"
-                            onClick={() => navigate(`/projects/${project.id}/edit`)}
-                        >
-                            <Pencil className="h-4 w-4" />
-                            Edit
-                        </AppButton>
+                        {canManage ? (
+                            <AppButton
+                                variant="primary"
+                                className="w-[136px] shrink-0 justify-center"
+                                onClick={() => navigate(`/projects/${project.id}/edit`)}
+                            >
+                                <Pencil className="h-4 w-4" />
+                                Edit
+                            </AppButton>
+                        ) : null}
                         {canManage ? (
                             <RowMenu
                                 label={`More actions for ${project.name}`}
@@ -2100,7 +2103,7 @@ export function ProjectDetailPage() {
                 />
             ) : null}
 
-            {resolvedActiveTab === 'Overview' ? <ProjectOverviewPanel key={project.updatedAt ?? project.status} project={project} /> : null}
+            {resolvedActiveTab === 'Overview' ? <ProjectOverviewPanel key={project.updatedAt ?? project.status} project={project} showMoney={canManage} /> : null}
 
             {resolvedActiveTab === 'Execution' ? (
                 <ProjectExecutionPanel

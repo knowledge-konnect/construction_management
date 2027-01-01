@@ -37,7 +37,7 @@ import {
     voidProjectReceiptRow,
     withStageProgress,
 } from '../projects.js';
-import { computeStageProgress, describeDeleteBlockers, normalizeProjectBody, stageSetupNotice } from '../projects/projectRules.js';
+import { computeStageProgress, describeDeleteBlockers, withoutMoney, normalizeProjectBody, stageSetupNotice } from '../projects/projectRules.js';
 import { getProjectScopedAccessForRead, withExpenseAmounts } from '../routeHelpers.js';
 import { matchReceiptToInvoices, matchSafely } from '../receiptMatching.js';
 import { validateProjectPayload } from '../validation.js';
@@ -53,7 +53,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 const paging = parsePageRequest(request.query);
                 const projects = await withStageProgress(await listProjectsForCompany(membership.companyId, paging));
                 applyTotalCountHeader(reply, paging);
-                return reply.send({ projects });
+                return reply.send({ projects: membership.role === 'staff' ? projects.map(withoutMoney) : projects });
             } catch (err: any) {
                 app.log.error(err, 'Failed to list projects');
                 return reply.status(500).send({ error: 'Failed to load projects.' });
@@ -90,7 +90,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
         );
         if (membership) {
             const [withProgress] = await withStageProgress([project]);
-            return reply.send({ project: withProgress });
+            return reply.send({ project: membership.role === 'staff' ? withoutMoney(withProgress) : withProgress });
         }
 
         const projectScope = await getProjectScopedAccessForRead(request, reply, 'project detail', id);
@@ -129,7 +129,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
-            if (!QUOTATION_ROLES.includes(membership.role)) {
+            if (!COMPANY_MANAGEMENT_ROLES.includes(membership.role)) {
                 return reply.status(403).send({ error: 'Forbidden.' });
             }
 
@@ -197,7 +197,7 @@ export function registerProjectRoutes(app: FastifyInstance) {
                 const project = await getProjectRowById(id);
                 return project?.company_id ?? null;
             },
-            { allowedRoles: QUOTATION_ROLES },
+            { allowedRoles: COMPANY_MANAGEMENT_ROLES },
         );
         if (!membership) return;
 

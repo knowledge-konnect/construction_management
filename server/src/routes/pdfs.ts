@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { authorizeOwnedResource, QUOTATION_ROLES } from '../authz.js';
+import { authorizeOwnedResource, COMPANY_MANAGEMENT_ROLES } from '../authz.js';
 import { getInvoiceRowById } from '../invoices.js';
 import { invoicePdf, quotationPdf, receiptPdf } from '../pdfs.js';
 import { getReceiptRowById } from '../receipts.js';
@@ -24,7 +24,7 @@ export function registerPdfRoutes(app: FastifyInstance) {
                     row = await find(id);
                     return companyOf(row) ?? null;
                 },
-                { allowedRoles: QUOTATION_ROLES },
+                { allowedRoles: COMPANY_MANAGEMENT_ROLES },
             );
             if (!membership) return;
             try {

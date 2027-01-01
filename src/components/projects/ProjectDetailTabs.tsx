@@ -137,7 +137,8 @@ const stageStatusLabelMap: Record<ProjectStageStatus, string> = {
     skipped: 'Skipped',
 };
 
-export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
+/** showMoney is false for staff: the server does not give them amounts, so nothing about money is asked for or shown. */
+export function ProjectOverviewPanel({ project, showMoney = true }: { project: ProjectRecord; showMoney?: boolean }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [landownerParty, setLandownerParty] = useState<PartyRecord | null>(null);
@@ -190,8 +191,8 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
 
                 const [stages, expenseRows, receiptRows, progressUpdates] = await Promise.all([
                     listProjectStages(project.id),
-                    listProjectExpenses(project.id),
-                    listProjectReceipts(project.id),
+                    showMoney ? listProjectExpenses(project.id) : [],
+                    showMoney ? listProjectReceipts(project.id) : [],
                     listProjectProgressUpdates(project.id),
                 ]);
 
@@ -200,7 +201,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                     nextLandowner = parties.find((party) => party.id === project.landownerPartyId) ?? null;
                 }
 
-                if (project.businessModel === 'material_supply') {
+                if (showMoney && project.businessModel === 'material_supply') {
                     const [purchaseOrders, materialReceipts] = await Promise.all([
                         listPurchaseOrdersForProject(project.id),
                         listMaterialReceipts(project.id),
@@ -317,7 +318,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
         return () => {
             active = false;
         };
-    }, [project.id, project.businessModel, project.developmentArrangement, project.expectedEndDate, project.landownerPartyId]);
+    }, [project.id, project.businessModel, project.developmentArrangement, project.expectedEndDate, project.landownerPartyId, showMoney]);
 
     const businessTypeLabel = BUSINESS_MODEL_OPTIONS.find((option) => option.value === project.businessModel)?.label ?? 'Not selected';
     const developmentTypeLabel = project.businessModel === 'property_development'
@@ -387,7 +388,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
         { label: 'Expected completion', value: project.expectedEndDate ? formatDate(project.expectedEndDate) : 'Pending' },
         { label: 'Project category', value: project.projectTypeSnapshot || 'Not selected' },
         { label: 'Business type', value: businessTypeLabel, detail: project.businessModel === 'property_development' ? developmentTypeLabel : null },
-        ...(project.businessModel === 'property_development'
+        ...(!showMoney ? [] : project.businessModel === 'property_development'
             ? [{ label: 'Expected sales value', value: formatCurrencyValue(project.projectedSalesValue) }]
             : [{ label: 'Contract amount', value: formatCurrencyValue(project.contractAmount), detail: project.sourceDocumentId ? 'From the source quotation total' : null }]),
         ...(landownerParty ? [{ label: 'Landowner', value: landownerParty.name, detail: project.jdaAgreementReference ? `JDA ${project.jdaAgreementReference}` : null }] : []),
@@ -405,7 +406,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
         <div className="space-y-6">
             {error && <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">{error}</div>}
 
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {showMoney ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {kpiCards.map((item) => (
                     <PremiumCard key={item.label} className="p-5">
                         <div className="flex items-start justify-between gap-3">
@@ -417,7 +418,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                         {loading ? <SkeletonRow className="mt-4 h-7 w-24" /> : <p className="mt-4 text-xl font-semibold text-[var(--text)]">{item.value}</p>}
                     </PremiumCard>
                 ))}
-            </div>
+            </div> : null}
 
             <PremiumCard className="p-5">
                 <p className="text-base font-semibold text-[var(--text)]">Project information</p>
@@ -469,7 +470,7 @@ export function ProjectOverviewPanel({ project }: { project: ProjectRecord }) {
                 </PremiumCard>
             </div>
 
-            <SourceQuotationCard sourceDocumentId={project.sourceDocumentId} contractAmount={Number(project.contractAmount ?? 0)} />
+            {showMoney ? <SourceQuotationCard sourceDocumentId={project.sourceDocumentId} contractAmount={Number(project.contractAmount ?? 0)} /> : null}
         </div>
     );
 }
@@ -2270,8 +2271,8 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
         setLoading(true);
         const [attachments, quotation, bookingRows] = await Promise.all([
             listProjectAttachments(projectId),
-            company?.companyId && project.sourceDocumentId ? getDocument(project.sourceDocumentId, company.companyId) : Promise.resolve(null),
-            company?.companyId ? listFlatBillings(company.companyId) : Promise.resolve([]),
+            canManage && company?.companyId && project.sourceDocumentId ? getDocument(project.sourceDocumentId, company.companyId) : Promise.resolve(null),
+            canManage && company?.companyId ? listFlatBillings(company.companyId) : Promise.resolve([]),
         ]);
         setItems(attachments);
         setSourceQuotation(quotation);
@@ -2394,37 +2395,41 @@ export function ProjectAttachmentsPanel({ projectId, canManage, project }: { pro
                     {canManage ? <AppButton variant="primary" onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> Add document</AppButton> : null}
                 </div>
 
-                <div className="mt-4 grid gap-3 md:grid-cols-2">
-                    <a href="/quotations" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
-                        Open quotations
-                    </a>
-                    <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
-                        Open flat bookings
-                    </a>
-                </div>
-
-                <p className="mt-5 text-sm text-[var(--text-muted)]">
-                    {project.sourceDocumentId ? 'The source quotation, its BOQ and payment schedule are shown on the Overview tab.' : 'No source quotation is linked to this project.'}
-                </p>
-
-                <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
-                    <p className="font-medium">Recent flat bookings</p>
-                    {recentBookingReceipts.length === 0 ? (
-                        <p className="mt-2 text-sm text-[var(--text-muted)]">No recent flat bookings.</p>
-                    ) : (
-                        <div className="mt-2 space-y-1">
-                            {recentBookingReceipts.map((receipt) => (
-                                <div key={receipt.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm">
-                                    <div>
-                                        <p className="font-medium text-[var(--text)]">{receipt.receiptNumber || 'Receipt'}</p>
-                                        <p className="text-xs text-[var(--text-muted)]">{receipt.updatedAt ? formatDate(receipt.updatedAt) : 'Recent'}</p>
-                                    </div>
-                                    <span className="text-xs text-[var(--text-muted)]">{receipt.buyerName || 'Buyer pending'}</span>
-                                </div>
-                            ))}
+                {canManage ? (
+                    <>
+                        <div className="mt-4 grid gap-3 md:grid-cols-2">
+                            <a href="/quotations" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
+                                Open quotations
+                            </a>
+                            <a href="/client-receipts" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm font-medium text-[var(--primary-fg)] hover:bg-[var(--primary-soft)]">
+                                Open flat bookings
+                            </a>
                         </div>
-                    )}
-                </div>
+
+                        <p className="mt-5 text-sm text-[var(--text-muted)]">
+                            {project.sourceDocumentId ? 'The source quotation, its BOQ and payment schedule are shown on the Overview tab.' : 'No source quotation is linked to this project.'}
+                        </p>
+
+                        <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
+                            <p className="font-medium">Recent flat bookings</p>
+                            {recentBookingReceipts.length === 0 ? (
+                                <p className="mt-2 text-sm text-[var(--text-muted)]">No recent flat bookings.</p>
+                            ) : (
+                                <div className="mt-2 space-y-1">
+                                    {recentBookingReceipts.map((receipt) => (
+                                        <div key={receipt.id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm">
+                                            <div>
+                                                <p className="font-medium text-[var(--text)]">{receipt.receiptNumber || 'Receipt'}</p>
+                                                <p className="text-xs text-[var(--text-muted)]">{receipt.updatedAt ? formatDate(receipt.updatedAt) : 'Recent'}</p>
+                                            </div>
+                                            <span className="text-xs text-[var(--text-muted)]">{receipt.buyerName || 'Buyer pending'}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </>
+                ) : null}
 
                 <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)]">
                     <p className="font-medium">Agreements</p>

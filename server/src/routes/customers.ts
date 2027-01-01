@@ -31,7 +31,7 @@ export function registerCustomerRoutes(app: FastifyInstance) {
 
     // Statement for a contact (partyId) or a finance customer record (customerId), always inside the caller's company.
     app.get('/api/customer-statement', async (request, reply) => {
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
         const query = (request.query ?? {}) as { partyId?: string; customerId?: string; from?: string; to?: string };
