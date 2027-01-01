@@ -1,3 +1,4 @@
+import { formatDate, formatINR } from '@/lib/utils';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import ExpenseDetailsDrawer from '@/components/projects/ExpenseDetailsDrawer';
 import VoidReasonField from '@/components/VoidReasonField';
@@ -24,7 +25,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 
 function formatCurrency(value: number) {
-    return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(value ?? 0));
+    return formatINR(Number(value ?? 0));
 }
 
 const emptyForm = {
@@ -456,8 +457,8 @@ export default function ExpensesPage() {
         { key: 'project', header: 'Project', sortValue: (e) => e.projectName || e.projectNumber || '', cell: projectCell },
         { key: 'supplier', header: 'Supplier', sortValue: (e) => e.supplierName || null, cell: (e) => <CellText>{e.supplierName}</CellText> },
         { key: 'billNo', header: 'Bill no.', cell: (e) => <CellText>{e.supplierBillNumber}</CellText> },
-        { key: 'billDate', header: 'Bill date', sortValue: (e) => (e.billDate ? Date.parse(e.billDate) || null : null), cell: (e) => <CellText>{e.billDate}</CellText> },
-        { key: 'dueDate', header: 'Due date', sortValue: (e) => (e.dueDate ? Date.parse(e.dueDate) || null : null), cell: (e) => <CellText>{e.dueDate}</CellText> },
+        { key: 'billDate', header: 'Bill date', sortValue: (e) => (e.billDate ? Date.parse(e.billDate) || null : null), cell: (e) => <CellText>{e.billDate ? formatDate(e.billDate) : ''}</CellText> },
+        { key: 'dueDate', header: 'Due date', sortValue: (e) => (e.dueDate ? Date.parse(e.dueDate) || null : null), cell: (e) => <CellText>{e.dueDate ? formatDate(e.dueDate) : ''}</CellText> },
         { key: 'billAmount', header: 'Bill amount', align: 'right', sortValue: (e) => e.billAmount, cell: (e) => amountCell(e.billAmount) },
         { key: 'paid', header: 'Paid', align: 'right', sortValue: (e) => getPaidAmount(e), cell: (e) => amountCell(getPaidAmount(e)) },
         { key: 'balance', header: 'Pending to Supplier', align: 'right', sortValue: (e) => getOutstandingAmount(e), cell: (e) => amountCell(getOutstandingAmount(e)) },
@@ -513,7 +514,7 @@ export default function ExpensesPage() {
         { key: 'category', header: 'Expense category', sortValue: (e) => e.category, cell: (e) => <CellText>{e.category}</CellText> },
         { key: 'description', header: 'Description', cell: (e) => <CellText>{e.description}</CellText> },
         ...(showExpenseDateColumn
-            ? [{ key: 'date', header: 'Expense date', sortValue: (e: ExpenseRow) => (e.billDate ? Date.parse(e.billDate) || null : null), cell: (e: ExpenseRow) => <CellText>{e.billDate}</CellText> }]
+            ? [{ key: 'date', header: 'Expense date', sortValue: (e: ExpenseRow) => (e.billDate ? Date.parse(e.billDate) || null : null), cell: (e: ExpenseRow) => <CellText>{e.billDate ? formatDate(e.billDate) : ''}</CellText> }]
             : []),
         { key: 'amount', header: 'Amount', align: 'right', sortValue: (e) => e.billAmount, cell: (e) => amountCell(e.billAmount) },
         { key: 'status', header: 'Payment status', cell: statusPill },

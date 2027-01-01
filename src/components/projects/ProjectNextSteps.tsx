@@ -50,6 +50,7 @@ export default function ProjectNextSteps({ project, onChanged }: { project: Proj
     const [asking, setAsking] = useState<Ask | null>(null);
     const [dueDate, setDueDate] = useState('');
     const [busy, setBusy] = useState(false);
+    const [laterStageId, setLaterStageId] = useState('');
 
     const load = useCallback(async () => {
         const result = await getPaymentPlan(project.id);
@@ -89,6 +90,7 @@ export default function ProjectNextSteps({ project, onChanged }: { project: Proj
             const result = await updateProjectResult(project.id, { status: 'completed' });
             return result.ok ? null : result.error || 'Could not complete the project. Please try again.';
         }, 'Project completed.');
+        else if (step.kind === 'start_work' && step.laterStages?.some((stage) => stage.id === laterStageId)) void run(async () => (await apiPut(`/api/project-stages/${laterStageId}`, { stage: { status: 'in_progress', finishEarlier: true } })).error, 'Work started. The stages before it are marked as finished.').then((ok) => ok && setLaterStageId(''));
         else void run(async () => (await apiPut(`/api/project-stages/${step.stageId}`, { stage: { status: step.kind === 'start_work' ? 'in_progress' : 'completed' } })).error, step.kind === 'start_work' ? 'Work started.' : 'Work finished.');
     };
 
@@ -114,6 +116,16 @@ export default function ProjectNextSteps({ project, onChanged }: { project: Proj
                                     <div className="min-w-[180px] flex-1">
                                         <p className="text-sm font-semibold text-[var(--text)]">{words.title}</p>
                                         <p className={`text-sm ${late ? 'text-[var(--danger-fg)]' : 'text-[var(--text-secondary)]'}`}>{words.note}</p>
+                                        {step.kind === 'start_work' && step.laterStages?.length ? (
+                                            <label className="mt-2 block text-sm text-[var(--text-secondary)]">
+                                                <span>Work is already further? Choose the stage.</span>
+                                                <select className="input-shell mt-1" value={laterStageId} onChange={(event) => setLaterStageId(event.target.value)}>
+                                                    <option value="">{step.stageName}</option>
+                                                    {step.laterStages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
+                                                </select>
+                                                {laterStageId ? <span className="mt-1 block">The stages before it will be marked as finished.</span> : null}
+                                            </label>
+                                        ) : null}
                                     </div>
                                     <AppButton disabled={busy} onClick={() => act(step)}>{words.button}<ArrowRight className="h-4 w-4" /></AppButton>
                                 </li>

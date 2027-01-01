@@ -5,12 +5,16 @@ import { useCompany } from '@/context/CompanyContext';
 import {
   amountToWords,
   calcBOQSubtotal,
-  calcCommercial, calcItemAmount,
-  calcPaymentAmount, calcPaymentPercentTotal,
+  calcCommercial,
+  calcItemAmount,
+  calcPaymentAmount,
+  calcPaymentPercentTotal,
   calcSectionSubtotal,
   formatDate,
-  formatINR, formatNumber,
+  formatINR,
+  formatNumber,
   questionnaireToSpecs,
+  taxLabel,
 } from '@/lib/utils';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 
@@ -98,8 +102,8 @@ export default function PreviewStep() {
             <dl className="text-sm grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
               <div className="flex gap-2"><dt className="text-slate-500 w-32">Project:</dt><dd className="font-medium text-slate-800">{q.project.name || '-'}</dd></div>
               <div className="flex gap-2"><dt className="text-slate-500 w-32">Project Type:</dt><dd className="text-slate-700">{q.project.projectType}</dd></div>
-              <div className="flex gap-2"><dt className="text-slate-500 w-32">Built-up Area:</dt><dd className="text-slate-700">{q.project.builtupArea ? `${formatNumber(Number(q.project.builtupArea))} ${q.project.builtupAreaUnit}` : '-'}</dd></div>
-              <div className="flex gap-2"><dt className="text-slate-500 w-32">Floors:</dt><dd className="text-slate-700">{q.project.floors}</dd></div>
+              {q.project.builtupArea ? <div className="flex gap-2"><dt className="text-slate-500 w-32">Built-up Area:</dt><dd className="text-slate-700">{formatNumber(Number(q.project.builtupArea))} {q.project.builtupAreaUnit}</dd></div> : null}
+              {q.project.floors ? <div className="flex gap-2"><dt className="text-slate-500 w-32">Floors:</dt><dd className="text-slate-700">{q.project.floors}</dd></div> : null}
             </dl>
           </div>
 
@@ -109,7 +113,7 @@ export default function PreviewStep() {
               {commercial.additionalCharges > 0 && <Row label="Additional Charges" value={formatINR(commercial.additionalCharges)} />}
               {commercial.discountAmount > 0 && <Row label="Discount" value={`- ${formatINR(commercial.discountAmount)}`} />}
               <Row label="Taxable Amount" value={formatINR(commercial.taxableAmount)} />
-              {commercial.taxAmount > 0 && <Row label={q.tax.name || 'Tax'} value={formatINR(commercial.taxAmount)} />}
+              {commercial.taxAmount > 0 && <Row label={taxLabel(q.tax.name, q.tax.rate)} value={formatINR(commercial.taxAmount)} />}
             </div>
             <div className="mt-2 bg-[#1E2A32] text-white px-4 py-2.5 rounded flex justify-between items-center">
               <span className="text-sm font-semibold">GRAND TOTAL</span>

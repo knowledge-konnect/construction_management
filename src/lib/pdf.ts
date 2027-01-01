@@ -22,6 +22,7 @@ import {
   questionnaireToSpecs,
   reconcilePaymentSchedule,
   sanitizeFilename,
+  taxLabel,
 } from './utils';
 
 function normalizeScopeItem(value: string): string {
@@ -87,7 +88,7 @@ async function loadImageAsDataUrl(url: string): Promise<string | null> {
 }
 
 // Pre-load logo and signature so jsPDF can embed them synchronously.
-async function resolveSettingsImages(settings: CompanySettings): Promise<CompanySettings> {
+export async function resolveSettingsImages(settings: CompanySettings): Promise<CompanySettings> {
   const [logo, signature] = await Promise.all([
     settings.logoUrl ? loadImageAsDataUrl(settings.logoUrl) : Promise.resolve(null),
     settings.signatureImage ? loadImageAsDataUrl(settings.signatureImage) : Promise.resolve(null),
@@ -125,7 +126,12 @@ function generateQuotationPDF(q: Quotation, settings: CompanySettings, fonts: Pd
   const commercial = calcCommercial(q);
 
   // Page 1 — letterhead, parties, cost summary, totals
-  let y = drawLetterhead(ctx, q, settings);
+  const numberLine = (q.revisionNumber ?? 1) > 1 ? `${q.quotationNumber} - Revision ${q.revisionNumber}` : q.quotationNumber;
+  let y = drawLetterhead(ctx, settings, 'QUOTATION', numberLine, [
+    `Date: ${formatDate(q.quotationDate)}`,
+    `Valid until: ${formatDate(q.validUntil)}`,
+    ...(q.validity ? [`Validity: ${q.validity}`] : []),
+  ]);
   y = drawParties(ctx, q, y + 6);
   y = drawCostSummary(ctx, q, commercial, y + 7);
   if (q.additionalCharges.length > 0) {
@@ -163,7 +169,8 @@ function generateQuotationPDF(q: Quotation, settings: CompanySettings, fonts: Pd
 
 // ── Page 1: letterhead ──────────────────────────────────────────────────────────
 
-function drawLetterhead(ctx: PdfCtx, q: Quotation, s: CompanySettings): number {
+/** The company on the left; on the right the document's title, its number, and lines such as its date. */
+export function drawLetterhead(ctx: PdfCtx, s: CompanySettings, title: string, number: string, details: string[]): number {
   const { doc, theme } = ctx;
   doc.setFillColor(...theme.primary);
   doc.rect(0, 0, PAGE_W, 4, 'F');
@@ -220,17 +227,12 @@ function drawLetterhead(ctx: PdfCtx, q: Quotation, s: CompanySettings): number {
 
   // Title block
   setFont(doc, theme, 'bold', 18, theme.heading);
-  doc.text('QUOTATION', rightX, top + 6, { align: 'right' });
+  doc.text(title, rightX, top + 6, { align: 'right' });
   setFont(doc, theme, 'bold', 10, theme.text);
-  const numberLine = (q.revisionNumber ?? 1) > 1 ? `${q.quotationNumber} - Revision ${q.revisionNumber}` : q.quotationNumber;
-  doc.text(fitText(doc, theme, numberLine, rightW), rightX, top + 13, { align: 'right' });
+  doc.text(fitText(doc, theme, number, rightW), rightX, top + 13, { align: 'right' });
   setFont(doc, theme, 'normal', 8.5, theme.muted);
-  doc.text(`Date: ${formatDate(q.quotationDate)}`, rightX, top + 19, { align: 'right' });
-  doc.text(`Valid until: ${formatDate(q.validUntil)}`, rightX, top + 24, { align: 'right' });
-  if (q.validity) {
-    doc.text(fitText(doc, theme, `Validity: ${q.validity}`, rightW), rightX, top + 29, { align: 'right' });
-  }
-  const rightBottom = top + (q.validity ? 30 : 25);
+  details.forEach((line, i) => doc.text(fitText(doc, theme, line, rightW), rightX, top + 19 + i * 5, { align: 'right' }));
+  const rightBottom = top + 15 + details.length * 5;
 
   const bottom = Math.max(logoBottom, ly, rightBottom) + 3;
   doc.setDrawColor(...theme.border);
@@ -363,7 +365,7 @@ function drawTotals(
   }
   rows.push(['Taxable amount', money(theme, commercial.taxableAmount)]);
   if (q.tax.applicable && commercial.taxAmount > 0) {
-    rows.push([`${q.tax.name || 'GST'} @ ${qtyFmt(q.tax.rate)}% (included)`, money(theme, commercial.taxAmount)]);
+    rows.push([`${taxLabel(q.tax.name || 'GST', q.tax.rate)} (included)`, money(theme, commercial.taxAmount)]);
   } else {
     rows.push([`${q.tax.name || 'GST'} — not applicable`, money(theme, 0)]);
   }
@@ -675,7 +677,7 @@ function drawPayment(ctx: PdfCtx, q: Quotation, grandTotal: number, y: number): 
   return (doc as any).lastAutoTable.finalY;
 }
 
-function drawBank(ctx: PdfCtx, s: CompanySettings, y: number): number {
+export function drawBank(ctx: PdfCtx, s: CompanySettings, y: number): number {
   const rows = [
     { label: 'Account name', value: s.accountName },
     { label: 'Bank', value: s.bankName },

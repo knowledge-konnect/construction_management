@@ -510,7 +510,7 @@ export default function DashboardPage() {
                 statusTone: label === 'paid' ? 'success' as const : label === 'void' ? 'warning' as const : 'info' as const,
                 projectId: row.project_id ?? null,
                 projectName: (row.project_id && projectById.get(row.project_id)?.name) || 'Project expense',
-                counterparty: row.supplier_name || 'Supplier',
+                counterparty: row.supplier_name || row.category || 'Expense',
                 isCompanyLevel: false,
             };
         });

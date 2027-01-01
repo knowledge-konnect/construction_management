@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { supabaseAdmin } from '../server/src/auth.ts';
-import { moveInOrder, resolveStageUpdate, sequenceChanges } from '../server/src/projects/projectRules.ts';
+import { lastActivityDate, moveInOrder, resolveStageUpdate, sequenceChanges } from '../server/src/projects/projectRules.ts';
 import { createProjectStageForProject, deleteProjectStageRow, updateProjectStageRow } from '../server/src/projects/stages.ts';
 
 const TODAY = '2026-12-17';
@@ -124,8 +124,8 @@ function installStageTable(initial: StageRow[], extras: Record<string, unknown> 
             } });
             return chain;
         }
-        const state: { filters: Array<[string, unknown]>; mode: 'select' | 'update' | 'insert' | 'delete'; payload?: StageRow; failed?: unknown } = { filters: [], mode: 'select' };
-        const matching = () => rows.filter((row) => state.filters.every(([column, value]) => row[column] === value));
+        const state: { filters: Array<[string, unknown]>; mode: 'select' | 'update' | 'insert' | 'delete'; payload?: StageRow; failed?: unknown; within?: [string, unknown[]] } = { filters: [], mode: 'select' };
+        const matching = () => rows.filter((row) => state.filters.every(([column, value]) => row[column] === value) && (!state.within || state.within[1].includes(row[state.within[0]])));
         const run = () => {
             try {
                 if (state.mode === 'update') { for (const row of matching()) Object.assign(row, state.payload); checkUnique(); return { data: null, error: null }; }
@@ -138,6 +138,7 @@ function installStageTable(initial: StageRow[], extras: Record<string, unknown> 
         const chain: any = new Proxy({}, { get(_t, prop) {
             if (prop === 'select') return () => chain;
             if (prop === 'eq') return (column: string, value: unknown) => { state.filters.push([column, value]); return chain; };
+            if (prop === 'in') return (column: string, values: unknown[]) => { state.within = [column, values]; return chain; };
             if (prop === 'update') return (payload: StageRow) => { state.mode = 'update'; state.payload = payload; return chain; };
             if (prop === 'delete') return () => { state.mode = 'delete'; return chain; };
             if (prop === 'insert') return (payload: StageRow) => {
@@ -224,4 +225,31 @@ test('completing a stage through the service saves 100% and the actual dates', a
     assert.equal(Number(updated.completion_percentage), 100);
     assert.ok(updated.actual_end_date);
     assert.equal(updated.projectStatusSuggestion, 'completed');
+});
+
+test('starting at a later stage finishes the waiting stages before it, and only those', async () => {
+    const table = installStageTable([
+        { id: 'a', sequence_number: 1, name: 'Design' },
+        { id: 'b', sequence_number: 2, name: 'Approvals', status: 'skipped' },
+        { id: 'c', sequence_number: 3, name: 'Foundation' },
+        { id: 'd', sequence_number: 4, name: 'Roof' },
+    ], project);
+    restore = table.restore;
+    await updateProjectStageRow('c', 'c1', { status: 'in_progress', finishEarlier: true });
+    assert.deepEqual(table.rows.map((row) => `${row.id}:${row.status}`), ['a:completed', 'b:skipped', 'c:in_progress', 'd:pending']);
+    assert.equal(table.rows[0].completion_percentage, 100);
+    assert.equal(table.rows[0].actual_end_date, null);
+});
+
+test('without that choice the stages before it stay as they are', async () => {
+    const table = installStageTable([{ id: 'a', sequence_number: 1, name: 'Design' }, { id: 'b', sequence_number: 2, name: 'Foundation' }], project);
+    restore = table.restore;
+    await updateProjectStageRow('b', 'c1', { status: 'in_progress' });
+    assert.equal(table.rows[0].status, 'pending');
+});
+
+test('last activity is the newest of the site update, the stage dates and the day the project was added', () => {
+    assert.equal(lastActivityDate({ created_at: '2026-12-01T08:00:00Z' }, [], null), '2026-12-01');
+    assert.equal(lastActivityDate({ created_at: '2026-12-01T08:00:00Z' }, [{ actual_start_date: '2026-12-05', actual_end_date: null }], '2026-12-03'), '2026-12-05');
+    assert.equal(lastActivityDate({}, [], null), null);
 });

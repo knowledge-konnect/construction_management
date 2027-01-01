@@ -16,13 +16,22 @@ import type {
 const inrFormatter = new Intl.NumberFormat('en-IN', {
   style: 'currency',
   currency: 'INR',
-  maximumFractionDigits: 2,
-  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
 });
+const inrPaiseFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** ₹1,45,600 or, when there are paise, ₹1,45,600.50. Never rounded to rupees: people type the amount they see. */
 export function formatINR(amount: number): string {
   if (!isFinite(amount)) return '₹0';
-  return inrFormatter.format(round2(amount));
+  const value = round2(amount);
+  return (Number.isInteger(value) ? inrFormatter : inrPaiseFormatter).format(value);
+}
+
+/** "GST 18%", also when the tax was named with a rate already. The rate that is charged wins. */
+export function taxLabel(name: string | null | undefined, rate: number | null | undefined): string {
+  const label = (name || 'Tax').trim();
+  if (!rate) return label;
+  return `${label.replace(/\s*[@(]?\s*\d+(\.\d+)?\s*%\s*\)?\s*$/, '') || 'Tax'} ${rate}%`;
 }
 
 export function round2(n: number): number {

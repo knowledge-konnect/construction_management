@@ -134,6 +134,17 @@ export async function updateProjectStageRow(id: string, companyId: string, paylo
     if (!resolved.ok) throw stageError(resolved.error, 400);
     const requestedSequence = parseRequestedSequence(payload?.sequenceNumber);
 
+    // The work on site is already at this stage, so the waiting stages before it are done. Their real dates are not known.
+    if (payload?.finishEarlier === true && (resolved.updates.status === 'in_progress' || resolved.updates.status === 'completed')) {
+        const earlier = (await listProjectStagesForProject(existing.project_id, companyId))
+            .filter((stage) => stage.status === 'pending' && Number(stage.sequence_number) < Number(existing.sequence_number))
+            .map((stage) => stage.id);
+        if (earlier.length > 0) {
+            const { error } = await supabaseAdmin.from('project_stages').update({ status: 'completed', completion_percentage: 100 }).in('id', earlier).eq('project_id', existing.project_id).eq('status', 'pending');
+            if (error) throw error;
+        }
+    }
+
     if (requestedSequence !== null && requestedSequence !== Number(existing.sequence_number)) {
         await resequenceProjectStages(existing.project_id, (ids) => moveInOrder(ids, id, requestedSequence));
     }

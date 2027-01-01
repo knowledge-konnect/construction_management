@@ -2,7 +2,7 @@ import StatusBadge from '@/components/StatusBadge';
 import { AppButton, PremiumCard, SkeletonRow } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
 import type { Quotation } from '@/lib/models';
-import { calcCommercial, formatDate, formatINR } from '@/lib/utils';
+import { calcCommercial, formatDate, formatINR, taxLabel } from '@/lib/utils';
 import { fetchSourceQuotation, type SourceQuotationResult } from '@/services/document.service';
 import { Eye, ExternalLink } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
@@ -260,13 +260,13 @@ export default function SourceQuotationCard({ sourceDocumentId, contractAmount }
                 <Row label="Subtotal (BOQ)" value={formatINR(commercial.boqSubtotal)} />
                 {commercial.additionalCharges > 0 ? <Row label="Additional charges" value={formatINR(commercial.additionalCharges)} /> : null}
                 {commercial.discountAmount > 0 ? <Row label="Discount" value={`− ${formatINR(commercial.discountAmount)}`} /> : null}
-                {taxCharged ? <Row label={`${quotation.tax.name || 'Tax'} (${quotation.tax.rate}%)`} value={formatINR(commercial.taxAmount)} /> : null}
+                {taxCharged ? <Row label={taxLabel(quotation.tax.name, quotation.tax.rate)} value={formatINR(commercial.taxAmount)} /> : null}
                 <Row label="Quotation grand total" value={formatINR(commercial.grandTotal)} strong />
                 <Row label="Contract amount on this project" value={formatINR(contractAmount)} strong />
             </dl>
             <p className="mt-2 text-xs text-[var(--text-muted)]">
                 {taxCharged
-                    ? `The quotation total includes ${quotation.tax.name || 'tax'} at ${quotation.tax.rate}%.`
+                    ? `The quotation total includes ${taxLabel(quotation.tax.name, quotation.tax.rate)}.`
                     : 'No tax is charged on this quotation.'}
                 {contractDiffers ? ' The project contract amount differs from the quotation total.' : ''}
             </p>

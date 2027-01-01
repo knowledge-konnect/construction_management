@@ -1,6 +1,6 @@
 import { useBuilder } from '@/context/BuilderContext';
 import { validateQuotationForGeneration } from '@/lib/quotationValidation';
-import { calcCommercial, calcPaymentPercentTotal, formatINR, formatNumber } from '@/lib/utils';
+import { calcCommercial, calcPaymentPercentTotal, formatINR, formatNumber, taxLabel } from '@/lib/utils';
 import { AlertTriangle, Check } from 'lucide-react';
 import { useMemo } from 'react';
 
@@ -64,7 +64,7 @@ export default function QuotationSummary({ onGoToStep }: Props) {
         {c.additionalCharges > 0 && <MoneyRow label="Additional charges" value={formatINR(c.additionalCharges)} />}
         {c.discountAmount > 0 && <MoneyRow label="Discount" value={`- ${formatINR(c.discountAmount)}`} />}
         <MoneyRow label="Taxable amount" value={formatINR(c.taxableAmount)} />
-        {c.taxAmount > 0 && <MoneyRow label={q.tax.name || 'Tax'} value={formatINR(c.taxAmount)} />}
+        {c.taxAmount > 0 && <MoneyRow label={taxLabel(q.tax.name, q.tax.rate)} value={formatINR(c.taxAmount)} />}
       </div>
 
       <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--navy)] px-4 py-3 text-white">

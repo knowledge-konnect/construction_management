@@ -1,6 +1,7 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
 import VoidReasonField from '@/components/VoidReasonField';
 import { netCustomerOutstanding, invoicePaymentStatus, invoicePaymentStatusTone, invoicesForReceiptAllocation, projectCustomerOptionId, projectsForCustomer } from '@/lib/financeDisplay';
+import { formatDate as formatShortDate, formatINR } from '@/lib/utils';
 import { todayInIndia } from '@/lib/quotationStatus';
 import DataTable, { CellText, RowActions, type Column } from '@/components/ui/DataTable';
 import RowMenu from '@/components/ui/RowMenu';
@@ -11,15 +12,12 @@ import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
 import { createCustomerResult, listCustomers } from '@/services/customer.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { listProjects } from '@/services/project.service';
-import type jsPDF from 'jspdf';
 import { Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
-
 function formatCurrency(value: unknown) {
-    return money.format(Number(value ?? 0));
+    return formatINR(Number(value ?? 0));
 }
 
 const RECEIPT_PAYMENT_METHODS = [
@@ -62,10 +60,7 @@ function receiptPdfFilename(receiptNumber: string | null | undefined, fallback: 
 }
 
 function formatDate(value: unknown) {
-    if (!value) return '—';
-    const date = new Date(String(value));
-    if (Number.isNaN(date.getTime())) return String(value);
-    return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
+    return value ? formatShortDate(String(value)) : '—';
 }
 
 /** Says where the money went, so nobody has to look for it. */
@@ -398,131 +393,44 @@ export default function InvoicesPage() {
         setShowCreateInvoiceForm(false);
     };
 
+    const billToOf = (customer: any) => ({
+        name: customer?.name ?? 'Customer',
+        mobile: customer?.mobile,
+        address: [customer?.address, customer?.city, customer?.state].filter(Boolean).join(', '),
+        gstin: customer?.gstin,
+    });
+
     const downloadInvoicePdf = async (invoice: any) => {
-        const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
-            import('jspdf'),
-            import('jspdf-autotable'),
-        ]);
-
-        const customerName = (customerMap.get(invoice.customer_id ?? '') ?? invoice.customer ?? null)?.name ?? 'Customer';
-        const projectName = (projectMap.get(invoice.project_id ?? '') ?? invoice.project ?? null)?.name ?? 'Project';
-        const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-        const pageWidth = doc.internal.pageSize.getWidth();
-        const pageHeight = doc.internal.pageSize.getHeight();
-        const margin = 16;
-
-        doc.setFillColor(23, 36, 58);
-        doc.rect(0, 0, pageWidth, 26, 'F');
-        doc.setTextColor(255, 255, 255);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(18);
-        doc.text('INVOICE', margin, 16);
-        doc.setFontSize(9);
-        doc.text(String(invoice.invoice_number ?? 'Draft Invoice'), pageWidth - margin, 16, { align: 'right' });
-
-        doc.setTextColor(24, 35, 58);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(10);
-        const lines = [
-            `Customer: ${customerName}`,
-            `Project: ${projectName}`,
-            `Issue date: ${formatDate(invoice.invoice_date ?? invoice.invoiceDate)}`,
-            `Due date: ${formatDate(invoice.due_date ?? invoice.dueDate) || '—'}`,
-        ];
-        lines.forEach((line, index) => {
-            doc.text(line, margin, 40 + index * 7);
-        });
-
-        const rows = (Array.isArray(invoice.items) && invoice.items.length > 0 ? invoice.items : [{
-            description: 'Professional service / supply item',
-            quantity: 1,
-            rate: Number(invoice.grand_total ?? 0),
-            total_amount: Number(invoice.grand_total ?? 0),
-        }]).map((item: any) => [
-            item.description ?? 'Item',
-            String(item.quantity ?? 1),
-            formatCurrency(item.rate ?? 0),
-            formatCurrency(item.total_amount ?? item.rate ?? 0),
-        ]);
-
-        autoTable(doc, {
-            startY: 82,
-            head: [['Description', 'Qty', 'Rate', 'Amount']],
-            body: rows,
-            styles: { fontSize: 9, cellPadding: 3, textColor: [25, 35, 58], lineColor: [215, 220, 230] },
-            headStyles: { fillColor: [23, 36, 58], textColor: [255, 255, 255], fontStyle: 'bold' },
-            alternateRowStyles: { fillColor: [245, 247, 250] },
-            margin: { left: margin, right: margin },
-        });
-
-        const finalY = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 90;
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(10);
-        doc.text('Total invoice', pageWidth - 70, finalY + 14);
-        doc.setFont('helvetica', 'normal');
-        doc.text(formatCurrency(invoice.grand_total ?? 0), pageWidth - margin, finalY + 14, { align: 'right' });
-
-        doc.setDrawColor(225, 230, 235);
-        doc.line(margin, pageHeight - 18, pageWidth - margin, pageHeight - 18);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.setTextColor(92, 101, 117);
-        doc.text('BuilderDocs Finance — generated from the construction ledger', margin, pageHeight - 10);
-
-        doc.save(invoicePdfFilename(invoice.invoice_number ?? invoice.id, 'invoice'));
+        if (!company) return;
+        try {
+            const { buildInvoicePdf } = await import('@/lib/billingPdf');
+            const project = projectMap.get(invoice.project_id ?? '') ?? invoice.project ?? null;
+            const doc = await buildInvoicePdf(invoice, billToOf(customerMap.get(invoice.customer_id ?? '') ?? invoice.customer), project?.name ?? null, company.settings);
+            doc.save(invoicePdfFilename(invoice.invoice_number ?? invoice.id, 'invoice'));
+        } catch {
+            push('error', 'Could not make the PDF. Please try again.');
+        }
     };
 
     const downloadReceiptPdf = async (receipt: any) => {
-        const { default: jsPDF } = await import('jspdf');
-        const customerName = (customerMap.get(receipt.customerId ?? receipt.customer_id ?? '') ?? receipt.customer ?? null)?.name ?? 'Customer';
-        const projectName = (projectMap.get(receipt.projectId ?? receipt.project_id ?? '') ?? receipt.project ?? null)?.name ?? 'Project';
-        const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-        const pageWidth = doc.internal.pageSize.getWidth();
-        const margin = 16;
-
-        doc.setFillColor(23, 36, 58);
-        doc.rect(0, 0, pageWidth, 26, 'F');
-        doc.setTextColor(255, 255, 255);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(18);
-        doc.text('RECEIPT', margin, 16);
-        doc.setFontSize(9);
-        doc.text(String(receipt.receiptNumber ?? 'Receipt'), pageWidth - margin, 16, { align: 'right' });
-
-        doc.setTextColor(24, 35, 58);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(10);
-        const lines = [
-            `Customer: ${customerName}`,
-            `Project: ${projectName}`,
-            `Date: ${formatDate(receipt.receivedDate ?? receipt.received_date ?? '')}`,
-            `Payment method: ${paymentMethodLabel(receipt.paymentMethod ?? receipt.payment_method)}`,
-            `Reference: ${receipt.referenceNumber ?? receipt.reference_number ?? '—'}`,
-        ];
-        lines.forEach((line, index) => {
-            doc.text(line, margin, 42 + index * 7);
-        });
-
-        doc.setFillColor(244, 247, 250);
-        doc.roundedRect(margin, 110, pageWidth - margin * 2, 26, 3, 3, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(11);
-        doc.text('Receipt amount', margin + 6, 122);
-        doc.text('Used for invoices', margin + 6, 129);
-        doc.text('Advance left', margin + 6, 136);
-        doc.setFont('helvetica', 'normal');
-        doc.text(formatCurrency(receipt.amount ?? 0), pageWidth - margin - 6, 122, { align: 'right' });
-        doc.text(formatCurrency(receipt.allocatedAmount ?? receipt.allocated_amount ?? 0), pageWidth - margin - 6, 129, { align: 'right' });
-        doc.text(formatCurrency(receipt.unallocatedAmount ?? receipt.unallocated_amount ?? 0), pageWidth - margin - 6, 136, { align: 'right' });
-
-        doc.setDrawColor(225, 230, 235);
-        doc.line(margin, 166, pageWidth - margin, 166);
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.setTextColor(92, 101, 117);
-        doc.text('BuilderDocs Finance — generated from the construction ledger', margin, 175);
-
-        doc.save(receiptPdfFilename(receipt.receiptNumber ?? receipt.id, 'receipt'));
+        if (!company) return;
+        try {
+            const { buildReceiptPdf } = await import('@/lib/billingPdf');
+            const project = projectMap.get(receipt.projectId ?? receipt.project_id ?? '') ?? receipt.project ?? null;
+            const doc = await buildReceiptPdf({
+                number: receipt.receiptNumber ?? 'Receipt',
+                date: receipt.receivedDate ?? receipt.received_date ?? '',
+                method: paymentMethodLabel(receipt.paymentMethod ?? receipt.payment_method),
+                reference: receipt.referenceNumber ?? receipt.reference_number ?? null,
+                amount: Number(receipt.amount ?? 0),
+                used: Number(receipt.allocatedAmount ?? receipt.allocated_amount ?? 0),
+                advance: Number(receipt.unallocatedAmount ?? receipt.unallocated_amount ?? 0),
+                voided: Boolean(receipt.voidedAt ?? receipt.voided_at),
+            }, billToOf(customerMap.get(receipt.customerId ?? receipt.customer_id ?? '') ?? receipt.customer), project?.name ?? null, company.settings);
+            doc.save(receiptPdfFilename(receipt.receiptNumber ?? receipt.id, 'receipt'));
+        } catch {
+            push('error', 'Could not make the PDF. Please try again.');
+        }
     };
 
     const openInvoiceFormForCreate = () => {

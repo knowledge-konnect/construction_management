@@ -2003,7 +2003,7 @@ export function ProjectExpensePanel({ projectId, limit = 8 }: { projectId: strin
     const latest = [...active].sort((a, b) => dateOf(b) - dateOf(a)).slice(0, limit);
 
     const columns: Column<ProjectExpenseRecord>[] = [
-        { key: 'date', header: 'Date', cell: (expense) => <CellText>{expense.billDate || (expense.createdAt ? expense.createdAt.slice(0, 10) : '')}</CellText> },
+        { key: 'date', header: 'Date', cell: (expense) => <CellText>{expense.billDate || expense.createdAt ? formatDate(expense.billDate || expense.createdAt || '') : ''}</CellText> },
         { key: 'type', header: 'Type', cell: (expense) => <StatusPill label={expense.expenseType === 'supplier_bill' ? 'Supplier bill' : 'Direct'} tone={expense.expenseType === 'supplier_bill' ? 'warning' : 'info'} /> },
         { key: 'what', header: 'Description', cell: (expense) => <CellText>{expense.supplierName ? `${expense.supplierName} · ${expense.description}` : expense.description}</CellText> },
         { key: 'amount', header: 'Amount', align: 'right', cell: (expense) => <>{formatINR(Number(expense.billAmount ?? 0))}</> },

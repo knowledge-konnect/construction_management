@@ -1,3 +1,4 @@
+import { formatDate, formatINR } from '@/lib/utils';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import VoidReasonField from '@/components/VoidReasonField';
 import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
@@ -20,7 +21,7 @@ import { Building2, CheckCircle2, Clock, Pencil, Plus, Trash2 } from 'lucide-rea
 import { useEffect, useMemo, useState } from 'react';
 
 function formatCurrency(value: number) {
-    return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(value ?? 0));
+    return formatINR(Number(value ?? 0));
 }
 
 const PAYMENT_METHODS: Array<{ value: CompanyExpensePaymentMethod; label: string }> = [
@@ -181,7 +182,7 @@ export default function CompanyExpensesPage() {
     };
 
     const columns: Column<CompanyExpenseRecord>[] = useMemo(() => [
-        { key: 'date', header: 'Date', sortValue: (e) => Date.parse(e.expenseDate) || null, cell: (e) => <CellText>{e.expenseDate}</CellText> },
+        { key: 'date', header: 'Date', sortValue: (e) => Date.parse(e.expenseDate) || null, cell: (e) => <CellText>{formatDate(e.expenseDate)}</CellText> },
         { key: 'category', header: 'Category', sortValue: (e) => e.category, cell: (e) => <CellText>{e.category}</CellText> },
         { key: 'description', header: 'Description', cell: (e) => <CellStack title={e.description} subtitle={[e.vendorName, e.referenceNumber ? `Ref ${e.referenceNumber}` : null].filter(Boolean).join(' · ') || undefined} /> },
         { key: 'amount', header: 'Amount', align: 'right', sortValue: (e) => e.amount, cell: (e) => <span className="font-medium tabular-nums text-[var(--text)]">{formatCurrency(e.amount)}</span> },
@@ -191,7 +192,7 @@ export default function CompanyExpensesPage() {
             cell: (e) => (
                 <div className="space-y-0.5">
                     <StatusPill label={e.status === 'paid' ? 'Paid' : e.status === 'void' ? 'Cancelled' : 'Unpaid'} tone={e.status === 'paid' ? 'success' : e.status === 'void' ? 'neutral' : 'info'} />
-                    {e.status === 'paid' && <p className="text-xs text-[var(--text-muted)]">{e.paidDate} · {methodLabel(e.paymentMethod)}</p>}
+                    {e.status === 'paid' && <p className="text-xs text-[var(--text-muted)]">{e.paidDate ? formatDate(e.paidDate) : ''} · {methodLabel(e.paymentMethod)}</p>}
                     {e.status === 'void' && e.voidReason && <p className="text-xs text-[var(--text-muted)]">{e.voidReason}</p>}
                 </div>
             ),

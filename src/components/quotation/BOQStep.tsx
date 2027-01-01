@@ -5,7 +5,7 @@ import { useBuilder } from '@/context/BuilderContext';
 import { useToast } from '@/context/ToastContext';
 import { BOQ_UNITS, DEFAULT_BOQ_SECTIONS } from '@/lib/constants';
 import type { BOQItem, BOQSection } from '@/lib/models';
-import { calcBOQSubtotal, calcCommercial, calcItemAmount, calcSectionSubtotal, formatINR } from '@/lib/utils';
+import { calcBOQSubtotal, calcCommercial, calcItemAmount, calcSectionSubtotal, formatINR, taxLabel } from '@/lib/utils';
 import { ChevronDown, ChevronUp, Copy, FileText, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
@@ -305,9 +305,9 @@ export default function BOQStep() {
                       <tr>
                         <th scope="col" className="sticky top-0 z-10 w-10 border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-left font-semibold">#</th>
                         <th scope="col" className="sticky top-0 z-10 border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-left font-semibold">Description</th>
-                        <th scope="col" className="sticky top-0 z-10 w-20 border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-right font-semibold">Qty</th>
+                        <th scope="col" className="sticky top-0 z-10 w-28 border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-right font-semibold">Qty</th>
                         <th scope="col" className="sticky top-0 z-10 w-24 border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-left font-semibold">Unit</th>
-                        <th scope="col" className="sticky top-0 z-10 w-28 border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-right font-semibold">Rate</th>
+                        <th scope="col" className="sticky top-0 z-10 w-32 border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-right font-semibold">Rate</th>
                         <th scope="col" className="sticky top-0 z-10 w-32 border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-right font-semibold">Amount</th>
                         <th scope="col" className="sticky top-0 z-10 w-[7.5rem] border-b border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-center font-semibold">Actions</th>
                       </tr>
@@ -492,7 +492,7 @@ export default function BOQStep() {
                 </div>
               )}
               <div className="flex items-center justify-between gap-4 text-sm">
-                <span className="text-[var(--text-secondary)]">{quotation.tax.applicable ? `${quotation.tax.name || 'Tax'}${quotation.tax.rate ? ` (${quotation.tax.rate}%)` : ''}` : 'Taxes (not configured)'}</span>
+                <span className="text-[var(--text-secondary)]">{quotation.tax.applicable ? taxLabel(quotation.tax.name, quotation.tax.rate) : 'Taxes (not configured)'}</span>
                 <span className="font-semibold tabular-nums text-[var(--text)]">{commercial ? formatINR(commercial.taxAmount) : '—'}</span>
               </div>
               <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--success-border)] bg-white/70 px-3 py-2">

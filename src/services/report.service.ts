@@ -100,6 +100,8 @@ export interface ProjectProgressSummary {
     currentStageName: string | null;
     progressPercent: number | null;
     latestProgressDate: string | null;
+    /** The latest of: site update, work stage started or finished, project added. */
+    lastActivityDate?: string | null;
 }
 
 export interface PendingSupplierPayment {
