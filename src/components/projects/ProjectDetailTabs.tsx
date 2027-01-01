@@ -1,4 +1,5 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
+import ProjectExtraWork from '@/components/projects/ProjectExtraWork';
 import ProjectMoneyNumbers from '@/components/projects/ProjectMoneyNumbers';
 import ProjectNextSteps from '@/components/projects/ProjectNextSteps';
 import ProjectPeopleCard from '@/components/projects/ProjectPeopleCard';
@@ -340,6 +341,7 @@ export function ProjectOverviewPanel({ project, showMoney = true, onChanged }: {
                 <>
                     <ProjectNextSteps project={project} onChanged={onChanged} />
                     <ProjectMoneyNumbers projectId={project.id} />
+                    {project.businessModel === 'property_development' ? null : <ProjectExtraWork project={project} onChanged={onChanged} />}
                 </>
             ) : null}
 

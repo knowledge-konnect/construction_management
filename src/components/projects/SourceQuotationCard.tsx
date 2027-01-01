@@ -268,7 +268,7 @@ export default function SourceQuotationCard({ sourceDocumentId, contractAmount }
                 {taxCharged
                     ? `The quotation total includes ${taxLabel(quotation.tax.name, quotation.tax.rate)}.`
                     : 'No tax is charged on this quotation.'}
-                {contractDiffers ? ' The project contract amount differs from the quotation total.' : ''}
+                {contractDiffers ? ' The project contract amount differs from the quotation total. Approved extra work is added to it.' : ''}
             </p>
 
             <QuotationDetails quotation={quotation} />

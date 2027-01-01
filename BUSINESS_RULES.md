@@ -13,6 +13,8 @@ Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) first. Database details belong in 
 - A customer or investor sees the work stages, the site updates and documents marked `published`, and their own money. The customer also downloads the PDFs of their issued invoices and their payments (`GET /api/external/{invoices|receipts}/:id/pdf`, the same list as on their page). Budgets, costs, drafts and the project notes are never sent.
 - Only an owner or admin can publish a site update or a document. Staff updates and photos start as `draft`.
 - Weekly update (`GET /api/projects/:id/weekly-update`): the server writes the message (stages finished in the last 7 days, work going on, next payment) and nothing is sent by the server. Photos chosen for it become `published`.
+- Extra work (`project_extra_works`, migration 0060): an owner or admin sends work and its full price (with tax) for a project with one customer; not for apartment projects or closed ones. It cannot be edited after that, only taken back. The customer approves or rejects it on their page, or the builder writes down that the customer agreed (`decided_by_customer = false`). Name, time and note are kept and never change. `answer_extra_work` adds approved work to `projects.contract_amount` in the same transaction, once.
+- Approved extra work joins the payment plan after the quotation stages, can be asked for at any time, and has one live invoice (`invoices.extra_work_id`).
 - Project files are in the private bucket `project-documents` (PDF, JPG, PNG, DOCX, XLSX, 7 MB); `project_attachments.storage_path` holds the file's path, or a web link.
 - The backend treats multiple active company memberships as unsupported and resolves a single primary membership.
 

@@ -5,6 +5,7 @@ import { safeHttpUrl } from '@/lib/safeUrl';
 import { formatDate, formatINR } from '@/lib/utils';
 import { downloadFile } from '@/services/apiClient';
 import { listExternalProjects, type ExternalProjectSummary } from '@/services/externalDashboard.service';
+import { answerExtraWork, type ExtraWork } from '@/services/extraWork.service';
 import { CheckCircle2, Circle, CircleDot, Download, FileText } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
@@ -117,6 +118,65 @@ function PaperRow({ title, note, amount, late, path, filename }: { title: string
     );
 }
 
+function ExtraWorks({ works, onAnswered }: { works: ExtraWork[]; onAnswered: () => Promise<void> }) {
+    const { push } = useToast();
+    const [asking, setAsking] = useState<{ work: ExtraWork; yes: boolean } | null>(null);
+    const [note, setNote] = useState('');
+    const [busy, setBusy] = useState(false);
+    const ask = (work: ExtraWork, yes: boolean) => {
+        setNote('');
+        setAsking({ work, yes });
+    };
+    const save = async () => {
+        if (!asking || busy) return;
+        setBusy(true);
+        const { data, error } = await answerExtraWork(asking.work.id, asking.yes ? 'approved' : 'rejected', note);
+        setBusy(false);
+        if (!data) return push('error', error || 'Could not save your answer. Please try again.');
+        push('success', asking.yes ? 'Approved. Your builder can see it now.' : 'Your builder can see that you said no.');
+        setAsking(null);
+        await onAnswered();
+    };
+    return (
+        <>
+            <ul className="space-y-3">
+                {works.map((work) => (
+                    <li key={work.id} className={`rounded-xl border p-4 ${work.status === 'sent' ? 'border-[var(--primary)] bg-[var(--surface-soft)]' : 'border-[var(--border)]'}`}>
+                        <div className="flex items-start justify-between gap-3">
+                            <p className="text-sm font-semibold text-[var(--text)]">{work.title}</p>
+                            <p className="text-sm font-bold tabular-nums text-[var(--text)]">{formatINR(work.amount)}</p>
+                        </div>
+                        {work.description ? <p className="mt-1 whitespace-pre-line text-sm text-[var(--text-secondary)]">{work.description}</p> : null}
+                        {work.status === 'sent' ? (
+                            <div className="mt-3 grid grid-cols-2 gap-3">
+                                <AppButton variant="secondary" className="justify-center" onClick={() => ask(work, false)}>No</AppButton>
+                                <AppButton className="justify-center" onClick={() => ask(work, true)}>Yes, approve</AppButton>
+                            </div>
+                        ) : (
+                            <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                                {work.status === 'approved' ? 'Approved' : 'You said no'}{work.decidedAt ? ` on ${formatDate(work.decidedAt)}` : ''}
+                                {work.status === 'approved' && !work.decidedByCustomer ? '. Your builder wrote down that you agreed.' : ''}
+                            </p>
+                        )}
+                    </li>
+                ))}
+            </ul>
+            {asking ? (
+                <Modal title={asking.yes ? 'Approve this extra work?' : 'Say no to this extra work?'} onClose={() => setAsking(null)} size="md">
+                    <div className="space-y-4">
+                        <p className="text-sm text-[var(--text)]">{asking.work.title}, {formatINR(asking.work.amount)}.{asking.yes ? ' This is added to what you pay for the project. Your name and the time are saved.' : ''}</p>
+                        <label className="block text-sm font-medium text-[var(--text)]">Message to your builder<textarea className="input-shell mt-1.5 min-h-[80px] py-2.5" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} /></label>
+                        <div className="flex justify-end gap-2">
+                            <AppButton variant="secondary" onClick={() => setAsking(null)}>Back</AppButton>
+                            <AppButton loading={busy} loadingText="Saving…" onClick={() => void save()}>{asking.yes ? 'Yes, approve' : 'Say no'}</AppButton>
+                        </div>
+                    </div>
+                </Modal>
+            ) : null}
+        </>
+    );
+}
+
 /** What a customer or an investor sees: the work, the photos and papers shared with them, and their own money. */
 export default function ExternalDashboardPage({ mode }: { mode: 'client' | 'investor' }) {
     const { user } = useAuth();
@@ -169,6 +229,7 @@ export default function ExternalDashboardPage({ mode }: { mode: 'client' | 'inve
                             ) : <Amount label="You invested" value={formatINR(project.myInvestment ?? 0)} />}
                         </div>
 
+                        {isClient && project.extraWorks.length > 0 ? <Part title="Extra work"><ExtraWorks works={project.extraWorks} onAnswered={load} /></Part> : null}
                         {project.milestones.length > 0 ? <Part title="Work"><Work project={project} /></Part> : null}
                         {project.updates.length > 0 ? <Part title="Photos and news"><Updates updates={project.updates} /></Part> : null}
                         {isClient && project.invoices.length > 0 ? (
