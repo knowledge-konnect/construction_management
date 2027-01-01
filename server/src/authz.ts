@@ -29,6 +29,7 @@ export function isExternalUserRole(role: unknown): boolean {
 export const COMPANY_MANAGEMENT_ROLES: CompanyRole[] = ['owner', 'admin'];
 export const COMPANY_READ_ROLES: CompanyRole[] = ['owner', 'admin', 'staff'];
 export const QUOTATION_ROLES: CompanyRole[] = ['owner', 'admin', 'staff'];
+export const STAFF_CANNOT_SHARE = 'Only an owner or admin can show this to the customer.';
 
 function normalizeRole(role: unknown): CompanyRole {
     return role === 'owner' || role === 'admin' || role === 'staff' ? role : 'staff';

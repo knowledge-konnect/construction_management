@@ -120,6 +120,21 @@ export async function createSiteUpdate(companyId: string, userId: string, payloa
     return { id };
 }
 
+/** Links to the photos of these site updates, by update id. An update written on the website has none. */
+export async function sitePhotoUrls(updates: Array<{ id: string; project_id: string; company_id: string }>): Promise<Map<string, string>> {
+    if (updates.length === 0) return new Map();
+    await readyBucket();
+    const idOf = new Map(updates.map((row) => [photoPath(row.company_id, row.project_id, row.id), row.id]));
+    const { data, error } = await supabaseAdmin.storage.from(PHOTO_BUCKET).createSignedUrls([...idOf.keys()], LINK_SECONDS);
+    if (error) throw error;
+    const urls = new Map<string, string>();
+    for (const link of data ?? []) {
+        const id = link.path ? idOf.get(link.path) : undefined;
+        if (!link.error && id && link.signedUrl) urls.set(id, link.signedUrl);
+    }
+    return urls;
+}
+
 /** The newest site photos of the company, of one project, or of one person. */
 export async function listSiteUpdates(companyId: string, { projectId, userId }: { projectId?: string; userId?: string }) {
     if (projectId && !UUID.test(projectId)) return [];
@@ -135,15 +150,12 @@ export async function listSiteUpdates(companyId: string, { projectId, userId }: 
     const rows = (data ?? []) as any[];
     if (rows.length === 0) return [];
 
-    await readyBucket();
     const people = [...new Set(rows.map((row) => row.created_by).filter(Boolean))];
-    const [links, profiles] = await Promise.all([
-        supabaseAdmin.storage.from(PHOTO_BUCKET).createSignedUrls(rows.map((row) => photoPath(companyId, row.project_id, row.id)), LINK_SECONDS),
+    const [photos, profiles] = await Promise.all([
+        sitePhotoUrls(rows.map((row) => ({ id: row.id, project_id: row.project_id, company_id: companyId }))),
         supabaseAdmin.from('user_profiles').select('user_id, full_name').in('user_id', people),
     ]);
-    if (links.error) throw links.error;
     if (profiles.error) throw profiles.error;
-    const photos = new Map(links.data.filter((link) => !link.error).map((link) => [link.path, link.signedUrl]));
     const names = new Map((profiles.data ?? []).map((row: any) => [row.user_id, row.full_name]));
 
     return rows
@@ -157,7 +169,7 @@ export async function listSiteUpdates(companyId: string, { projectId, userId }: 
             by: names.get(row.created_by) ?? '',
             at: row.created_at,
             shared: row.visibility_status === 'published',
-            photoUrl: photos.get(photoPath(companyId, row.project_id, row.id)) ?? null,
+            photoUrl: photos.get(row.id) ?? null,
         }))
         .filter((row) => row.photoUrl); // updates written on the website have no photo
 }

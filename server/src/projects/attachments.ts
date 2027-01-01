@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '../auth.js';
+import { documentUrls, removeDocument, storeDocument } from '../projectDocuments.js';
 import { isHttpUrl } from '../validation.js';
 import { normalizeProjectAttachmentVisibility } from './normalizers.js';
 
@@ -26,7 +27,8 @@ export async function listProjectAttachmentsForProject(projectId: string, compan
     const { data, error } = await query.order('created_at', { ascending: false });
 
     if (error) throw error;
-    return data ?? [];
+    const urls = await documentUrls(data ?? []);
+    return (data ?? []).map((row: any) => ({ ...row, open_url: urls.get(row.id) ?? null }));
 }
 export async function createProjectAttachmentForProject(projectId: string, companyId: string, payload: any, userId: string) {
     const { data: project, error: projectError } = await supabaseAdmin
@@ -44,14 +46,16 @@ export async function createProjectAttachmentForProject(projectId: string, compa
     }
 
     const documentName = String(payload?.originalFilename ?? payload?.fileName ?? '').trim() || 'Project document';
+    // A file from the phone or computer, or the address of a document that is kept elsewhere
+    const hasFile = payload?.fileContent !== undefined && payload?.fileContent !== null;
     const storagePath = String(payload?.storagePath ?? '').trim();
-    if (!storagePath) {
+    if (!hasFile && !storagePath) {
         const error: any = new Error('A document URL or storage path is required.');
         error.statusCode = 400;
         throw error;
     }
     // The link is opened in other users' browsers, so only web links are accepted.
-    if (!isHttpUrl(storagePath)) {
+    if (!hasFile && !isHttpUrl(storagePath)) {
         const error: any = new Error('Document link must start with http:// or https://.');
         error.statusCode = 400;
         throw error;
@@ -85,14 +89,15 @@ export async function createProjectAttachmentForProject(projectId: string, compa
         }
     }
 
+    const stored = hasFile ? await storeDocument(companyId, projectId, documentName, payload.fileContent) : null;
     const attachmentPayload = {
         project_id: projectId,
         progress_update_id: payload?.progressUpdateId ?? null,
         expense_id: payload?.expenseId ?? null,
-        storage_path: storagePath,
-        original_filename: documentName,
-        mime_type: payload?.mimeType ?? null,
-        file_size_bytes: payload?.fileSizeBytes !== undefined && payload?.fileSizeBytes !== null ? Number(payload.fileSizeBytes) : null,
+        storage_path: stored?.path ?? storagePath,
+        original_filename: stored?.filename ?? documentName,
+        mime_type: stored?.mime ?? payload?.mimeType ?? null,
+        file_size_bytes: stored ? stored.size : payload?.fileSizeBytes !== undefined && payload?.fileSizeBytes !== null ? Number(payload.fileSizeBytes) : null,
         visibility_status: normalizeProjectAttachmentVisibility(payload?.visibilityStatus ?? 'internal'),
         uploaded_by: userId,
     };
@@ -103,10 +108,14 @@ export async function createProjectAttachmentForProject(projectId: string, compa
         .select('*')
         .single();
 
-    if (error) throw error;
-    return data;
+    if (error) {
+        if (stored) await removeDocument(stored.path).catch(() => undefined);
+        throw error;
+    }
+    const id = String(data?.id);
+    return { ...data, open_url: (await documentUrls([{ id, storage_path: attachmentPayload.storage_path }])).get(id) ?? null };
 }
-export async function deleteProjectAttachmentRow(id: string, companyId: string) {
+async function ownAttachment(id: string, companyId: string) {
     const { data, error } = await supabaseAdmin
         .from('project_attachments')
         .select('*, projects!project_id(id, company_id)')
@@ -126,11 +135,26 @@ export async function deleteProjectAttachmentRow(id: string, companyId: string) 
         error.statusCode = 403;
         throw error;
     }
+    return data;
+}
 
+/** Shows a document to the customer, or hides it again. */
+export async function shareProjectAttachment(id: string, companyId: string, visibility: unknown) {
+    if (visibility !== 'published' && visibility !== 'internal') throw Object.assign(new Error('Choose who can see this document.'), { statusCode: 400 });
+    await ownAttachment(id, companyId);
+    const { data, error } = await supabaseAdmin.from('project_attachments').update({ visibility_status: visibility }).eq('id', id).select('*').single();
+    if (error) throw error;
+    return { ...data, open_url: (await documentUrls([data])).get(data.id) ?? null };
+}
+
+export async function deleteProjectAttachmentRow(id: string, companyId: string) {
+    const existing = await ownAttachment(id, companyId);
     const { error: deleteError } = await supabaseAdmin
         .from('project_attachments')
         .delete()
         .eq('id', id);
 
     if (deleteError) throw deleteError;
+    // The row is gone, so nobody can open the file any more. A file left behind only takes space.
+    await removeDocument(existing.storage_path).catch((err) => console.error('Could not remove a document file', err));
 }

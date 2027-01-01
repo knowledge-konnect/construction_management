@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
-import { authorizeCompany, COMPANY_MANAGEMENT_ROLES, QUOTATION_ROLES } from '../../authz.js';
-import { createProjectAttachmentForProject, createProjectClientAccessForProject, deleteProjectAttachmentRow, getProjectRowById, listProjectAttachmentsForProject, listProjectClientAccessForProject, revokeProjectClientAccessRow } from '../../projects.js';
+import { authorizeCompany, COMPANY_MANAGEMENT_ROLES, QUOTATION_ROLES, STAFF_CANNOT_SHARE } from '../../authz.js';
+import { createProjectAttachmentForProject, createProjectClientAccessForProject, deleteProjectAttachmentRow, shareProjectAttachment, getProjectRowById, listProjectAttachmentsForProject, listProjectClientAccessForProject, revokeProjectClientAccessRow } from '../../projects.js';
 import { getProjectScopedAccessForRead } from '../../routeHelpers.js';
 
 export function registerAccessRoutes(app: FastifyInstance) {
@@ -40,6 +40,7 @@ export function registerAccessRoutes(app: FastifyInstance) {
         const body = request.body as { attachment?: any };
         const payload = body?.attachment ?? body;
         if (!payload?.projectId) return reply.status(400).send({ error: 'Project is required.' });
+        if (membership.role === 'staff' && payload.visibilityStatus === 'published') return reply.status(403).send({ error: STAFF_CANNOT_SHARE });
 
         try {
             const attachment = await createProjectAttachmentForProject(payload.projectId, membership.companyId, payload, membership.userId);
@@ -51,9 +52,21 @@ export function registerAccessRoutes(app: FastifyInstance) {
             return reply.status(500).send({ error: 'Failed to save project attachment.' });
         }
     });
+    app.put('/api/project-attachments/:id', async (request, reply) => {
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
+        if (!membership) return;
+        try {
+            const attachment = await shareProjectAttachment((request.params as { id: string }).id, membership.companyId, (request.body as any)?.visibilityStatus);
+            return reply.send({ attachment });
+        } catch (err: any) {
+            if (err?.statusCode >= 400 && err.statusCode < 500) return reply.status(err.statusCode).send({ error: err.message });
+            app.log.error(err, 'Failed to change who sees a document');
+            return reply.status(500).send({ error: 'Failed to update this document.' });
+        }
+    });
     app.delete('/api/project-attachments/:id', async (request, reply) => {
         const { id } = request.params as { id: string };
-        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;
 
         try {

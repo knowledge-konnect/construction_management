@@ -10,6 +10,10 @@ import { registerInvoiceRoutes } from '../server/src/routes/invoices.ts';
 import { registerPdfRoutes } from '../server/src/routes/pdfs.ts';
 import { registerProjectRoutes } from '../server/src/routes/projects.ts';
 import { registerQuotationRoutes } from '../server/src/routes/quotations.ts';
+import { registerAccessRoutes } from '../server/src/routes/projectResources/access.ts';
+import { registerProgressRoutes } from '../server/src/routes/projectResources/progress.ts';
+import { registerWeeklyUpdateRoutes } from '../server/src/routes/projectResources/weeklyUpdate.ts';
+import { registerExternalPdfRoutes } from '../server/src/routes/externalPdfs.ts';
 import { registerReceiptRoutes } from '../server/src/routes/receipts.ts';
 import { registerReportRoutes } from '../server/src/routes/reports.ts';
 import { investorAccessStatus } from '../src/lib/investorStatus.ts';
@@ -27,13 +31,14 @@ before(async () => {
     t.company_users = [{ id: 'm1', company_id: 'co1', user_id: 'staff', role: 'staff', is_active: true }];
     t.users = [{ id: 'staff', email: 's@x.test', role: 'user' }];
     t.projects = [{ id: 'p1', company_id: 'co1', name: 'Villa', contract_amount: 1000000, budget_amount: 700000 }];
+    t.project_progress_updates = [{ id: 'u1', project_id: 'p1', projects: { company_id: 'co1' } }];
     for (const table of ['invoices', 'receipts', 'project_receipts']) t[table] = [{ id: 'd1', company_id: 'co1', project_id: 'p1', amount: 5, grand_total: 5 }];
     t.documents = [
         { id: 'q1', company_id: 'co1', document_type: 'Quotation', is_deleted: false, grand_total: 5, status: 'Sent' },
         { id: 'b1', company_id: 'co1', document_type: 'BookingReceipt', is_deleted: false, grand_total: 5 },
     ];
     app = Fastify();
-    for (const register of [registerCustomerRoutes, registerFlatBillingRoutes, registerInvoiceRoutes, registerPdfRoutes, registerProjectRoutes, registerQuotationRoutes, registerReceiptRoutes, registerReportRoutes]) register(app);
+    for (const register of [registerCustomerRoutes, registerFlatBillingRoutes, registerInvoiceRoutes, registerPdfRoutes, registerProjectRoutes, registerQuotationRoutes, registerReceiptRoutes, registerReportRoutes, registerAccessRoutes, registerProgressRoutes, registerWeeklyUpdateRoutes, registerExternalPdfRoutes]) register(app);
     await app.ready();
 });
 after(async () => {
@@ -59,6 +64,8 @@ const blocked: Array<['GET' | 'POST' | 'PUT' | 'DELETE', string]> = [
     ['GET', '/api/customer-statement?partyId=c1'],
     ['GET', '/api/reports/summary'], ['GET', '/api/reports/projects'], ['GET', '/api/reports/dashboard-full'], ['GET', '/api/reports/project-financials?projectId=p1'],
     ['POST', '/api/projects'], ['PUT', '/api/projects/p1'], ['DELETE', '/api/projects/p1'],
+    ['GET', '/api/projects/p1/weekly-update'], ['POST', '/api/projects/p1/share-photos'], ['PUT', '/api/project-attachments/d1'], ['DELETE', '/api/project-attachments/d1'],
+    ['GET', '/api/external/invoices/00000000-0000-0000-0000-000000000000/pdf'],
     ['GET', '/api/project-expenses?projectId=p1'], ['GET', '/api/project-receipts?projectId=p1'],
 ];
 
@@ -68,6 +75,14 @@ for (const [method, url] of blocked) {
         assert.equal(res.statusCode, 403, res.body);
     });
 }
+
+test('staff cannot show an update or a document to the customer', async () => {
+    const send = (method: 'POST' | 'PUT', url: string, payload: any) => app.inject({ method, url, headers, payload: { projectId: 'p1', visibilityStatus: 'published', ...payload } });
+    for (const res of [await send('POST', '/api/project-progress-updates', { title: 'x' }), await send('PUT', '/api/project-progress-updates/u1', {}), await send('POST', '/api/project-attachments', { storagePath: 'https://x.test/a.pdf' })]) {
+        assert.equal(res.statusCode, 403);
+        assert.match(res.json().error, /Only an owner or admin/);
+    }
+});
 
 test('staff get projects without amounts', async () => {
     for (const url of ['/api/projects', '/api/projects/p1']) {

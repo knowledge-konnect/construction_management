@@ -1,13 +1,26 @@
-import { Modal } from '@/components/ui/DesignSystem';
+import { AppButton, Modal } from '@/components/ui/DesignSystem';
 import { formatDate } from '@/lib/utils';
+import { useToast } from '@/context/ToastContext';
+import { updateProjectProgressUpdate } from '@/services/projectCost.service';
 import type { SitePhoto } from '@/services/siteUpdates.service';
 import { useState } from 'react';
 
 /** Small photos in a row. A click opens the photo with who sent it, when, and the note. */
-export default function SitePhotos({ photos, limit = 4 }: { photos: SitePhoto[]; limit?: number }) {
+export default function SitePhotos({ photos, limit = 4, onShared }: { photos: SitePhoto[]; limit?: number; /** Given to owners and admins, who choose what the customer sees. */ onShared?: () => void }) {
+    const { push } = useToast();
+    const [busy, setBusy] = useState(false);
     const [open, setOpen] = useState<SitePhoto | null>(null);
     const [all, setAll] = useState(false);
     if (photos.length === 0) return null;
+    const share = async (photo: SitePhoto) => {
+        setBusy(true);
+        const saved = await updateProjectProgressUpdate(photo.id, { visibilityStatus: photo.shared ? 'draft' : 'published' }).catch(() => null);
+        setBusy(false);
+        if (!saved) return push('error', 'Could not change this photo. Please try again.');
+        push('success', photo.shared ? 'The customer does not see this photo any more.' : 'The customer can see this photo now.');
+        setOpen(null);
+        onShared?.();
+    };
     const shown = all ? photos : photos.slice(0, limit);
 
     return (
@@ -26,7 +39,10 @@ export default function SitePhotos({ photos, limit = 4 }: { photos: SitePhoto[];
                 <Modal title={open.stage ?? 'Site photo'} onClose={() => setOpen(null)} size="lg">
                     <img src={open.photoUrl} alt={open.note || 'Site photo'} className="max-h-[65vh] w-full rounded-xl bg-[var(--surface-soft)] object-contain" />
                     {open.note ? <p className="mt-3 text-sm text-[var(--text)]">{open.note}</p> : null}
-                    <p className="mt-1 text-sm text-[var(--text-muted)]">{[open.by, formatDate(open.at)].filter(Boolean).join(', ')}</p>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-sm text-[var(--text-muted)]">{[open.by, formatDate(open.at), open.shared ? 'the customer sees this' : ''].filter(Boolean).join(', ')}</p>
+                        {onShared ? <AppButton variant={open.shared ? 'secondary' : 'primary'} disabled={busy} onClick={() => void share(open)}>{open.shared ? 'Hide from customer' : 'Show to customer'}</AppButton> : null}
+                    </div>
                 </Modal>
             ) : null}
         </>
