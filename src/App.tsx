@@ -17,6 +17,8 @@ import { Suspense, lazy, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
+const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage'));
+const DeleteAccountPage = lazy(() => import('@/pages/DeleteAccountPage'));
 const AccessManagementPage = lazy(() => import('@/pages/AccessManagementPage'));
 const BillingPage = lazy(() => import('@/pages/BillingPage'));
 const ComponentShowcasePage = lazy(() => import('@/pages/ComponentShowcasePage'));
@@ -78,6 +80,8 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/forgot-password" element={withRouteLoader(<ForgotPasswordPage />, false)} />
+              <Route path="/delete-account" element={withRouteLoader(<DeleteAccountPage />, false)} />
               <Route path="/invite/:token" element={withRouteLoader(<InvestorInvitePage />, false)} />
               <Route
                 path="/company-setup"

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { supabaseAdmin } from '../auth.js';
 import {
+    authorizeCompany,
     authorizeOwnedResource,
     COMPANY_MANAGEMENT_ROLES,
     getPrimaryMembership,
@@ -269,6 +270,47 @@ export function registerQuotationRoutes(app: FastifyInstance) {
             if (statusCode === 409) return reply.status(409).send({ error: err.message, code: err.code });
             if (statusCode === 400) return reply.status(400).send({ error: err.message });
             return reply.status(500).send({ error: 'Failed to save quotation.' });
+        }
+    });
+
+    // Changes only the status, for the mobile app, which does not send the whole quotation back.
+    // Same rules as a full save: see checkStatusTransition.
+    app.post('/api/quotations/:id/status', async (request, reply) => {
+        const { id } = request.params as { id: string };
+        const body = (request.body ?? {}) as { status?: string; note?: string };
+        const to = normalizeDbStatus(body.status);
+        if (to !== 'Sent' && to !== 'Accepted' && to !== 'Rejected') return reply.status(400).send({ error: 'Choose sent, accepted or rejected.' });
+        const membership = await authorizeCompany(request, reply, { allowedRoles: QUOTATION_ROLES });
+        if (!membership) return;
+        try {
+            const row = await getQuotationRowById(id);
+            if (!row || row.company_id !== membership.companyId) return reply.status(404).send({ error: 'Quotation not found.' });
+            const from = normalizeDbStatus(row.status);
+            const note = String(body.note ?? '').trim() || null;
+            if (from === to) return reply.send({ ok: true, status: to });
+            // Reopening an accepted quotation stays on the website.
+            const transition = from === 'Accepted'
+                ? { ok: false as const, statusCode: 409, message: 'This quotation has been accepted and is locked.' }
+                : checkStatusTransition(from, to, { isManager: COMPANY_MANAGEMENT_ROLES.includes(membership.role), hasLinkedProject: false, statusNote: note });
+            if (!transition.ok) return reply.status(transition.statusCode).send({ error: transition.message });
+            if (to === 'Accepted' && isQuotationExpired('Sent', row.valid_until) && !note) {
+                return reply.status(400).send({ error: 'This quotation has passed its valid-until date. Add a note explaining why it is being accepted.' });
+            }
+            const { data, error } = await supabaseAdmin
+                .from('documents')
+                .update({ status: to, version: Number(row.version) + 1, ...(to === 'Accepted' ? { accepted_at: todayInIndia() } : {}), ...(note ? { status_note: note } : {}) })
+                .eq('id', id)
+                .eq('company_id', membership.companyId)
+                .eq('version', row.version)
+                .eq('status', row.status)
+                .select('id')
+                .maybeSingle();
+            if (error) throw error;
+            if (!data) return reply.status(409).send({ error: 'This quotation was changed elsewhere. Reload it and try again.' });
+            return reply.send({ ok: true, status: to });
+        } catch (err: any) {
+            app.log.error(err, 'Failed to change quotation status');
+            return reply.status(500).send({ error: 'Failed to change the quotation.' });
         }
     });
 

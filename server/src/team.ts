@@ -1,4 +1,4 @@
-import { createUser, createUserProfile, findUserByEmail, hashPassword, supabaseAdmin } from './auth.js';
+import { createUser, createUserProfile, findUserByEmail, hashPassword, supabaseAdmin, updateUserPassword } from './auth.js';
 import { ensureCompanyMembership, type CompanyRole } from './authz.js';
 import { revokeAllRefreshTokensForUser } from './tokens.js';
 
@@ -202,4 +202,26 @@ export async function updateTeamMember(
     // Authorization reads the membership on every request, so access stops at once. Revoking the refresh
     // tokens also stops the deactivated member from silently minting new access tokens.
     if (updates.isActive === false) await revokeAllRefreshTokensForUser(targetUserId);
+}
+
+/**
+ * Gives a teammate who forgot their password a new one. They choose their own at the next login, and every phone or
+ * browser they are logged in on is logged out. The same people as in updateTeamMember may do this.
+ */
+export async function setTeamMemberPassword(companyId: string, targetUserId: string, password: string, actorRole: CompanyRole): Promise<void> {
+    const { data: target, error } = await supabaseAdmin
+        .from('company_users')
+        .select('role, is_active')
+        .eq('company_id', companyId)
+        .eq('user_id', targetUserId)
+        .maybeSingle();
+    if (error) throw error;
+    if (!target || !target.is_active) throw Object.assign(new Error('Team member not found in this company.'), { statusCode: 404 });
+    if (target.role === 'owner') throw Object.assign(new Error('The owner\u2019s password cannot be changed here.'), { statusCode: 400 });
+    if (actorRole !== 'owner' && target.role === 'admin') ownerOnly();
+
+    await updateUserPassword(targetUserId, await hashPassword(password));
+    const { error: flagError } = await supabaseAdmin.from('users').update({ must_change_password: true }).eq('id', targetUserId);
+    if (flagError) throw flagError;
+    await revokeAllRefreshTokensForUser(targetUserId);
 }

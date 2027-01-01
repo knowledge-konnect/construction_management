@@ -1259,14 +1259,15 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
         await loadData();
     };
 
-    // A bill made from an order starts with its number, which is how it is found again.
-    const orderBill = selectedPo ? bills.find((bill) => bill.supplierPartyId === selectedPo.supplierPartyId && bill.description.startsWith(`${selectedPo.poNumber}:`)) : undefined;
+    const orderBills = selectedPo ? bills.filter((bill) => bill.purchaseOrderId === selectedPo.id) : [];
+    const billed = orderBills.reduce((sum, bill) => sum + bill.billAmount, 0);
+    const toBill = Math.max(0, Math.round(((selectedPo?.totalAmount ?? 0) - billed) * 100) / 100);
     const hasDelivery = selectedPoReceipts.some((receipt) => receipt.status === 'accepted');
     const canReceive = selectedPo?.status === 'approved';
     const enterSupplierBill = () => {
         if (!selectedPo) return;
         navigate(`/expenses?workflow=supplier&projectId=${projectId}`, {
-            state: { newBill: { supplierPartyId: selectedPo.supplierPartyId, supplierName: selectedPo.supplierName ?? '', billAmount: String(selectedPo.totalAmount), description: `${selectedPo.poNumber}: ${selectedPo.lineItems.map((line) => line.description).join(', ')}` } },
+            state: { newBill: { supplierPartyId: selectedPo.supplierPartyId, supplierName: selectedPo.supplierName ?? '', purchaseOrderId: selectedPo.id, billAmount: String(toBill), description: `${selectedPo.poNumber}: ${selectedPo.lineItems.map((line) => line.description).join(', ')}` } },
         });
     };
 
@@ -1332,8 +1333,8 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                                 {poSaving ? 'Saving...' : 'Mark Completed'}
                             </AppButton>
                         ) : null}
-                        {hasDelivery && !orderBill ? <AppButton onClick={enterSupplierBill}>Enter supplier bill</AppButton> : null}
-                        {orderBill ? <p className="self-center text-sm text-[var(--text-secondary)]">Supplier bill entered: {formatINR(orderBill.billAmount)}</p> : null}
+                        {hasDelivery && toBill > 0 ? <AppButton onClick={enterSupplierBill}>Enter supplier bill</AppButton> : null}
+                        {billed > 0 ? <p className="self-center text-sm text-[var(--text-secondary)]">Supplier bills entered: {formatINR(billed)} of {formatINR(selectedPo.totalAmount)}</p> : null}
                         {selectedPo.status !== 'cancelled' && selectedPo.status !== 'closed' && !hasDelivery ? (
                             <AppButton variant="danger" disabled={poSaving} onClick={() => void handleCancelPo()}>
                                 {poSaving ? 'Saving...' : 'Cancel Purchase Order'}

@@ -60,7 +60,8 @@ export default function ExpensesPage() {
     const [loading, setLoading] = useState(true);
     const location = useLocation();
     // A bill started from a purchase order. Kept here because the address updates below drop the navigation state.
-    const [startingBill, setStartingBill] = useState(() => (location.state as { newBill?: Pick<typeof emptyForm, 'supplierPartyId' | 'supplierName' | 'billAmount' | 'description'> } | null)?.newBill ?? null);
+    const [startingBill, setStartingBill] = useState(() => (location.state as { newBill?: Pick<typeof emptyForm, 'supplierPartyId' | 'supplierName' | 'billAmount' | 'description'> & { purchaseOrderId: string } } | null)?.newBill ?? null);
+    const [purchaseOrderId, setPurchaseOrderId] = useState<string | null>(null); // the order the new bill is for
     const [modalOpen, setModalOpen] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -209,6 +210,7 @@ export default function ExpensesPage() {
 
     const openCreateModal = () => {
         setEditingId(null);
+        setPurchaseOrderId(null);
         setSelectedSupplierContactId('');
         setForm({
             ...emptyForm,
@@ -227,7 +229,9 @@ export default function ExpensesPage() {
         setStartingBill(null);
         openCreateModal();
         setSelectedSupplierContactId(startingBill.supplierPartyId);
-        setForm((prev) => ({ ...prev, ...startingBill, expenseType: 'supplier_bill', category: 'Materials', status: 'unpaid' }));
+        const { purchaseOrderId: orderId, ...bill } = startingBill;
+        setPurchaseOrderId(orderId);
+        setForm((prev) => ({ ...prev, ...bill, expenseType: 'supplier_bill', category: 'Materials', status: 'unpaid' }));
     }, [startingBill, loading]);
 
     const openEditModal = (expense: ProjectExpenseRecord) => {
@@ -306,7 +310,7 @@ export default function ExpensesPage() {
         try {
             const result = editingId
                 ? await updateProjectExpenseResult(editingId, payload)
-                : await createProjectExpenseResult(payload);
+                : await createProjectExpenseResult({ ...payload, purchaseOrderId: isSupplierExpense ? purchaseOrderId : null });
 
             if (!result.ok) {
                 push('error', result.error || (isSupplierExpense

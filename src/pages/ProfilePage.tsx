@@ -1,4 +1,5 @@
 import { AppButton, PageHeader, PremiumCard } from '@/components/ui/DesignSystem';
+import { deleteAccount } from '@/services/account.service';
 import { useAuth } from '@/context/AuthContext';
 import { useCompany } from '@/context/CompanyContext';
 import { getAvatarColor, getInitials, tidyName } from '@/lib/avatar';
@@ -323,8 +324,55 @@ export default function ProfilePage() {
                             </div>
                         </form>
                     </PremiumCard>
+
+                    <DeleteAccountCard isOwner={roleKey === 'owner'} companyName={companyName} />
                 </div>
             </div>
         </div>
+    );
+}
+
+
+function DeleteAccountCard({ isOwner, companyName }: { isOwner: boolean; companyName: string }) {
+    const { logout } = useAuth();
+    const [open, setOpen] = useState(false);
+    const [password, setPassword] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [feedback, setFeedback] = useState<Feedback>(null);
+
+    const handleDelete = async (event: FormEvent) => {
+        event.preventDefault();
+        setBusy(true);
+        setFeedback(null);
+        const result = await deleteAccount(password);
+        if (!result.ok) {
+            setBusy(false);
+            setFeedback({ tone: 'error', text: result.error ?? 'Could not delete the account.' });
+            return;
+        }
+        await logout();
+    };
+
+    return (
+        <PremiumCard className="p-5">
+            <h2 className="text-base font-semibold text-[var(--text)]">Delete account</h2>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                {isOwner
+                    ? `You own ${companyName}. Deleting your account closes the company: you and your team cannot open it any more, and its projects, quotations, payments and photos are deleted after 30 days.`
+                    : 'Your name, email and password are removed and you cannot sign in again. The company keeps its own records.'}
+            </p>
+            {open ? (
+                <form onSubmit={handleDelete} noValidate className="mt-4 space-y-4">
+                    <PasswordField label="Your password" value={password} onChange={setPassword} autoComplete="current-password" />
+                    <FeedbackBanner feedback={feedback} />
+                    <div className="flex justify-end gap-2">
+                        <AppButton type="button" variant="secondary" onClick={() => { setOpen(false); setPassword(''); setFeedback(null); }}>Keep my account</AppButton>
+                        <AppButton type="submit" variant="danger" disabled={!password} loading={busy} loadingText="Deleting…">{isOwner ? 'Delete account and company' : 'Delete account'}</AppButton>
+                    </div>
+                </form>
+            ) : (
+                <div className="mt-4 flex justify-end"><AppButton variant="danger" onClick={() => setOpen(true)}>Delete account</AppButton></div>
+            )}
+        </PremiumCard>
     );
 }

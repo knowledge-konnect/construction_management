@@ -1,4 +1,6 @@
 import type { FastifyInstance } from 'fastify';
+import { closeAccount } from '../accountClosing.js';
+import { appLink, canSendEmail, sendLinkEmail } from '../mailer.js';
 import {
     comparePassword,
     createUser,
@@ -208,7 +210,12 @@ export function registerAuthRoutes(app: FastifyInstance) {
             return reply.status(400).send({ error: 'Email is required.' });
         }
 
-        const genericResponse = { ok: true, message: 'If an account exists for that email, a reset link has been generated.' };
+        const devTokenEnabled = process.env.ALLOW_DEV_PASSWORD_RESET_TOKEN === 'true';
+        // Said for every email, so it does not tell whether an account exists.
+        if (!canSendEmail() && !devTokenEnabled) {
+            return reply.status(503).send({ error: 'Reset by email is not ready yet. Staff can ask their company owner for a new password.' });
+        }
+        const genericResponse = { ok: true, message: 'If this email has an account, we sent a link to it. It works for 1 hour.' };
 
         try {
             const user = await findUserByEmail(body.email);
@@ -217,7 +224,17 @@ export function registerAuthRoutes(app: FastifyInstance) {
             }
 
             const token = await issuePasswordResetToken(user.id);
-            const devTokenEnabled = process.env.ALLOW_DEV_PASSWORD_RESET_TOKEN === 'true';
+            if (canSendEmail()) {
+                // Not awaited: waiting only for real accounts would show which emails have one.
+                void sendLinkEmail({
+                    to: user.email,
+                    subject: 'Choose a new BuilderDocs password',
+                    message: 'You asked for a new password for your BuilderDocs account.',
+                    button: 'Choose a new password',
+                    link: appLink(`/reset-password?token=${token}`),
+                    note: 'The link works once, for 1 hour. If you did not ask for this, ignore this email. Your password stays the same.',
+                }).catch((err) => app.log.error(err, 'Failed to send the password reset email'));
+            }
             const devToken = devTokenEnabled ? token : undefined;
 
             return reply.send({ ...genericResponse, ...(devToken ? { devToken } : {}) });
@@ -244,7 +261,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
             }
 
             const passwordHash = await hashPassword(body.newPassword);
-            await updateUserPassword(reset.userId, passwordHash);
+            await updateUserPassword(reset.userId, passwordHash, true); // they chose it themselves
             await markPasswordResetUsed(reset.id);
             await revokeAllRefreshTokensForUser(reset.userId);
 
@@ -252,6 +269,24 @@ export function registerAuthRoutes(app: FastifyInstance) {
         } catch (err: any) {
             app.log.error(err, 'Failed to confirm password reset');
             return reply.status(500).send({ error: 'Failed to reset password.' });
+        }
+    });
+
+    // ─── DELETE /api/me: the person deletes their own account ─────────────────
+    app.delete('/api/me', { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } }, async (request, reply) => {
+        const userId = requireAuth(request, reply);
+        if (!userId) return;
+        const { password } = (request.body ?? {}) as { password?: string };
+        if (!isNonEmptyString(password)) return reply.status(400).send({ error: 'Enter your password.' });
+        try {
+            const user = await findUserById(userId);
+            if (!user || !user.is_active) return reply.status(404).send({ error: 'User not found.' });
+            // 400 and not 401: a 401 makes the apps renew the login and try again
+            if (!(await comparePassword(password, user.password_hash))) return reply.status(400).send({ error: 'The password is wrong.' });
+            return reply.send({ ok: true, ...(await closeAccount(userId)) });
+        } catch (err: any) {
+            app.log.error(err, 'Failed to delete account');
+            return reply.status(500).send({ error: 'Failed to delete the account.' });
         }
     });
 

@@ -8,7 +8,7 @@ import { computeStageProgress } from './projects/projectRules.js';
 // A site photo is a normal site update (project_progress_updates, saved as draft so customers do not see it)
 // plus one file in a private bucket. The file's path comes from the update's id, so no new table or column is needed.
 
-const BUCKET = 'site-photos';
+export const PHOTO_BUCKET = 'site-photos';
 const LINK_SECONDS = 60 * 60; // a photo link works for one hour
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 const NEWEST = 60;
@@ -55,7 +55,7 @@ let bucketReady: Promise<void> | undefined;
 /** Creates the private bucket the first time it is needed. */
 function readyBucket() {
     bucketReady ??= (async () => {
-        const { error } = await supabaseAdmin.storage.createBucket(BUCKET, { public: false, fileSizeLimit: MAX_PHOTO_BYTES, allowedMimeTypes: ['image/jpeg'] });
+        const { error } = await supabaseAdmin.storage.createBucket(PHOTO_BUCKET, { public: false, fileSizeLimit: MAX_PHOTO_BYTES, allowedMimeTypes: ['image/jpeg'] });
         if (error && !/already exists/i.test(error.message)) throw error;
     })().catch((error) => {
         bucketReady = undefined; // try again with the next request
@@ -103,7 +103,7 @@ export async function createSiteUpdate(companyId: string, userId: string, payloa
     }
 
     await readyBucket();
-    const { error: uploadError } = await supabaseAdmin.storage.from(BUCKET).upload(photoPath(companyId, projectId, id), photo, { contentType: 'image/jpeg', upsert: true });
+    const { error: uploadError } = await supabaseAdmin.storage.from(PHOTO_BUCKET).upload(photoPath(companyId, projectId, id), photo, { contentType: 'image/jpeg', upsert: true });
     if (uploadError) throw uploadError;
 
     const { error } = await supabaseAdmin.from('project_progress_updates').insert({
@@ -138,7 +138,7 @@ export async function listSiteUpdates(companyId: string, { projectId, userId }: 
     await readyBucket();
     const people = [...new Set(rows.map((row) => row.created_by).filter(Boolean))];
     const [links, profiles] = await Promise.all([
-        supabaseAdmin.storage.from(BUCKET).createSignedUrls(rows.map((row) => photoPath(companyId, row.project_id, row.id)), LINK_SECONDS),
+        supabaseAdmin.storage.from(PHOTO_BUCKET).createSignedUrls(rows.map((row) => photoPath(companyId, row.project_id, row.id)), LINK_SECONDS),
         supabaseAdmin.from('user_profiles').select('user_id, full_name').in('user_id', people),
     ]);
     if (links.error) throw links.error;
