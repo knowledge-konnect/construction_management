@@ -43,6 +43,7 @@ export interface ProjectRecord {
     completedStageCount?: number;
     customer?: {
         id: string;
+        partyId?: string | null;
         name: string;
         email?: string | null;
         mobile?: string | null;
@@ -106,6 +107,7 @@ function mapProjectRow(row: any): ProjectRecord {
         customer: row.customers
             ? {
                 id: row.customers.id,
+                partyId: row.customers.party_id ?? null,
                 name: row.customers.name ?? '',
                 email: row.customers.email ?? null,
                 mobile: row.customers.mobile ?? null,

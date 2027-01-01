@@ -101,3 +101,11 @@ export function netCustomerOutstanding(issuedInvoices: any[], receipts: any[]): 
   for (const [customerId, amount] of due) net += Math.max(0, amount - (customerId ? advance.get(customerId) ?? 0 : 0));
   return Math.round(net * 100) / 100;
 }
+
+/** The four numbers a builder asks for. The Money tab shows the same ones, with the details under them. */
+export const fourNumbers = (money: { customerCollections: number; actualCost: number; netOutstanding: number; bookingReceiptOutstanding: number; totalProjectExpenseOutstanding?: number }) => [
+    { label: 'Received', value: money.customerCollections, helper: 'From customers' },
+    { label: 'Spent', value: money.actualCost, helper: 'All bills and expenses' },
+    { label: 'To collect', value: money.netOutstanding + money.bookingReceiptOutstanding, helper: 'Asked and not paid yet' },
+    { label: 'To pay', value: money.totalProjectExpenseOutstanding ?? 0, helper: 'Bills not paid yet' },
+];

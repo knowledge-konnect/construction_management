@@ -1,4 +1,3 @@
-import ProjectNextSteps from '@/components/projects/ProjectNextSteps';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SkeletonLoader } from '@/components/loading/Loaders';
 import {
@@ -1954,7 +1953,6 @@ export function ProjectDetailPage() {
     }
 
     const summary = getProjectSummary(project);
-    const customerMobile = project.customer?.mobile ?? null;
     const canManage = company?.callerRole === 'owner' || company?.callerRole === 'admin';
     const businessTypeLabel = BUSINESS_MODEL_OPTIONS.find((option) => option.value === project.businessModel)?.label ?? 'Not selected';
     const hasInventoryTab = project.businessModel === 'property_development' || project.businessModel === 'material_supply';
@@ -2014,6 +2012,10 @@ export function ProjectDetailPage() {
         push('success', `Project status changed to ${statusLabelMap[status]}.`);
     };
 
+    const refreshProject = async () => {
+        const refreshed = await getProject(project.id);
+        if (refreshed) setProject(refreshed);
+    };
     const openExpensesForProject = () => navigate(`/expenses?projectId=${encodeURIComponent(project.id)}&workflow=supplier`);
     const openInvoicesForProject = () => navigate(`/invoices?projectId=${encodeURIComponent(project.id)}`);
     const openReceiptsForProject = () => navigate(`/receipts?projectId=${encodeURIComponent(project.id)}`);
@@ -2093,33 +2095,20 @@ export function ProjectDetailPage() {
                 </div>
             </div>
 
-            {canManage ? (
-                <ProjectNextSteps
-                    project={project}
-                    onChanged={async () => {
-                        const refreshed = await getProject(project.id);
-                        if (refreshed) setProject(refreshed);
-                    }}
-                />
+            {resolvedActiveTab === 'Overview' ? (
+                <ProjectOverviewPanel key={project.updatedAt ?? project.status} project={project} showMoney={canManage} onChanged={refreshProject} />
             ) : null}
-
-            {resolvedActiveTab === 'Overview' ? <ProjectOverviewPanel key={project.updatedAt ?? project.status} project={project} showMoney={canManage} /> : null}
 
             {resolvedActiveTab === 'Execution' ? (
                 <ProjectExecutionPanel
                     projectId={project.id}
-                    onProjectUpdated={async () => {
-                        const refreshed = await getProject(project.id);
-                        if (refreshed) setProject(refreshed);
-                    }}
+                    onProjectUpdated={refreshProject}
                 />
             ) : null}
 
             {resolvedActiveTab === 'Finance' ? (
                 <ProjectFinancePanel
                     projectId={project.id}
-                    customerMobile={customerMobile}
-                    projectName={project.name}
                     contractValue={Number(project.contractAmount ?? 0)}
                     projectBudget={Number(project.budgetAmount ?? 0)}
                     onManageExpenses={openExpensesForProject}

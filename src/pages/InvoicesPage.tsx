@@ -12,25 +12,13 @@ import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
 import { createCustomerResult, listCustomers } from '@/services/customer.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { listProjects } from '@/services/project.service';
-import { Download, Pencil, Plus, Trash2 } from 'lucide-react';
+import { paymentMethodLabel, RECEIPT_PAYMENT_METHODS } from '@/lib/paymentMethods';
+import { Download, FileText, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 function formatCurrency(value: unknown) {
     return formatINR(Number(value ?? 0));
-}
-
-const RECEIPT_PAYMENT_METHODS = [
-    { value: 'cash', label: 'Cash' },
-    { value: 'upi', label: 'UPI' },
-    { value: 'bank_transfer', label: 'Bank transfer' },
-    { value: 'cheque', label: 'Cheque' },
-    { value: 'other', label: 'Other' },
-];
-
-function paymentMethodLabel(value: unknown) {
-    const found = RECEIPT_PAYMENT_METHODS.find((method) => method.value === value);
-    return found?.label ?? String(value ?? 'Cash');
 }
 
 function isSimpleInvoice(invoice: any) {
@@ -770,13 +758,13 @@ export default function InvoicesPage() {
         },
         {
             key: 'customer',
-            header: 'Customer',
-            cell: (i) => <CellText>{(customerMap.get(i.customer_id ?? '') ?? i.customer ?? null)?.name ?? 'Unknown customer'}</CellText>,
-        },
-        {
-            key: 'project',
-            header: 'Project',
-            cell: (i) => <CellText>{(projectMap.get(i.project_id ?? '') ?? i.project ?? null)?.name ?? 'General'}</CellText>,
+            header: 'Customer and project',
+            cell: (i) => (
+                <CellText>
+                    {(customerMap.get(i.customer_id ?? '') ?? i.customer ?? null)?.name ?? 'Unknown customer'}
+                    <span className="block text-xs text-[var(--text-muted)]">{(projectMap.get(i.project_id ?? '') ?? i.project ?? null)?.name ?? 'No project'}</span>
+                </CellText>
+            ),
         },
         {
             key: 'amount',
@@ -847,9 +835,10 @@ export default function InvoicesPage() {
                                 <Download className="h-3.5 w-3.5" />
                                 PDF
                             </AppButton>
-                            <AppButton variant="outline" className="!min-h-[36px] !px-2.5 !py-1 text-xs" onClick={() => setPendingInvoiceAction({ type: 'cancel', invoice: i })}>
-                                Cancel
-                            </AppButton>
+                            <RowMenu
+                                label={`More actions for invoice ${i.invoice_number ?? ''}`.trim()}
+                                items={[{ label: 'Cancel invoice', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setPendingInvoiceAction({ type: 'cancel', invoice: i }) }]}
+                            />
                         </>
                     )}
                 </RowActions>
@@ -871,25 +860,25 @@ export default function InvoicesPage() {
         },
         {
             key: 'customer',
-            header: 'Customer',
-            cell: (r) => <CellText>{(customerMap.get(r.customerId ?? '') ?? r.customer ?? null)?.name ?? 'Unknown customer'}</CellText>,
-        },
-        {
-            key: 'project',
-            header: 'Project',
-            cell: (r) => <CellText>{(projectMap.get(r.projectId ?? '') ?? r.project ?? null)?.name ?? 'General'}</CellText>,
+            header: 'Customer and project',
+            cell: (r) => (
+                <CellText>
+                    {(customerMap.get(r.customerId ?? '') ?? r.customer ?? null)?.name ?? 'Unknown customer'}
+                    <span className="block text-xs text-[var(--text-muted)]">{(projectMap.get(r.projectId ?? '') ?? r.project ?? null)?.name ?? 'No project'}</span>
+                </CellText>
+            ),
         },
         {
             key: 'date',
             header: 'Date',
             align: 'right',
             sortValue: (r) => String(r.receivedDate ?? r.received_date ?? ''),
-            cell: (r) => <span className="tabular-nums text-[var(--text)]">{formatDate(r.receivedDate ?? r.received_date ?? '')}</span>,
-        },
-        {
-            key: 'method',
-            header: 'Method',
-            cell: (r) => <CellText>{paymentMethodLabel(r.paymentMethod ?? r.payment_method)}</CellText>,
+            cell: (r) => (
+                <span className="tabular-nums text-[var(--text)]">
+                    {formatDate(r.receivedDate ?? r.received_date ?? '')}
+                    <span className="block text-xs text-[var(--text-muted)]">{paymentMethodLabel(r.paymentMethod ?? r.payment_method)}</span>
+                </span>
+            ),
         },
         {
             key: 'amount',
@@ -899,18 +888,19 @@ export default function InvoicesPage() {
             cell: (r) => <span className="font-medium tabular-nums text-[var(--text)]">{formatCurrency(r.amount ?? 0)}</span>,
         },
         {
-            key: 'allocated',
-            header: 'Used for invoices',
-            align: 'right',
-            sortValue: (r) => Number(r.allocatedAmount ?? r.allocated_amount ?? 0),
-            cell: (r) => <span className="tabular-nums text-[var(--text)]">{formatCurrency(r.allocatedAmount ?? r.allocated_amount ?? 0)}</span>,
-        },
-        {
             key: 'unallocated',
             header: 'Advance left',
             align: 'right',
             sortValue: (r) => Number(r.unallocatedAmount ?? r.unallocated_amount ?? 0),
-            cell: (r) => <span className="tabular-nums text-[var(--text)]">{formatCurrency(r.unallocatedAmount ?? r.unallocated_amount ?? 0)}</span>,
+            cell: (r) => {
+                const used = Number(r.allocatedAmount ?? r.allocated_amount ?? 0);
+                return (
+                    <span className="tabular-nums text-[var(--text)]">
+                        {formatCurrency(r.unallocatedAmount ?? r.unallocated_amount ?? 0)}
+                        {used > 0 ? <span className="block text-xs text-[var(--text-muted)]">{formatCurrency(used)} used</span> : null}
+                    </span>
+                );
+            },
         },
         {
             key: 'actions',
@@ -920,64 +910,34 @@ export default function InvoicesPage() {
                 const allocatedAmount = Number(r.allocatedAmount ?? r.allocated_amount ?? 0);
                 const unallocatedAmount = Number(r.unallocatedAmount ?? r.unallocated_amount ?? 0);
                 const isVoided = Boolean(r.voidedAt || r.voided_at);
-                const readOnlyReceipt = allocatedAmount > 0 || isVoided;
-                const readOnlyReason = isVoided ? 'Cancelled receipts are read-only.' : 'This payment has paid an invoice. To correct it, cancel it and record it again.';
+                // Only what can be done now. A payment already used for an invoice is corrected by cancelling it.
+                const items = [
+                    ...(!isVoided && unallocatedAmount > 0 ? [{
+                        label: 'Use for an invoice',
+                        icon: <Plus className="h-4 w-4" />,
+                        onSelect: () => {
+                            setAllocationTarget({
+                                receiptId: r.id,
+                                receiptNumber: r.receiptNumber ?? 'Receipt',
+                                customerId: r.customerId ?? r.customer_id ?? null,
+                                projectId: r.projectId ?? r.project_id ?? null,
+                            });
+                            setAllocationInvoiceId('');
+                            setAllocationAmount('');
+                        },
+                    }] : []),
+                    ...(allocatedAmount > 0 ? [{ label: 'See invoices it paid', icon: <FileText className="h-4 w-4" />, onSelect: () => void openAppliedPayments(r.id, r.receiptNumber ?? 'Receipt') }] : []),
+                    ...(!isVoided && allocatedAmount <= 0 ? [{ label: 'Edit', icon: <Pencil className="h-4 w-4" />, onSelect: () => handleOpenReceiptForm(r) }] : []),
+                    ...(!isVoided ? [{ label: 'Cancel payment', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setDeleteReceiptId(r.id) }] : []),
+                ];
 
                 return (
                     <RowActions>
-                        <AppButton
-                            variant="secondary"
-                            className="!min-h-[32px] !px-2 !py-1 text-xs"
-                            disabled={readOnlyReceipt}
-                            title={readOnlyReceipt ? readOnlyReason : 'Edit this receipt'}
-                            onClick={() => handleOpenReceiptForm(r)}
-                        >
-                            <Pencil className="h-3.5 w-3.5" />
-                            Edit
-                        </AppButton>
-                        <AppButton
-                            variant="secondary"
-                            className="!min-h-[32px] !px-2 !py-1 text-xs"
-                            disabled={isVoided}
-                            title={isVoided ? 'This payment is already cancelled.' : 'Cancel this payment'}
-                            onClick={() => setDeleteReceiptId(r.id)}
-                        >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            Cancel
-                        </AppButton>
-                        <AppButton variant="secondary" className="!min-h-[32px] !px-2 !py-1 text-xs" onClick={() => void downloadReceiptPdf(r)}>
+                        <AppButton variant="secondary" className="!min-h-[36px] !px-2.5 !py-1 text-xs" onClick={() => void downloadReceiptPdf(r)}>
                             <Download className="h-3.5 w-3.5" />
                             PDF
                         </AppButton>
-                        <AppButton
-                            variant="secondary"
-                            className="!min-h-[32px] !px-2.5 !py-1 text-xs"
-                            disabled={unallocatedAmount <= 0 || isVoided}
-                            title={isVoided ? 'Cancelled receipts cannot be adjusted against invoices.' : unallocatedAmount <= 0 ? 'This receipt has no remaining balance to adjust.' : 'Adjust this receipt against an invoice'}
-                            onClick={() => {
-                                setAllocationTarget({
-                                    receiptId: r.id,
-                                    receiptNumber: r.receiptNumber ?? 'Receipt',
-                                    customerId: r.customerId ?? r.customer_id ?? null,
-                                    projectId: r.projectId ?? r.project_id ?? null,
-                                });
-                                setAllocationInvoiceId('');
-                                setAllocationAmount('');
-                            }}
-                        >
-                            <Plus className="h-3.5 w-3.5" />
-                            Use for invoice
-                        </AppButton>
-                        {allocatedAmount > 0 && (
-                            <AppButton
-                                variant="secondary"
-                                className="!min-h-[32px] !px-2.5 !py-1 text-xs"
-                                title="See which invoices this payment paid"
-                                onClick={() => void openAppliedPayments(r.id, r.receiptNumber ?? 'Receipt')}
-                            >
-                                See invoices
-                            </AppButton>
-                        )}
+                        {items.length > 0 ? <RowMenu label={`More actions for payment ${r.receiptNumber ?? ''}`.trim()} items={items} /> : null}
                     </RowActions>
                 );
             },
