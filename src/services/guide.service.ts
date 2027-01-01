@@ -17,7 +17,8 @@ export type PlanStage = {
 export type NextStep =
     | { kind: 'collect'; stageName: string | null; amount: number; dueDate: string | null; overdue: boolean }
     | { kind: 'ask_payment'; paymentStageId: string; stageName: string; amount: number }
-    | { kind: 'start_work' | 'finish_work'; stageId: string; stageName: string }
+    | { kind: 'start_work'; stageId: string; stageName: string; laterStages?: Array<{ id: string; name: string }> }
+    | { kind: 'finish_work'; stageId: string; stageName: string }
     | { kind: 'close_project' };
 
 export type GettingStarted = {

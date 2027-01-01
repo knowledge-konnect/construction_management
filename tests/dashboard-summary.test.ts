@@ -6,6 +6,7 @@ import {
     buildAttentionItems,
     buildMoneySummary,
     formatCompactINR,
+    isStaleProgress,
     projectStatusCounts,
     reconcilePending,
     topCustomersOwing,
@@ -136,4 +137,11 @@ test('pending reconciliation: no footer when the table adds up, a full sentence 
     const other = reconcilePending(650, customers);
     assert.equal(other?.explained, false);
     assert.equal(other?.projectsTotal, 650);
+});
+
+test('a project that just started is not flagged for missing site updates', () => {
+    const today = new Date('2027-01-31T00:00:00');
+    const progress = (lastActivityDate: string) => ({ status: 'in_progress', latestProgressDate: null, lastActivityDate });
+    assert.equal(isStaleProgress(progress('2027-01-30'), today), false);
+    assert.equal(isStaleProgress(progress('2026-12-20'), today), true);
 });

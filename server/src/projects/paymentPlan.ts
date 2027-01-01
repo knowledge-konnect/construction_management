@@ -25,7 +25,9 @@ export type PlanStage = {
 export type NextStep =
     | { kind: 'collect'; stageName: string | null; amount: number; dueDate: string | null; overdue: boolean }
     | { kind: 'ask_payment'; paymentStageId: string; stageName: string; amount: number }
-    | { kind: 'start_work' | 'finish_work'; stageId: string; stageName: string }
+    /** laterStages: for work that is already further on site than the first waiting stage. */
+    | { kind: 'start_work'; stageId: string; stageName: string; laterStages: Array<{ id: string; name: string }> }
+    | { kind: 'finish_work'; stageId: string; stageName: string }
     | { kind: 'close_project' };
 
 type Row = Record<string, any>;
@@ -80,7 +82,12 @@ export function findNextSteps(project: Row, workStages: Row[], plan: PlanStage[]
     const running = workStages.find((stage) => stage.status === 'in_progress');
     const waiting = workStages.find((stage) => stage.status === 'pending');
     if (running) steps.push({ kind: 'finish_work', stageId: running.id, stageName: running.name });
-    else if (waiting && project.status !== 'on_hold') steps.push({ kind: 'start_work', stageId: waiting.id, stageName: waiting.name });
+    else if (waiting && project.status !== 'on_hold') steps.push({
+        kind: 'start_work',
+        stageId: waiting.id,
+        stageName: waiting.name,
+        laterStages: workStages.filter((stage) => stage.status === 'pending' && stage.id !== waiting.id).map((stage) => ({ id: stage.id, name: stage.name })),
+    });
 
     const workDone = workStages.some((stage) => stage.status === 'completed') && !workStages.some((stage) => !['completed', 'skipped'].includes(stage.status));
     if (workDone && steps.length === 0) steps.push({ kind: 'close_project' });

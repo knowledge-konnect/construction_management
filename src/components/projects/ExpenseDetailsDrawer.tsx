@@ -1,3 +1,4 @@
+import { formatDate, formatINR } from '@/lib/utils';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import VoidReasonField from '@/components/VoidReasonField';
 import { AppButton, Modal, StatusPill } from '@/components/ui/DesignSystem';
@@ -13,7 +14,7 @@ import { Ban, CreditCard, Pencil } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 function formatCurrency(value: number) {
-    return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(value ?? 0));
+    return formatINR(Number(value ?? 0));
 }
 
 const METHOD_LABELS: Record<string, string> = { cash: 'Cash', upi: 'UPI', bank_transfer: 'Bank transfer', cheque: 'Cheque', other: 'Other' };
@@ -119,12 +120,12 @@ export default function ExpenseDetailsDrawer({ expense, onClose, onChanged, onRe
 
                 <dl className="grid gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-4 text-sm sm:grid-cols-2">
                     <div><dt className="text-[var(--text-muted)]">Category</dt><dd className="font-medium text-[var(--text)]">{expense.category || '—'}</dd></div>
-                    <div><dt className="text-[var(--text-muted)]">{isSupplier ? 'Bill date' : 'Expense date'}</dt><dd className="font-medium text-[var(--text)]">{expense.billDate || '—'}</dd></div>
+                    <div><dt className="text-[var(--text-muted)]">{isSupplier ? 'Bill date' : 'Expense date'}</dt><dd className="font-medium text-[var(--text)]">{expense.billDate ? formatDate(expense.billDate) : '—'}</dd></div>
                     {isSupplier ? (
                         <>
                             <div><dt className="text-[var(--text-muted)]">Supplier</dt><dd className="font-medium text-[var(--text)]">{expense.supplierName || '—'}</dd></div>
                             <div><dt className="text-[var(--text-muted)]">Supplier bill no.</dt><dd className="font-medium text-[var(--text)]">{expense.supplierBillNumber || '—'}</dd></div>
-                            <div><dt className="text-[var(--text-muted)]">Due date</dt><dd className="font-medium text-[var(--text)]">{expense.dueDate || '—'}</dd></div>
+                            <div><dt className="text-[var(--text-muted)]">Due date</dt><dd className="font-medium text-[var(--text)]">{expense.dueDate ? formatDate(expense.dueDate) : '—'}</dd></div>
                         </>
                     ) : expense.supplierBillNumber ? (
                         <div><dt className="text-[var(--text-muted)]">Bill no.</dt><dd className="font-medium text-[var(--text)]">{expense.supplierBillNumber}</dd></div>
@@ -176,7 +177,7 @@ export default function ExpenseDetailsDrawer({ expense, onClose, onChanged, onRe
                                             <div className="min-w-0">
                                                 <p className={`font-semibold tabular-nums ${voided ? 'line-through' : 'text-[var(--text)]'}`}>{formatCurrency(payment.amount)}</p>
                                                 <p className="text-xs text-[var(--text-muted)]">
-                                                    {payment.paymentDate || '—'} · {METHOD_LABELS[payment.paymentMethod] ?? payment.paymentMethod}
+                                                    {payment.paymentDate ? formatDate(payment.paymentDate) : '—'} · {METHOD_LABELS[payment.paymentMethod] ?? payment.paymentMethod}
                                                     {payment.referenceNumber ? ` · Ref ${payment.referenceNumber}` : ''}
                                                 </p>
                                                 {payment.notes ? <p className="mt-0.5 text-xs">{payment.notes}</p> : null}

@@ -3,7 +3,7 @@ import { Field, SectionCard, Select, TextInput } from '@/components/ui/Form';
 import { useBuilder } from '@/context/BuilderContext';
 import { DISCOUNT_TYPES } from '@/lib/constants';
 import type { AdditionalCharge, Discount, Tax } from '@/lib/models';
-import { calcCommercial, formatINR } from '@/lib/utils';
+import { calcCommercial, formatINR, taxLabel } from '@/lib/utils';
 import { listMasterData, type MasterItem } from '@/services/masterData.service';
 import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -139,7 +139,7 @@ export default function CommercialStep() {
           {commercial.additionalCharges > 0 && <Row label="Additional Charges" value={formatINR(commercial.additionalCharges)} />}
           {commercial.discountAmount > 0 && <Row label="Discount" value={`- ${formatINR(commercial.discountAmount)}`} />}
           <Row label="Taxable Amount" value={formatINR(commercial.taxableAmount)} />
-          {commercial.taxAmount > 0 && <Row label={q.tax.name || 'Tax'} value={formatINR(commercial.taxAmount)} />}
+          {commercial.taxAmount > 0 && <Row label={taxLabel(q.tax.name, q.tax.rate)} value={formatINR(commercial.taxAmount)} />}
           <div className="flex items-center justify-between gap-4 rounded-xl border-l-4 border-[var(--primary)] bg-[var(--navy)] px-4 py-3 text-white shadow-sm sm:px-5">
             <span className="text-sm font-semibold">Grand Total</span>
             <span className="text-lg font-bold tabular-nums text-white sm:text-xl">{formatINR(commercial.grandTotal)}</span>

@@ -67,8 +67,8 @@ function fakeTable(name: string) {
         ilike: (column: string, pattern: string) => { const re = likeToRegex(pattern); filters.push((row) => typeof row[column] === 'string' && re.test(row[column])); return chain; },
         update: (values: Row) => { pendingUpdate = values; return chain; },
         insert: (values: Row) => { pendingInsert = values; return chain; },
-        maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
-        single: async () => ({ data: run()[0] ?? null, error: null }),
+        maybeSingle: async () => ({ data: structuredClone(run()[0] ?? null), error: null }),
+        single: async () => ({ data: structuredClone(run()[0] ?? null), error: null }),
         then: (resolve: (value: unknown) => void) => resolve({ data: run(), error: null }),
     };
     return chain;
@@ -201,6 +201,16 @@ describe('contact duplicates', () => {
 
     test('an invalid mobile is rejected, not truncated', async () => {
         await REJECTS(() => createPartyForCompany('co1', { name: 'X', mobile: '+91 98765 43210' }), 400, /10 digits/);
+    });
+
+    test('a changed detail reaches the linked customer record, and only what was changed', async () => {
+        tables.parties = [party({ is_customer: true })];
+        tables.customers = [
+            { id: 'c1', company_id: 'co1', party_id: 'p-existing', name: 'Ramesh (site office)', mobile: '9876543210', is_deleted: false },
+            { id: 'c2', company_id: 'co1', party_id: 'p-other', name: 'Other', mobile: '9000000000', is_deleted: false },
+        ];
+        await updatePartyRow('p-existing', { name: 'Ramesh Traders', mobile: '9876500000', gstin: '27ABCDE1234F1Z5' });
+        assert.deepEqual(tables.customers.map((row) => [row.name, row.mobile, row.gstin]), [['Ramesh (site office)', '9876500000', '27ABCDE1234F1Z5'], ['Other', '9000000000', undefined]]);
     });
 
     test('editing checks a changed name, email or GSTIN against the other contacts', async () => {

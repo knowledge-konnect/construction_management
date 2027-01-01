@@ -16,6 +16,7 @@ import {
     type BusinessModel,
 } from '../businessModels.js';
 import {
+    companyPrintSettings,
     createCompany,
     createCompanySettings,
     getCompanyById,
@@ -94,6 +95,7 @@ export function registerCompanyRoutes(app: FastifyInstance) {
                 const enabledBusinessModels = normalizeBusinessModels(requestedEnabledModels);
 
                 await createCompanySettings(company.id, {
+                    ...companyPrintSettings(body),
                     authorized_person: body.authorized_person ?? null,
                     designation: body.designation ?? null,
                     signature_url: body.signature_url ?? null,
@@ -219,6 +221,7 @@ export function registerCompanyRoutes(app: FastifyInstance) {
             }
 
             await upsertCompanySettings(membership.companyId, {
+                ...companyPrintSettings(body),
                 authorized_person: body.authorized_person ?? null,
                 designation: body.designation ?? null,
                 signature_url: body.signature_url ?? null,

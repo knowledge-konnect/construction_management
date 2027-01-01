@@ -125,7 +125,8 @@ export default function ReportsPage() {
         const inFiveDays = new Date(today);
         inFiveDays.setDate(inFiveDays.getDate() + 5);
 
-        const supplier = expenses
+        // Only this report has what is still to be paid on each bill
+        const supplier = outstanding
             .filter((row) => Number(row.outstandingAmount ?? 0) > 0)
             .map((row) => {
                 const dueDate = row.due_date ? new Date(row.due_date) : null;
@@ -269,14 +270,16 @@ export default function ReportsPage() {
                         <p className="mt-1 text-sm text-[var(--text-muted)]">Expense utilization against project budgets.</p>
                     </div>
                     <StatusPill
-                        label={financialHealth.budgetOverrun > 0 ? 'Over budget' : 'Within budget'}
-                        tone={financialHealth.budgetOverrun > 0 ? 'warning' : 'success'}
+                        label={financialHealth.budgetTotal <= 0 ? 'No budget set' : financialHealth.budgetOverrun > 0 ? 'Over budget' : 'Within budget'}
+                        tone={financialHealth.budgetTotal <= 0 ? 'neutral' : financialHealth.budgetOverrun > 0 ? 'warning' : 'success'}
                     />
                 </div>
+                {financialHealth.budgetTotal > 0 ? <>
                 <div className="mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface-muted)]">
                     <div className={`h-full rounded-full ${financialHealth.utilizationPct > 100 ? 'bg-[var(--danger)]' : 'bg-[var(--primary)]'}`} style={{ width: `${Math.max(4, Math.min(financialHealth.utilizationPct, 100))}%` }} />
                 </div>
                 <p className="mt-2 text-xs text-[var(--text-muted)]">{financialHealth.utilizationPct}% of budget consumed by current expenses.</p>
+                </> : <p className="mt-3 text-sm text-[var(--text-muted)]">Add the estimated cost in a project's Edit page to compare it with the expenses.</p>}
             </PremiumCard>
 
             <div className="grid gap-6 xl:grid-cols-2">

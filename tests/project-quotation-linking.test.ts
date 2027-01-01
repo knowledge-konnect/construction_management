@@ -84,3 +84,11 @@ test('UI stage progress matches the rule used by the Projects list', () => {
     assert.equal(progress.completedStages, 1);
     assert.equal(progress.totalStages, 4);
 });
+
+test('the city of the quotation is part of the site address', () => {
+    const source = quote('q1', 'customer-1');
+    source.project = { ...source.project, address: '', city: 'Visakhapatnam' };
+    assert.equal(buildProjectPrefillFromQuotation(source).siteAddress, 'Visakhapatnam');
+    source.project = { ...source.project, address: '12 MG Road' };
+    assert.equal(buildProjectPrefillFromQuotation(source).siteAddress, '12 MG Road, Visakhapatnam');
+});

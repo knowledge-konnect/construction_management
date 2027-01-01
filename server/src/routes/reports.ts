@@ -10,7 +10,7 @@ import {
 import { calculateProjectedMargin } from '../businessModels.js';
 import { companyOverheadByCategory } from '../companyOverhead.js';
 import { listCompanyExpenses } from '../companyExpenses.js';
-import { computeStageProgress } from '../projects/projectRules.js';
+import { computeStageProgress, lastActivityDate } from '../projects/projectRules.js';
 import { pendingSupplierBills, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from '../projects/expenseMath.js';
 import { isCancelledBooking, listFlatBillingsForCompany } from '../flatBilling.js';
 import { addDays, dashboardToday } from '../dashboardInsights.js';
@@ -88,7 +88,7 @@ export function registerReportRoutes(app: FastifyInstance) {
                 Promise.resolve(buildCompanyFinancialReport(source, null)),
                 fetchAllRowsForIds(projectIds, (ids, from, to) => supabaseAdmin
                     .from('project_stages')
-                    .select('id, project_id, name, sequence_number, status, planned_end_date, actual_end_date, completion_percentage', { count: 'exact' })
+                    .select('id, project_id, name, sequence_number, status, planned_end_date, actual_start_date, actual_end_date, completion_percentage', { count: 'exact' })
                     .in('project_id', ids)
                     .order('sequence_number', { ascending: true })
                     .order('id', { ascending: true })
@@ -140,6 +140,7 @@ export function registerReportRoutes(app: FastifyInstance) {
                     currentStageName: currentStage?.name ?? null,
                     progressPercent,
                     latestProgressDate,
+                    lastActivityDate: lastActivityDate(project, stages, latestProgressDate),
                 };
             });
 
@@ -179,7 +180,7 @@ export function registerReportRoutes(app: FastifyInstance) {
             const [stagesData, progressData, flatBillings, purchaseOrders] = await Promise.all([
                 fetchAllRowsForIds(projectIds, (ids, from, to) => supabaseAdmin
                     .from('project_stages')
-                    .select('id, project_id, name, sequence_number, status, completion_percentage, planned_end_date', { count: 'exact' })
+                    .select('id, project_id, name, sequence_number, status, completion_percentage, planned_end_date, actual_start_date, actual_end_date', { count: 'exact' })
                     .in('project_id', ids)
                     .order('sequence_number', { ascending: true })
                     .order('id', { ascending: true })
@@ -243,6 +244,7 @@ export function registerReportRoutes(app: FastifyInstance) {
                     currentStageName: currentStage?.name ?? null,
                     progressPercent,
                     latestProgressDate: latestProgressDateByProject.get(pid) ?? null,
+                    lastActivityDate: lastActivityDate(project, stages, latestProgressDateByProject.get(pid) ?? null),
                 };
             });
 

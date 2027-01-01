@@ -21,7 +21,7 @@ export function formatCompactINR(value: number | null | undefined): string {
     const trim = (n: number) => String(Number(n.toFixed(2)));
     if (abs >= 1e7) return `${sign}₹${trim(abs / 1e7)}Cr`;
     if (abs >= 1e5) return `${sign}₹${trim(abs / 1e5)}L`;
-    return `${sign}₹${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(abs)}`;
+    return `${sign}₹${new Intl.NumberFormat('en-IN', { minimumFractionDigits: Number.isInteger(Number(abs.toFixed(2))) ? 0 : 2, maximumFractionDigits: 2 }).format(abs)}`;
 }
 
 /* ----------------------------- money panel ----------------------------- */
@@ -156,11 +156,12 @@ export function isPastExpectedEnd(s: Pick<DashboardProjectSummary, 'expectedEndD
     return !Number.isNaN(end.getTime()) && end < today;
 }
 
-/** An in-progress project with no construction progress update in 30 days (or ever). */
-export function isStaleProgress(p: Pick<ProjectProgressSummary, 'status' | 'latestProgressDate'>, today: Date): boolean {
+/** An in-progress project where nothing happened on site for 30 days: no site update and no work stage started or finished. */
+export function isStaleProgress(p: Pick<ProjectProgressSummary, 'status' | 'latestProgressDate' | 'lastActivityDate'>, today: Date): boolean {
     if (p.status !== 'in_progress') return false;
-    if (!p.latestProgressDate) return true;
-    const last = new Date(p.latestProgressDate);
+    const lastDate = p.lastActivityDate ?? p.latestProgressDate;
+    if (!lastDate) return true;
+    const last = new Date(lastDate);
     const cutoff = new Date(today);
     cutoff.setDate(cutoff.getDate() - 30);
     return !Number.isNaN(last.getTime()) && last < cutoff;

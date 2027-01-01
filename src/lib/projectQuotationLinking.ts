@@ -52,7 +52,7 @@ export function buildProjectPrefillFromQuotation(quotation: Quotation): Quotatio
         sourceQuotationId: quotation.id,
         customerId: quotation.customerId ?? '',
         name: quotation.project.name ?? '',
-        siteAddress: quotation.project.address ?? '',
+        siteAddress: [quotation.project.address, quotation.project.city].map((part) => (part ?? '').trim()).filter(Boolean).join(', '),
         contractAmount: String(quotation.grandTotal ?? 0),
         projectTypeId: quotation.projectTypeId ?? '',
         projectTypeSnapshot: quotation.project.projectType ?? '',

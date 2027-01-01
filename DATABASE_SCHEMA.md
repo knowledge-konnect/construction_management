@@ -40,7 +40,7 @@ flowchart TD
 | `refresh_tokens` | Hashed refresh token, expiry, revocation, user agent/IP |
 | `password_resets` | Hashed reset token, expiry and usage timestamp |
 | `companies` | Tenant record: owner, name, contact/location, GST/PAN, branding |
-| `company_settings` | Quotation/booking/invoice prefixes, validity, terms, tax defaults, bank details, authorized person/signature, enabled business models |
+| `company_settings` | Quotation/booking/invoice prefixes, validity, terms, tax defaults, bank details, authorized person/signature, enabled business models, and what PDFs print (tagline, city, state, footer, show bank details; migration 0059) |
 | `company_users` | Company membership and `owner/admin/staff` role; active flag and unique `(company_id, user_id)` |
 | `profiles` | Supabase-template leftover, not created by any numbered migration; it exists in `server/builderdocs_final_schema.sql` and in the live database. Columns `id` (PK, FK to `auth.users` ON DELETE CASCADE), `full_name`, `phone`, `created_at`, `updated_at`. It is the only table with an RLS policy ("Users manage own profile": `auth.uid() = id`). No code in `server/src`, `src` or `tests` reads or writes it, since the app uses its own `users`/`user_profiles`. Treat it as unused; do not build on it |
 

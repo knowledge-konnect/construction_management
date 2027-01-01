@@ -43,6 +43,11 @@ describe('next step of a project', () => {
         assert.deepEqual(next({ status: 'planned' }, work).map((step) => step.kind), ['ask_payment', 'start_work']);
     });
 
+    test('starting work also offers the stages after the first waiting one', () => {
+        const step = next({}, [{ id: 'w0', name: 'Design', status: 'completed' }, ...work]).find((one) => one.kind === 'start_work');
+        assert.deepEqual(step, { kind: 'start_work', stageId: 'w1', stageName: 'Foundation', laterStages: [{ id: 'w2', name: 'Roof' }] });
+    });
+
     test('money that was asked for is collected before the next payment is asked for', () => {
         const [step] = next({}, work, [invoice({ payment_schedule_id: 's1', paid_amount: 100, outstanding_amount: 300, due_date: '2027-01-09' })]);
         assert.deepEqual(step, { kind: 'collect', stageName: 'Advance', amount: 300, dueDate: '2027-01-09', overdue: true });
