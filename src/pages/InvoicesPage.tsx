@@ -127,7 +127,7 @@ export default function InvoicesPage() {
     });
 
     const { customerOptions, customerMap, customerAlias, inactiveOptionIds } = useMemo(() => {
-        type Option = { id: string; name: string; email?: string; mobile?: string; address?: string; city?: string; state?: string; pincode?: string };
+        type Option = { id: string; name: string; email?: string; mobile?: string; address?: string; city?: string; state?: string; pincode?: string; gstin?: string };
         const toOption = (row: any): Option => ({
             id: row.id,
             name: row.name ?? 'Unknown customer',
@@ -137,6 +137,7 @@ export default function InvoicesPage() {
             city: row.city ?? '',
             state: row.state ?? '',
             pincode: row.pincode ?? '',
+            gstin: row.gstin ?? '',
         });
         const identityKey = (row: any, option: Option) => {
             const partyId = row.partyId ?? row.party_id ?? null;
@@ -393,17 +394,10 @@ export default function InvoicesPage() {
         setShowCreateInvoiceForm(false);
     };
 
-    const billToOf = (customer: any) => ({
-        name: customer?.name ?? 'Customer',
-        mobile: customer?.mobile,
-        address: [customer?.address, customer?.city, customer?.state].filter(Boolean).join(', '),
-        gstin: customer?.gstin,
-    });
-
     const downloadInvoicePdf = async (invoice: any) => {
         if (!company) return;
         try {
-            const { buildInvoicePdf } = await import('@/lib/billingPdf');
+            const { billToOf, buildInvoicePdf } = await import('@/lib/billingPdf');
             const project = projectMap.get(invoice.project_id ?? '') ?? invoice.project ?? null;
             const doc = await buildInvoicePdf(invoice, billToOf(customerMap.get(invoice.customer_id ?? '') ?? invoice.customer), project?.name ?? null, company.settings);
             doc.save(invoicePdfFilename(invoice.invoice_number ?? invoice.id, 'invoice'));
@@ -415,18 +409,9 @@ export default function InvoicesPage() {
     const downloadReceiptPdf = async (receipt: any) => {
         if (!company) return;
         try {
-            const { buildReceiptPdf } = await import('@/lib/billingPdf');
+            const { billToOf, buildReceiptPdf, receiptForPdf } = await import('@/lib/billingPdf');
             const project = projectMap.get(receipt.projectId ?? receipt.project_id ?? '') ?? receipt.project ?? null;
-            const doc = await buildReceiptPdf({
-                number: receipt.receiptNumber ?? 'Receipt',
-                date: receipt.receivedDate ?? receipt.received_date ?? '',
-                method: paymentMethodLabel(receipt.paymentMethod ?? receipt.payment_method),
-                reference: receipt.referenceNumber ?? receipt.reference_number ?? null,
-                amount: Number(receipt.amount ?? 0),
-                used: Number(receipt.allocatedAmount ?? receipt.allocated_amount ?? 0),
-                advance: Number(receipt.unallocatedAmount ?? receipt.unallocated_amount ?? 0),
-                voided: Boolean(receipt.voidedAt ?? receipt.voided_at),
-            }, billToOf(customerMap.get(receipt.customerId ?? receipt.customer_id ?? '') ?? receipt.customer), project?.name ?? null, company.settings);
+            const doc = await buildReceiptPdf(receiptForPdf(receipt), billToOf(customerMap.get(receipt.customerId ?? receipt.customer_id ?? '') ?? receipt.customer), project?.name ?? null, company.settings);
             doc.save(receiptPdfFilename(receipt.receiptNumber ?? receipt.id, 'receipt'));
         } catch {
             push('error', 'Could not make the PDF. Please try again.');

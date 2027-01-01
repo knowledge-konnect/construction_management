@@ -19,6 +19,8 @@ function absoluteSocialImages(siteUrl: string) {
 export default defineConfig(({ mode }) => ({
   plugins: [react(), absoluteSocialImages(loadEnv(mode, process.cwd(), 'VITE_').VITE_SITE_URL ?? '')],
   resolve: {
+    // The shared PDF code is in server/, which can have its own copy of these
+    dedupe: ['jspdf', 'jspdf-autotable', 'uuid'],
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },

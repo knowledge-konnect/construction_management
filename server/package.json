@@ -17,7 +17,10 @@
 		"dotenv": "^16.3.1",
 		"fastify": "^5.11.2",
 		"jsonwebtoken": "^9.0.0",
-		"tsx": "^3.12.7"
+		"jspdf": "^4.2.1",
+		"jspdf-autotable": "^5.0.9",
+		"tsx": "^3.12.7",
+		"uuid": "^14.0.3"
 	},
 	"devDependencies": {
 		"@types/bcrypt": "^5.0.2",

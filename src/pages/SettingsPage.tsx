@@ -709,7 +709,7 @@ export default function SettingsPage() {
                 onChange={(e) => update({ showBankOnPdf: e.target.checked })}
                 className="w-4 h-4 rounded border-[var(--border-strong)] text-[var(--primary)]"
               />
-              <span className="text-sm text-[var(--text-secondary)]">Show bank details on quotation PDFs</span>
+              <span className="text-sm text-[var(--text-secondary)]">Show bank details on PDFs</span>
             </label>
           </SectionCard>
         </div>

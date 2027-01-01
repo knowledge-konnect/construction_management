@@ -239,7 +239,19 @@ export async function updatePartyRow(id: string, payload: Partial<PartyPayload>)
         .single();
 
     if (error) throw uniqueViolationToConflict(error, 'contact') ?? error;
+    await updateLinkedCustomer(id, existing.company_id, existing, data);
     return data;
+}
+
+// Invoices, receipts and quotations print the finance customer record linked to a contact, so a detail that is changed
+// on the contact is changed there too. A detail that was not changed is left as it is.
+const SHARED_DETAILS = ['name', 'email', 'mobile', 'address', 'city', 'state', 'pincode', 'gstin'] as const;
+
+async function updateLinkedCustomer(partyId: string, companyId: string, before: Record<string, any>, after: Record<string, any>) {
+    const changed = Object.fromEntries(SHARED_DETAILS.filter((key) => (before[key] ?? null) !== (after[key] ?? null)).map((key) => [key, after[key] ?? null]));
+    if (Object.keys(changed).length === 0) return;
+    const { error } = await supabaseAdmin.from('customers').update(changed).eq('company_id', companyId).eq('party_id', partyId).eq('is_deleted', false);
+    if (error) throw uniqueViolationToConflict(error, 'customer') ?? error;
 }
 
 /**
