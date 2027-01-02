@@ -1,6 +1,7 @@
 // Invoice and payment receipt PDFs, with the same company header as the quotation.
 import { jsPDF } from 'jspdf';
 import { autoTable } from 'jspdf-autotable';
+import { gstStateName } from './constants.js';
 import type { CompanySettings } from './models.js';
 import { drawBank, drawLetterhead, resolveSettingsImages } from './pdf.js';
 import { loadPdfFonts, registerPdfFonts } from './pdfFonts.js';
@@ -123,7 +124,7 @@ export async function buildInvoicePdf(invoice: any, billTo: BillTo, projectName:
 
   y = drawCards(ctx, { ...billTo, gstin: invoice.customer_gstin_snapshot || billTo.gstin }, 'Bill to', 'Details', [
     { label: 'Project', value: projectName ?? '-' },
-    ...(gst && invoice.place_of_supply_state_code ? [{ label: 'Place of supply', value: String(invoice.place_of_supply_state_code) }] : []),
+    ...(gst && invoice.place_of_supply_state_code ? [{ label: 'Place of supply', value: gstStateName(String(invoice.place_of_supply_state_code)) }] : []),
     ...(gst ? [{ label: 'Reverse charge', value: invoice.reverse_charge ? 'Yes' : 'No' }] : []),
   ], y + 6) + 7;
 
@@ -162,9 +163,11 @@ export async function buildInvoicePdf(invoice: any, billTo: BillTo, projectName:
     ['Total', total, true],
     ...(paid > 0 ? [['Paid', paid], ['Left to pay', amountOf(invoice.outstanding_amount), true]] as Array<[string, number, boolean?]> : []),
   ], (doc as any).lastAutoTable.finalY + 3) + 7;
-  if (amountOf(invoice.discount_amount) > 0) {
+  // A percentage is saved without its amount, which is in the tax details
+  const discount = amountOf(invoice.discount_amount) || amountOf(invoice.tax_breakup?.discount_amount);
+  if (discount > 0) {
     setFont(doc, theme, 'normal', 8.5, theme.muted);
-    doc.text(`A discount of ${money(theme, amountOf(invoice.discount_amount))} is already taken off.`, MARGIN, y);
+    doc.text(`A discount of ${money(theme, discount)} is already taken off.`, MARGIN, y);
     y += 5;
   }
   y = drawWords(ctx, total, y);

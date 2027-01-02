@@ -196,6 +196,8 @@ Project statuses are `planned`, `in_progress`, `on_hold`, `completed`, and `canc
 - Tax treatments distinguish taxable, exempt, and other/non-GST handling.
 - For inter-state supply, GST tax is represented as IGST; for intra-state supply, tax is split between CGST and SGST.
 - Tax-inclusive and tax-exclusive line totals must remain internally consistent.
+- **GST invoices** need the company's GST number (400 without it). The server copies the number and its state onto the invoice and chooses CGST + SGST (place of supply in the company's state) or IGST (another state), unless the request says otherwise (`gstDetailsFor` in `server/src/invoices.ts`). Each line has its own GST rate and HSN/SAC. The website and the app send the lines; the server works out the amounts (`server/src/shared/invoiceMath.ts`).
+- "Ask for payment" makes a GST invoice when the quotation has tax and the company has a GST number. The stage amount stays the total: the tax is inside it.
 - Issued invoices are the only invoices eligible for receipt allocations.
 - Issuing a draft re-checks the customer, the project (it must still exist and not be deleted) and the customer/project match, so an older draft that breaks a current rule must be corrected before it can be issued (400).
 

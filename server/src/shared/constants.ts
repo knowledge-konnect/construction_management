@@ -295,3 +295,56 @@ export const Q_SANITARY_BRANDS = [
   'Parryware',
   'TOTO',
 ];
+
+// ─── GST ──────────────────────────────────────────────────────────────────────
+
+/** The first two digits of a GST number, by state. */
+export const GST_STATE_CODES: Record<string, string> = {
+  'Andhra Pradesh': '37',
+  'Arunachal Pradesh': '12',
+  'Assam': '18',
+  'Bihar': '10',
+  'Chhattisgarh': '22',
+  'Goa': '30',
+  'Gujarat': '24',
+  'Haryana': '06',
+  'Himachal Pradesh': '02',
+  'Jharkhand': '20',
+  'Karnataka': '29',
+  'Kerala': '32',
+  'Madhya Pradesh': '23',
+  'Maharashtra': '27',
+  'Manipur': '14',
+  'Meghalaya': '17',
+  'Mizoram': '15',
+  'Nagaland': '13',
+  'Odisha': '21',
+  'Punjab': '03',
+  'Rajasthan': '08',
+  'Sikkim': '11',
+  'Tamil Nadu': '33',
+  'Telangana': '36',
+  'Tripura': '16',
+  'Uttar Pradesh': '09',
+  'Uttarakhand': '05',
+  'West Bengal': '19',
+  'Andaman and Nicobar Islands': '35',
+  'Chandigarh': '04',
+  'Dadra and Nagar Haveli and Daman and Diu': '26',
+  'Delhi': '07',
+  'Jammu and Kashmir': '01',
+  'Ladakh': '38',
+  'Lakshadweep': '31',
+  'Puducherry': '34',
+};
+
+/** "Andhra Pradesh (37)", or the code alone when it is not a state. */
+export const gstStateName = (code: string) => {
+  const name = Object.keys(GST_STATE_CODES).find((state) => GST_STATE_CODES[state] === code);
+  return name ? `${name} (${code})` : code;
+};
+
+export const GST_RATES = [0, 1, 5, 18, 40];
+
+/** The service code of construction work. */
+export const CONSTRUCTION_SAC = '9954';
