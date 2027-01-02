@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { supabaseAdmin } from '../server/src/auth.ts';
 import { companyPrintSettings } from '../server/src/company.ts';
-import { invoicePdf, quotationPdf, receiptPdf } from '../server/src/pdfs.ts';
+import { flatBookingPdf, invoicePdf, quotationPdf, receiptPdf } from '../server/src/pdfs.ts';
 import { companySettingsOf } from '../server/src/shared/companySettings.ts';
 
 const original = (supabaseAdmin as any).from;
@@ -25,6 +25,15 @@ test('the server makes the quotation, invoice and receipt PDF', async () => {
     isPdf(await invoicePdf({ customer_id: 'k1', project_id: 'p1', invoice_number: 'I1', invoice_date: '2027-01-01', status: 'Issued', grand_total: 118, items: [] }, 'c1'));
     isPdf(await receiptPdf({ customerId: 'k1', projectId: null, receiptNumber: 'R1', receivedDate: '2027-01-01', paymentMethod: 'upi', amount: 100 }, 'c1'));
     assert.ok(filters.includes('customers.company_id=c1') && filters.includes('projects.company_id=c1'));
+});
+
+test('the server makes the flat booking PDF', async () => {
+    serve({ companies: company });
+    isPdf(await flatBookingPdf({
+        id: 'b1', document_number: 'RCP-1', quotation_date: '2027-01-02', builtup_area: 1000, customers: { name: 'Ramesh', mobile: '9848012345' },
+        booking_receipt_details: [{ booking_id: 'BR-001', flat_no: '101', floor: '1st Floor', rate_per_sqft: 5000, booking_status: 'Confirmed' }],
+        payment_schedules: [{ id: 'p', stage_name: 'Booking Advance', amount: 100000, display_order: 0 }], document_terms: [{ description: 'Note', display_order: 0 }],
+    }, 'c1'));
 });
 
 test('a logo address outside our storage is never opened by the server', async () => {

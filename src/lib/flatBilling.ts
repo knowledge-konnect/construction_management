@@ -1,52 +1,10 @@
 // Flat Billing / Booking Receipt domain model and storage.
 
+import type { FlatBilling } from '../../server/src/shared/flatBooking';
 import type { CompanySettings } from './models';
 import type { StorageScope } from './storage';
 
-export interface FlatPaymentRow {
-  id: string;
-  stage: string;
-  amount: number;
-  dueDate: string;
-  status: string;
-}
-
-export interface FlatBilling {
-  id: string;
-  receiptNumber: string;
-  bookingId: string;
-  date: string;
-  projectId?: string;
-  projectUnitId?: string;
-  projectName?: string;
-  bookingStatus?: 'Draft' | 'Confirmed' | 'Cancelled' | 'Completed';
-
-  // Buyer
-  buyerName: string;
-  buyerAddress: string;
-  buyerPhone: string;
-  buyerPanAadhar: string;
-
-  // Flat details
-  flatNo: string;
-  floor: string;
-  blockTower: string;
-  areaSqft: string;
-  ratePerSqft: string;
-  agreementValue: string;
-  balanceDue: string;
-  paymentMode: string;
-  dueDate: string;
-
-  // Payment schedule
-  payments: FlatPaymentRow[];
-
-  // Terms
-  terms: string[];
-
-  createdAt: string;
-  updatedAt: string;
-}
+export * from '../../server/src/shared/flatBooking';
 
 function safeParse<T>(key: string, fallback: T): T {
   try {
@@ -154,12 +112,6 @@ export function defaultFlatBilling(): Omit<FlatBilling, 'id' | 'receiptNumber' |
       'Booking amount received for the selected flat. Balance payment will be tracked as per the agreed schedule.',
     ],
   };
-}
-
-export function calcFlatTotal(b: Pick<FlatBilling, 'areaSqft' | 'ratePerSqft'>): number {
-  const area = parseFloat(b.areaSqft) || 0;
-  const rate = parseFloat(b.ratePerSqft) || 0;
-  return Math.round(area * rate * 100) / 100;
 }
 
 export function generateFlatBillingPDF(billing: FlatBilling, settings: CompanySettings): void {

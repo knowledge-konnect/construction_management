@@ -273,6 +273,27 @@ async function ensureBuyerHasNoOtherBookingOnUnit(documentId: string, customerId
     }
 }
 
+/** A flat has one confirmed buyer. Checked before anything is written, so a refused save leaves no half-made booking. */
+export async function ensureUnitHasNoOtherActiveBooking(documentId: string, unitId: string | null): Promise<void> {
+    if (!unitId) return;
+    const { data, error } = await supabaseAdmin
+        .from('booking_receipt_details')
+        .select('document_id, documents!document_id(is_deleted)')
+        .eq('project_unit_id', unitId)
+        .neq('document_id', documentId)
+        .in('booking_status', ['Confirmed', 'Completed']);
+    if (error) throw error;
+    const taken = (data ?? []).some((row: any) => {
+        const document = Array.isArray(row.documents) ? row.documents[0] : row.documents;
+        return document?.is_deleted !== true;
+    });
+    if (taken) {
+        const err: any = new Error('This flat is already booked by another buyer. Cancel that booking first, or choose another flat.');
+        err.statusCode = 409;
+        throw err;
+    }
+}
+
 function filledText(value: unknown): string | null {
     const text = typeof value === 'string' ? value.trim() : '';
     return text || null;
@@ -401,6 +422,7 @@ export async function saveFlatBillingToDatabase(billing: FlatBillingPayload, com
         await ensurePropertyDevelopmentBookingEligibility(billing.projectId, companyId, existingDoc?.project_id ?? null);
     }
     await ensureBookingInventoryConsistency(billing, companyId);
+    if (nextIsActive) await ensureUnitHasNoOtherActiveBooking(billing.id, billing.projectUnitId?.trim() || null);
 
     // Each booking is linked to its own buyer, so one apartment project can have many buyers.
     const customerId = await resolveBookingCustomer(companyId, existingDoc?.customer_id ?? null, billing);
