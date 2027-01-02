@@ -199,7 +199,7 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
             // Single join: contributions → investors → project name, all scoped to this company
             const { data, error } = await supabaseAdmin
                 .from('project_investor_contributions')
-                .select('id, project_investor_id, project_id, amount, contribution_date, reference_number, notes, created_at, project_investors(id, name, project_id, projects(id, name))')
+                .select('id, project_investor_id, project_id, amount, contribution_date, reference_number, notes, created_at, project_investors(id, name, email, party_id, project_id, projects(id, name))')
                 .eq('company_id', membership.companyId)
                 .is('voided_at', null)
                 .order('contribution_date', { ascending: false });
@@ -211,6 +211,8 @@ export function registerInvestorsRoutes(app: FastifyInstance) {
                 projectId: row.project_investors?.project_id ?? row.project_id ?? null,
                 projectName: row.project_investors?.projects?.name ?? null,
                 investorName: row.project_investors?.name ?? 'Investor',
+                partyId: row.project_investors?.party_id ?? null,
+                investorEmail: row.project_investors?.email ?? null,
                 amount: Number(row.amount ?? 0),
                 contributionDate: row.contribution_date ?? null,
                 referenceNumber: row.reference_number ?? null,

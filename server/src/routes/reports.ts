@@ -8,6 +8,7 @@ import {
 import { calculateProjectedMargin } from '../businessModels.js';
 import { companyOverheadByCategory } from '../companyOverhead.js';
 import { listCompanyExpenses } from '../companyExpenses.js';
+import { publicInvitationRow } from '../projects/investorInvitations.js';
 import { computeStageProgress, lastActivityDate } from '../projects/projectRules.js';
 import { pendingSupplierBills, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from '../projects/expenseMath.js';
 import { isCancelledBooking, listFlatBillingsForCompany } from '../flatBilling.js';
@@ -563,7 +564,7 @@ export function registerReportRoutes(app: FastifyInstance) {
             const investorSummaries = investors.map((investor: any) => {
                 const contributions = contribByInvestor.get(investor.id) ?? [];
                 const totalContributed = contributions.reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
-                return { investor, contributions, totalContributed };
+                return { investor: publicInvitationRow(investor), contributions, totalContributed };
             });
 
             return reply.send({ investors: investorSummaries });

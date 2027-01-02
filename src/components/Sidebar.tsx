@@ -45,8 +45,17 @@ type NavGroup = { title: string; items: NavItem[] };
 
 // Adjust to the role values your backend really returns.
 const ADMIN_ROLES = ['owner', 'admin'];
+// Customers and investors with portal access. They see only the items that name them, never the company's pages.
+const PORTAL_ROLES = ['client', 'investor'];
 
 const navGroups: NavGroup[] = [
+    {
+        title: 'Project',
+        items: [
+            { to: '/client-dashboard', label: 'My project', icon: FolderKanban, roles: ['client'] },
+            { to: '/investor-dashboard', label: 'My project', icon: FolderKanban, roles: ['investor'] },
+        ],
+    },
     {
         title: 'Overview',
         items: [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ADMIN_ROLES }],
@@ -166,7 +175,7 @@ export default function Sidebar({
     const [moreBelow, setMoreBelow] = useState(false);
 
     const isAllowed = useCallback(
-        (item: NavItem) => !item.roles || (role ? item.roles.includes(role.toLowerCase()) : false),
+        (item: NavItem) => (item.roles ? item.roles.includes(role?.toLowerCase() ?? '') : !PORTAL_ROLES.includes(role?.toLowerCase() ?? '')),
         [role],
     );
 

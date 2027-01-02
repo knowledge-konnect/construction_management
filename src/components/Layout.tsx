@@ -231,6 +231,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const memberRole = company?.callerRole ?? undefined;
   const userRoleLabel = roleLabels[(memberRole ?? user?.role ?? '').toLowerCase()] ?? 'Member';
   const roleBadgeClass = roleBadgeClasses[(memberRole ?? user?.role ?? '').toLowerCase()] ?? 'badge-neutral';
+  // Customers and investors are not members, so the menu uses their account role.
+  const menuRole = memberRole ?? (user?.role === 'client' || user?.role === 'investor' ? user.role : undefined);
   const canManageCompany = memberRole === 'owner' || memberRole === 'admin';
   const initials = getInitials(user?.userName);
   const avatarColor = getAvatarColor(user?.id ?? user?.userName);
@@ -246,7 +248,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           isDrawer={false}
           companyName={companyName}
           companyLogo={companyLogo}
-          role={memberRole}
+          role={menuRole}
           onToggleCollapse={() => setDesktopCollapsed((value) => !value)}
           onClose={() => { }}
           onLogout={handleLogout}
@@ -270,7 +272,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               isDrawer
               companyName={companyName}
               companyLogo={companyLogo}
-              role={memberRole}
+              role={menuRole}
               onToggleCollapse={() => { }}
               onClose={() => setMobileOpen(false)}
               onLogout={handleLogout}
