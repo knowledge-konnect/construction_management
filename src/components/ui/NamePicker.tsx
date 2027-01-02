@@ -139,6 +139,7 @@ export default function NamePicker({ kind, options, value, onChange, onAdded, pl
                 <p className="text-sm font-semibold text-[var(--text)]">{adding.id ? `Mobile number of ${adding.name}` : `New ${kind}`}</p>
                 {saved ? (
                     <>
+                        <input tabIndex={-1} aria-hidden="true" className="sr-only" value="" onChange={() => undefined} ref={(input) => input?.setCustomValidity('Choose one of these first.')} />
                         <p className="text-sm text-[var(--text)]">
                             {saved.by === 'name' ? `${saved.person.name} is saved already${saved.person.mobile ? `, ${saved.person.mobile}` : ''}.` : `This mobile number is saved for ${saved.person.name}.`}
                         </p>
