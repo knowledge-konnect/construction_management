@@ -82,9 +82,9 @@ BEGIN
   v_ok := false;
   BEGIN
     PERFORM public.save_quotation(c1, payload, 1);       -- stale (current is 3)
-  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS v_code = RETURNED_SQLSTATE; v_ok := (v_code = '40001'); END;
+  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS v_code = RETURNED_SQLSTATE; v_ok := (v_code = 'P0412'); END;
   IF NOT v_ok THEN RAISE EXCEPTION 'stale version not rejected'; END IF;
-  RAISE NOTICE 'PASS 5  stale version rejected (40001)';
+  RAISE NOTICE 'PASS 5  stale version rejected (P0412)';
 
   -- 6. atomic: a failing save changes NOTHING (bad item -> CHECK violation)
   SELECT count(*) INTO n FROM public.document_items i JOIN public.document_sections s ON s.id = i.section_id WHERE s.document_id = q1;

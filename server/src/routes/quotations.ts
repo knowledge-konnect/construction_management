@@ -44,7 +44,7 @@ async function saveQuotationToDatabase(input: any, companyId: string, expectedVe
     const isManager = COMPANY_MANAGEMENT_ROLES.includes(role);
     const { data: existingDoc, error: existingDocError } = await supabaseAdmin
         .from('documents')
-        .select('id, company_id, document_number, customer_id, party_id, is_deleted, status')
+        .select('id, company_id, document_number, customer_id, party_id, is_deleted, status, version')
         .eq('id', quotation.id)
         .maybeSingle();
 
@@ -60,6 +60,11 @@ async function saveQuotationToDatabase(input: any, companyId: string, expectedVe
         const err: any = new Error('This quotation has been deleted and can no longer be modified.');
         err.statusCode = 409;
         throw err;
+    }
+
+    // Checked here too, before a customer is changed. save_quotation checks it again with the row locked.
+    if (existingDoc && expectedVersion != null && Number(existingDoc.version) !== Number(expectedVersion)) {
+        throw ruleError(409, 'This quotation was changed elsewhere. Reload it before saving.', 'VERSION_CONFLICT');
     }
 
     const isNewQuotation = !existingDoc;

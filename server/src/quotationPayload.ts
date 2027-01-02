@@ -118,7 +118,8 @@ export function toSaveError(error: { code?: string; message?: string; details?: 
     switch (error.code) {
         case '42501': err.statusCode = 403; break;                       // another company's document
         case 'P0403': err.statusCode = 403; err.code = 'QUOTATION_LIMIT_REACHED'; break;
-        case '40001': err.statusCode = 409; err.code = 'VERSION_CONFLICT'; break;
+        case '40001':                                                     // before migration 0061
+        case 'P0412': err.statusCode = 409; err.code = 'VERSION_CONFLICT'; break;
         case '23505':
             if (/document_number/.test(`${error.message ?? ''} ${error.details ?? ''}`)) {
                 err.statusCode = 409;
