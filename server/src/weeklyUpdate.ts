@@ -55,18 +55,17 @@ export function websiteUrl(): string | null {
 }
 
 export async function getWeeklyUpdate(projectId: string, companyId: string) {
-    const { data: project, error } = await supabaseAdmin.from('projects').select('id, name, customers(name, mobile), companies(name)').eq('id', projectId).eq('company_id', companyId).is('deleted_at', null).maybeSingle();
-    if (error) throw error;
-    if (!project) throw projectError('Project not found.', 404);
-    const customer = [(project as any).customers].flat()[0] ?? null;
-
-    const [plan, stages, photos, access] = await Promise.all([
+    const [{ data: project, error }, plan, stages, photos, access] = await Promise.all([
+        supabaseAdmin.from('projects').select('id, name, customers(name, mobile), companies(name)').eq('id', projectId).eq('company_id', companyId).is('deleted_at', null).maybeSingle(),
         getPaymentPlan(projectId, companyId),
         listProjectStagesForProject(projectId, companyId),
         listSiteUpdates(companyId, { projectId }),
         supabaseAdmin.from('project_client_access').select('id').eq('project_id', projectId).eq('invitation_status', 'accepted').limit(1),
     ]);
+    if (error) throw error;
+    if (!project) throw projectError('Project not found.', 404);
     if (access.error) throw access.error;
+    const customer = [(project as any).customers].flat()[0] ?? null;
     const today = dashboardToday();
     const since = daysBefore(today, DAYS);
     const canOpen = (access.data ?? []).length > 0;

@@ -110,17 +110,16 @@ export function findNextSteps(project: Row, workStages: Row[], plan: PlanStage[]
 }
 
 async function loadPlan(projectId: string, companyId: string) {
-    const { data: project, error } = await supabaseAdmin.from('projects').select('*').eq('id', projectId).eq('company_id', companyId).is('deleted_at', null).maybeSingle();
-    if (error) throw error;
-    if (!project) throw projectError('Project not found.', 404);
-
-    let quotation: Row | null = null;
-    if (project.source_document_id) {
+    const loadProject = async () => {
+        const { data: project, error } = await supabaseAdmin.from('projects').select('*').eq('id', projectId).eq('company_id', companyId).is('deleted_at', null).maybeSingle();
+        if (error) throw error;
+        if (!project) throw projectError('Project not found.', 404);
+        if (!project.source_document_id) return { project, quotation: null as Row | null };
         const { data, error: quotationError } = await supabaseAdmin.from('documents').select('*, payment_schedules(*)').eq('id', project.source_document_id).eq('company_id', companyId).maybeSingle();
         if (quotationError) throw quotationError;
-        quotation = data;
-    }
-    const [invoices, extraWorks] = await Promise.all([listInvoicesForCompany(companyId, projectId), listExtraWorks(projectId, companyId)]);
+        return { project, quotation: data as Row | null };
+    };
+    const [{ project, quotation }, invoices, extraWorks] = await Promise.all([loadProject(), listInvoicesForCompany(companyId, projectId), listExtraWorks(projectId, companyId)]);
     return { project, quotation, invoices, plan: buildPlan(quotation, invoices, extraWorks) };
 }
 

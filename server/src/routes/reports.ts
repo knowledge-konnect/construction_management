@@ -50,6 +50,23 @@ function logDuration(app: FastifyInstance, operation: string, startedAt: number)
     app.log.info({ operation, durationMs: Date.now() - startedAt }, 'performance');
 }
 
+/** The work stages and site updates of every project of the company, without waiting for the list of projects first. */
+async function loadStagesAndProgress(companyId: string) {
+    const readAll = (table: string, columns: string, order: string, ascending: boolean) =>
+        fetchAllRows((from, to) => supabaseAdmin
+            .from(table)
+            .select(`${columns}, projects!project_id!inner(company_id)`, { count: 'exact' })
+            .eq('projects.company_id', companyId)
+            .order(order, { ascending })
+            .order('id', { ascending: true })
+            .range(from, to));
+    const [stagesData, progressData] = await Promise.all([
+        readAll('project_stages', 'id, project_id, name, sequence_number, status, planned_end_date, actual_start_date, actual_end_date, completion_percentage', 'sequence_number', true),
+        readAll('project_progress_updates', 'id, project_id, stage_id, progress_percentage, update_date, created_at', 'update_date', false),
+    ]);
+    return { stagesData, progressData };
+}
+
 export function registerReportRoutes(app: FastifyInstance) {
     app.get('/api/reports/dashboard', async (request, reply) => {
         const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
@@ -72,33 +89,13 @@ export function registerReportRoutes(app: FastifyInstance) {
         if (!membership) return;
 
         try {
-            // Load the shared financial source once — shared by the financial report,
-            // the pending supplier payments calculation, and the yearly series if needed.
-            const source = await loadCompanyFinancialSource(membership.companyId);
+            // The financial source, stages and progress do not depend on each other, so they load together.
+            const [source, { stagesData, progressData }] = await Promise.all([loadCompanyFinancialSource(membership.companyId), loadStagesAndProgress(membership.companyId)]);
+            const report = buildCompanyFinancialReport(source, null);
 
             const scopedProjectRows = (source.projects ?? [])
                 .filter((row: any) => !row?.deleted_at && row?.is_deleted !== true)
                 .filter((row: any) => Boolean(row?.id));
-            const projectIds = scopedProjectRows.map((row: any) => String(row.id));
-
-            // Fetch stages and progress in parallel alongside the financial report build
-            const [report, stagesData, progressData] = await Promise.all([
-                Promise.resolve(buildCompanyFinancialReport(source, null)),
-                fetchAllRowsForIds(projectIds, (ids, from, to) => supabaseAdmin
-                    .from('project_stages')
-                    .select('id, project_id, name, sequence_number, status, planned_end_date, actual_start_date, actual_end_date, completion_percentage', { count: 'exact' })
-                    .in('project_id', ids)
-                    .order('sequence_number', { ascending: true })
-                    .order('id', { ascending: true })
-                    .range(from, to)),
-                fetchAllRowsForIds(projectIds, (ids, from, to) => supabaseAdmin
-                    .from('project_progress_updates')
-                    .select('id, project_id, stage_id, progress_percentage, update_date, created_at', { count: 'exact' })
-                    .in('project_id', ids)
-                    .order('update_date', { ascending: false })
-                    .order('id', { ascending: true })
-                    .range(from, to)),
-            ]);
 
             // Per-project: current stage, latest progress, expected end date
             const stagesByProject = new Map<string, any[]>();
@@ -165,31 +162,11 @@ export function registerReportRoutes(app: FastifyInstance) {
         const { projectId } = request.query as { projectId?: string };
 
         try {
-            // Single load of all financial source data — reused by every sub-computation below.
-            const source = await loadCompanyFinancialSource(membership.companyId);
-
-            const scopedProjectRows = (source.projects ?? [])
-                .filter((row: any) => !row?.deleted_at && row?.is_deleted !== true)
-                .filter((row: any) => Boolean(row?.id));
-            const projectIds = scopedProjectRows.map((row: any) => String(row.id));
-
-            // Stages and progress fetched in parallel with report/monthly build (synchronous from source)
+            // Nothing here depends on another read, so everything loads together.
             const asOf = dashboardToday();
-            const [stagesData, progressData, flatBillings, purchaseOrders] = await Promise.all([
-                fetchAllRowsForIds(projectIds, (ids, from, to) => supabaseAdmin
-                    .from('project_stages')
-                    .select('id, project_id, name, sequence_number, status, completion_percentage, planned_end_date, actual_start_date, actual_end_date', { count: 'exact' })
-                    .in('project_id', ids)
-                    .order('sequence_number', { ascending: true })
-                    .order('id', { ascending: true })
-                    .range(from, to)),
-                fetchAllRowsForIds(projectIds, (ids, from, to) => supabaseAdmin
-                    .from('project_progress_updates')
-                    .select('id, project_id, progress_percentage, update_date, created_at', { count: 'exact' })
-                    .in('project_id', ids)
-                    .order('update_date', { ascending: false })
-                    .order('id', { ascending: true })
-                    .range(from, to)),
+            const [source, { stagesData: allStages, progressData }, flatBillings, purchaseOrders] = await Promise.all([
+                loadCompanyFinancialSource(membership.companyId),
+                loadStagesAndProgress(membership.companyId),
                 listFlatBillingsForCompany(membership.companyId, projectId ?? null),
                 // Approved purchase orders due for delivery in the next 14 days: only what "Coming up" needs.
                 fetchAllRows((from, to) => {
@@ -204,6 +181,12 @@ export function registerReportRoutes(app: FastifyInstance) {
                     return query.order('id', { ascending: true }).range(from, to);
                 }),
             ]);
+
+            const scopedProjectRows = (source.projects ?? [])
+                .filter((row: any) => !row?.deleted_at && row?.is_deleted !== true)
+                .filter((row: any) => Boolean(row?.id));
+            const projectIds = new Set(scopedProjectRows.map((row: any) => String(row.id)));
+            const stagesData = allStages.filter((row: any) => projectIds.has(String(row.project_id)));
 
             // Build financial report and monthly series from the same source — no extra DB calls
             const report = buildCompanyFinancialReport(source, projectId ?? null, asOf);
@@ -596,6 +579,15 @@ export function registerReportRoutes(app: FastifyInstance) {
 
         const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         let project: any;
+        const loadLists = (companyId: string) => Promise.all([
+            listProjectExpensesForCompany(companyId, projectId),
+            listProjectReceiptsForProject(projectId, companyId),
+            listProjectInvestorsForProject(projectId, companyId),
+            membership ? listFlatBillingsForCompany(companyId, projectId) : Promise.resolve([]),
+        ]);
+        // For the company's own people the lists start together with the project. Each list is limited to their company.
+        const startedLists = membership ? loadLists(membership.companyId) : null;
+        startedLists?.catch(() => undefined); // a failure is answered below
 
         if (membership) {
             project = await getProjectRowById(projectId);
@@ -612,28 +604,33 @@ export function registerReportRoutes(app: FastifyInstance) {
         }
 
         try {
-            const [expenses, receipts, investors, flatBillings] = await Promise.all([
-                listProjectExpensesForCompany(project.company_id, projectId),
-                listProjectReceiptsForProject(projectId, project.company_id),
-                listProjectInvestorsForProject(projectId, project.company_id),
-                membership ? listFlatBillingsForCompany(membership.companyId, projectId) : Promise.resolve([]),
-            ]);
+            const [expenses, receipts, investors, flatBillings] = await (startedLists ?? loadLists(project.company_id));
 
             const contractValue = Number(project.contract_amount ?? 0);
             const projectBudget = Number(project.budget_amount ?? 0);
             const activeExpenses = expenses.filter((row: any) => row.status !== 'void');
             const expenseIds = activeExpenses.map((row: any) => String(row.id)).filter(Boolean);
 
-            let expensePayments: any[] = [];
-            if (expenseIds.length > 0) {
-                expensePayments = await fetchAllRowsForIds(expenseIds, (ids, from, to) => supabaseAdmin
+            const investorIds = investors.map((inv: any) => String(inv.id)).filter(Boolean);
+            const [expensePayments, receivables, contributions] = await Promise.all([
+                fetchAllRowsForIds(expenseIds, (ids, from, to) => supabaseAdmin
                     .from('project_expense_payments')
                     .select('id, project_expense_id, amount, payment_date, voided_at', { count: 'exact' })
                     .in('project_expense_id', ids)
                     .eq('company_id', project.company_id)
                     .order('id', { ascending: true })
-                    .range(from, to));
-            }
+                    .range(from, to)),
+                loadProjectReceivables(project.company_id, projectId, receipts),
+                fetchAllRowsForIds(investorIds, (ids, from, to) => supabaseAdmin
+                    .from('project_investor_contributions')
+                    .select('id, project_investor_id, amount', { count: 'exact' })
+                    .in('project_investor_id', ids)
+                    .eq('company_id', project.company_id)
+                    .is('voided_at', null)
+                    .order('id', { ascending: true })
+                    .range(from, to)),
+            ]);
+            const investorContributions = contributions.reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
             // One shared calculation for paid, outstanding and cash out (see projects/expenseMath.ts).
             const expenseSummary = summarizeProjectExpenses(expenses, expensePayments);
             const actualCost = expenseSummary.actualCost;
@@ -665,21 +662,6 @@ export function registerReportRoutes(app: FastifyInstance) {
             }
 
             const customerCollections = projectReceiptCollections + bookingReceiptCollections;
-            const receivables = await loadProjectReceivables(project.company_id, projectId, receipts);
-
-            const investorIds = investors.map((inv: any) => String(inv.id)).filter(Boolean);
-            let investorContributions = 0;
-            if (investorIds.length > 0) {
-                const allContribs = await fetchAllRowsForIds(investorIds, (ids, from, to) => supabaseAdmin
-                    .from('project_investor_contributions')
-                    .select('id, project_investor_id, amount', { count: 'exact' })
-                    .in('project_investor_id', ids)
-                    .eq('company_id', project.company_id)
-                    .is('voided_at', null)
-                    .order('id', { ascending: true })
-                    .range(from, to));
-                investorContributions = allContribs.reduce((sum: number, row: any) => sum + Number(row.amount ?? 0), 0);
-            }
 
             const expectedProjectMargin = calculateProjectedMargin({
                 businessModel: (project as any)?.business_model,

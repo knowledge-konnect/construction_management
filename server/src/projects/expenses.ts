@@ -50,18 +50,8 @@ export async function listProjectExpensesForCompany(companyId: string, projectId
         return rows.map(withExpenseProject);
     }
 
-    if (projectId) {
-        const { data, error } = await supabaseAdmin
-            .from('projects')
-            .select('id')
-            .eq('id', projectId)
-            .eq('company_id', companyId)
-            .maybeSingle();
-
-        if (error) throw error;
-        if (!data) return [];
-        projectIds = [data.id];
-    }
+    // Every read below is limited to the company's own expenses, so the project needs no check of its own first.
+    if (projectId) projectIds = [projectId];
 
     if (!paging) {
         const rows = await fetchAllRows((from, to) => supabaseAdmin

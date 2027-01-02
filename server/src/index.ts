@@ -78,6 +78,7 @@ await app.register(cors, {
         callback(null, isLocalDevelopmentOrigin);
     },
     credentials: true,
+    maxAge: 7200, // the browser asks for permission once in two hours, not before almost every call
 });
 
 await app.register(helmet, {
