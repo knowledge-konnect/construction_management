@@ -12,7 +12,7 @@ export function registerAccessRoutes(app: FastifyInstance) {
             if (!projectId) return reply.status(400).send({ error: 'Project is required.' });
 
             try {
-                const attachments = await listProjectAttachmentsForProject(projectId, membership.companyId);
+                const attachments = await listProjectAttachmentsForProject(projectId, membership.companyId, false, membership.role !== 'staff');
                 return reply.send({ attachments });
             } catch (err: any) {
                 app.log.error(err, 'Failed to list project attachments');

@@ -3,7 +3,8 @@ import { documentUrls, removeDocument, storeDocument } from '../projectDocuments
 import { isHttpUrl } from '../validation.js';
 import { normalizeProjectAttachmentVisibility } from './normalizers.js';
 
-export async function listProjectAttachmentsForProject(projectId: string, companyId: string, externalOnly = false) {
+/** withBills is false for staff: the photo of a bill shows its amount. */
+export async function listProjectAttachmentsForProject(projectId: string, companyId: string, externalOnly = false, withBills = true) {
     const { data: project, error: projectError } = await supabaseAdmin
         .from('projects')
         .select('id')
@@ -23,6 +24,7 @@ export async function listProjectAttachmentsForProject(projectId: string, compan
     if (externalOnly) {
         query = query.eq('visibility_status', 'published');
     }
+    if (!withBills) query = query.is('expense_id', null);
 
     const { data, error } = await query.order('created_at', { ascending: false });
 

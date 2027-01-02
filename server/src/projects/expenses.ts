@@ -241,6 +241,28 @@ export async function createProjectExpenseForProject(projectId: string, companyI
     });
     return (await getProjectExpenseRowById(after.id as string)) ?? after;
 }
+/**
+ * The photos of a bill go with it to its new project. The database keeps a photo in the project of its expense, so they
+ * are let go first and tied again after the change. When the change is refused, they are tied to the old project again.
+ */
+async function moveWithBillPhotos(expenseId: string, from: string, to: string, change: () => Promise<unknown>) {
+    const { data, error } = await supabaseAdmin.from('project_attachments').select('id').eq('expense_id', expenseId);
+    if (error) throw error;
+    const ids = (data ?? []).map((row: any) => String(row.id));
+    if (ids.length === 0) return void (await change());
+    const tie = async (values: Record<string, unknown>) => {
+        const { error: tieError } = await supabaseAdmin.from('project_attachments').update(values).in('id', ids);
+        if (tieError) throw tieError;
+    };
+    await tie({ expense_id: null });
+    try {
+        await change();
+    } catch (err) {
+        await tie({ project_id: from, expense_id: expenseId });
+        throw err;
+    }
+    await tie({ project_id: to, expense_id: expenseId });
+}
 export async function updateProjectExpenseRow(id: string, companyId: string, payload: any, actorId?: string | null) {
     const existing = await getProjectExpenseRowById(id);
     if (!existing) {
@@ -351,7 +373,7 @@ export async function updateProjectExpenseRow(id: string, companyId: string, pay
 
     // Edits need no reason (a reason sent with one is kept in the audit row). The status of a supplier bill
     // is recomputed inside the same database call when its amount changes.
-    await applyExpenseChange({
+    const change = () => applyExpenseChange({
         companyId,
         actorId,
         entity: 'project_expense',
@@ -360,6 +382,8 @@ export async function updateProjectExpenseRow(id: string, companyId: string, pay
         values: updates,
         reason: readReason(payload.reason),
     });
+    if (updates.project_id && updates.project_id !== existing.project_id) await moveWithBillPhotos(id, existing.project_id, String(updates.project_id), change);
+    else await change();
     return (await getProjectExpenseRowById(id)) ?? existing;
 }
 export async function voidProjectExpenseRow(id: string, companyId: string, actor?: VoidActor) {

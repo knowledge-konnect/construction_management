@@ -84,6 +84,8 @@ Project statuses are `planned`, `in_progress`, `on_hold`, `completed`, and `canc
 - Progress visibility is `draft` or `published`.
 - External/project-scoped access is project-based; route fallback checks authorized project IDs.
 - Project attachments may link to progress updates or expenses and have `internal`/`published` visibility.
+- The photo of a bill is an attachment with `expense_id`. It shows on its expense on both platforms, never in the project's documents (where it could be shown to the customer), and staff do not get it from the API. It moves with its expense to another project.
+- Saving a bill with the number of another bill of the same supplier that is not cancelled gives a warning on both platforms, in any project. It does not block: the user can save it. Case, spaces and signs in the number do not count.
 
 ## 6. Project units and booking receipts
 

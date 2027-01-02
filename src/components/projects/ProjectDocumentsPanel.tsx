@@ -3,6 +3,7 @@ import { AppButton, EmptyState, Modal, PremiumCard, StatusPill } from '@/compone
 import { Field, TextInput } from '@/components/ui/Form';
 import RowMenu from '@/components/ui/RowMenu';
 import { useToast } from '@/context/ToastContext';
+import { readBase64 } from '@/lib/readFile';
 import { safeHttpUrl } from '@/lib/safeUrl';
 import { formatDate } from '@/lib/utils';
 import type { ProjectRecord } from '@/services/project.service';
@@ -12,12 +13,6 @@ import { useCallback, useEffect, useState } from 'react';
 
 const MAX_MB = 7;
 const ACCEPT = '.pdf,.jpg,.jpeg,.png,.docx,.xlsx';
-const readBase64 = (file: File) => new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-});
 
 /** The papers of a project. Each one is for the team only, or shown to the customer too. */
 export default function ProjectDocumentsPanel({ project, canManage }: { project: ProjectRecord; canManage: boolean }) {
@@ -34,7 +29,8 @@ export default function ProjectDocumentsPanel({ project, canManage }: { project:
     const [deleteId, setDeleteId] = useState<string | null>(null);
 
     const load = useCallback(async () => {
-        setItems(await listProjectAttachments(project.id));
+        // A bill's photo is on its expense. It shows an amount, so it is not here, where it could be shown to the customer.
+        setItems((await listProjectAttachments(project.id)).filter((one) => !one.expenseId));
         setLoading(false);
     }, [project.id]);
     useEffect(() => void load(), [load]);

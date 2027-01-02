@@ -1,6 +1,7 @@
 import { formatDate, formatINR } from '@/lib/utils';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import VoidReasonField from '@/components/VoidReasonField';
+import ExpenseBillFiles from '@/components/projects/ExpenseBillFiles';
 import { AppButton, Modal, StatusPill } from '@/components/ui/DesignSystem';
 import { useToast } from '@/context/ToastContext';
 import {
@@ -147,6 +148,8 @@ export default function ExpenseDetailsDrawer({ expense, onClose, onChanged, onRe
                         <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--text)]">{formatCurrency(outstanding)}</p>
                     </div>
                 </div>
+
+                <ExpenseBillFiles expense={expense} locked={isVoid} />
 
                 {!isSupplier && (
                     <p className="text-sm text-[var(--text-muted)]">
