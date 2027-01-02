@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_SETTINGS } from '../src/lib/defaults.ts';
+import { changeCompanySettings, missingPdfDetails } from '../src/lib/companySettings.ts';
 import { validateCompanySettings, validateCompanySetup } from '../src/lib/utils.ts';
 
 const base = { ...DEFAULT_SETTINGS, companyName: 'Acme Builders', state: 'Andhra Pradesh' };
@@ -68,4 +69,25 @@ test('format errors are not replaced by required-bank messages', () => {
 
 test('the shared Settings validation is unchanged by setup rules', () => {
     assert.deepEqual(validateCompanySettings({ ...base, city: '', mobile: '', email: '' }), {});
+});
+
+test('setup asks for the state and the kind of work', () => {
+    const errors = validateCompanySetup({ ...ready, state: '', enabledBusinessModels: [] });
+    assert.ok(errors.state);
+    assert.ok(errors.enabledBusinessModels);
+});
+
+test('the first bank or UPI detail is shown on PDFs, and a choice made later is kept', () => {
+    const first = changeCompanySettings(ready, { upiId: 'me@upi' });
+    assert.equal(first.showBankOnPdf, true);
+    const hidden = changeCompanySettings(first, { showBankOnPdf: false });
+    assert.equal(changeCompanySettings(hidden, { bankName: 'HDFC Bank' }).showBankOnPdf, false);
+    assert.equal(changeCompanySettings(ready, { city: 'Vizag' }).showBankOnPdf, false);
+});
+
+test('missing PDF details', () => {
+    assert.deepEqual(missingPdfDetails(ready), ['logo', 'gstin', 'address', 'payment', 'signature']);
+    const full = { ...ready, logoUrl: 'x', gstin: GSTIN, address: 'Main road', upiId: 'me@upi', signatureImage: 'x' };
+    assert.deepEqual(missingPdfDetails(full), ['showPayment']);
+    assert.deepEqual(missingPdfDetails({ ...full, showBankOnPdf: true }), []);
 });

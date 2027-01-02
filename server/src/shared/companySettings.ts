@@ -69,3 +69,26 @@ export function companySettingsOf(companyRow: any, older?: OlderBrowserSettings 
         enabledBusinessModels: enabledBusinessModels.length > 0 ? enabledBusinessModels as CompanySettings['enabledBusinessModels'] : DEFAULT_SETTINGS.enabledBusinessModels,
     };
 }
+
+const PAYMENT_KEYS = ['bankName', 'accountName', 'accountNumber', 'ifsc', 'branch', 'upiId'] as const;
+
+/** A change in the company's details. The first bank or UPI detail switches on printing them, because that is what they are for. */
+export function changeCompanySettings(before: CompanySettings, patch: Partial<CompanySettings>): CompanySettings {
+    const now = { ...before, ...patch };
+    const filled = (settings: CompanySettings) => PAYMENT_KEYS.some((key) => (settings[key] ?? '').trim());
+    return !('showBankOnPdf' in patch) && !filled(before) && filled(now) ? { ...now, showBankOnPdf: true } : now;
+}
+
+export type PdfDetail = 'logo' | 'gstin' | 'address' | 'payment' | 'showPayment' | 'signature';
+
+/** What quotation and invoice PDFs still miss of the company. */
+export function missingPdfDetails(settings: CompanySettings): PdfDetail[] {
+    const missing: PdfDetail[] = [];
+    if (!settings.logoUrl) missing.push('logo');
+    if (!settings.gstin) missing.push('gstin');
+    if (!settings.address) missing.push('address');
+    if (!settings.upiId && !settings.accountNumber) missing.push('payment');
+    else if (!settings.showBankOnPdf) missing.push('showPayment');
+    if (!settings.signatureImage) missing.push('signature');
+    return missing;
+}

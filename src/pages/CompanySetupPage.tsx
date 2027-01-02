@@ -9,6 +9,8 @@ import { INDIAN_STATES, VALIDITY_OPTIONS } from '@/lib/constants';
 import { DEFAULT_SETTINGS } from '@/lib/defaults';
 import { readableBrandBackground, readableTextColor } from '@/lib/pdfTheme';
 import type { CompanySettings } from '@/lib/models';
+import { changeCompanySettings } from '@/lib/companySettings';
+import type { BusinessModel } from '@/lib/businessModels';
 import { getSafeRedirectPath, validateCompanySetup } from '@/lib/utils';
 import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, FileText, Info, Loader2, Save, ShieldCheck, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -23,6 +25,13 @@ const DEFAULT_TAX_OPTIONS = [
     { label: 'VAT 5%', name: 'VAT', rate: 5 },
     { label: 'No Tax', name: 'No Tax', rate: 0 },
 ] as const;
+
+const WORK_CHOICES: { value: BusinessModel; label: string; note: string }[] = [
+    { value: 'contract_construction', label: 'Build houses for customers', note: 'Houses, shops and other buildings on contract' },
+    { value: 'property_development', label: 'Build and sell flats', note: 'Your own land, or with a landowner (JDA)' },
+    { value: 'civil_works_contract', label: 'Civil work', note: 'Roads, drains, structures and other work' },
+    { value: 'material_supply', label: 'Supply materials', note: 'Cement, steel, sand and other materials' },
+];
 
 function compressImage(file: File, maxDim: number, quality: number, outputMime: 'image/jpeg' | 'image/png'): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -166,12 +175,18 @@ function UploadArea({
     );
 }
 
-const PROFILE_STEP_KEYS = ['companyName', 'city', 'contact', 'email', 'gstin', 'mobile', 'pan', 'pincode', 'website'];
-const BANKING_STEP_KEYS = ['bankName', 'accountNumber', 'ifsc', 'upiId', 'defaultValidity', 'defaultState', 'defaultTaxRate'];
+// A new company chooses its own state and work, instead of keeping ours by mistake
+const NEW_COMPANY: CompanySettings = { ...DEFAULT_SETTINGS, state: '', defaultState: '', enabledBusinessModels: [] };
+
+const COMPANY_STEP_KEYS = ['companyName', 'contact', 'mobile', 'city', 'state', 'enabledBusinessModels'];
+const PDF_STEP_KEYS = ['gstin', 'pan', 'email', 'website', 'pincode', 'bankName', 'accountNumber', 'ifsc', 'upiId'];
+const LOOK_STEP_KEYS = ['defaultValidity', 'defaultTaxRate'];
 
 const FIELD_LABELS: Record<string, string> = {
     companyName: 'Company Name',
     city: 'City',
+    state: 'State',
+    enabledBusinessModels: 'What do you do?',
     contact: 'Phone or Email',
     mobile: 'Phone',
     email: 'Email',
@@ -189,9 +204,9 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 const SETUP_STEPS = [
-    { label: 'Company', hint: 'Name and contact', keys: PROFILE_STEP_KEYS },
-    { label: 'Branding', hint: 'Logo and signature', keys: [] as string[] },
-    { label: 'Banking & defaults', hint: 'Bank, tax and terms', keys: BANKING_STEP_KEYS },
+    { label: 'Your company', hint: 'Name, place and work', keys: COMPANY_STEP_KEYS },
+    { label: 'Details on your PDFs', hint: 'GST, address and bank', keys: PDF_STEP_KEYS },
+    { label: 'Logo and signature', hint: 'And how quotations start', keys: LOOK_STEP_KEYS },
 ];
 
 export default function CompanySetupPage() {
@@ -201,16 +216,17 @@ export default function CompanySetupPage() {
     const location = useLocation();
     const [selectedPlan] = useState(() => readSelectedPlan());
     const { push } = useToast();
-    const [settings, setSettings] = useState<CompanySettings>(DEFAULT_SETTINGS);
+    const [settings, setSettings] = useState<CompanySettings>(NEW_COMPANY);
     const [saving, setSaving] = useState(false);
     const [step, setStep] = useState(0);
-    const [errors, setErrors] = useState<Record<string, string>>({});
+    // Shown only for fields the person has been in, or after Next
+    const errors = useMemo(() => validateCompanySetup(settings), [settings]);
     const [touched, setTouched] = useState<Record<string, boolean>>({});
     const [logoProcessing, setLogoProcessing] = useState(false);
     const [signatureProcessing, setSignatureProcessing] = useState(false);
     const [showBankNumber, setShowBankNumber] = useState(false);
     const [bankNumberMasked, setBankNumberMasked] = useState(false);
-    const initialSettingsRef = useRef<CompanySettings>(DEFAULT_SETTINGS);
+    const initialSettingsRef = useRef<CompanySettings>(NEW_COMPANY);
 
     useEffect(() => {
         if (company && !loading) {
@@ -220,7 +236,7 @@ export default function CompanySetupPage() {
 
     useEffect(() => {
         if (user && !company) {
-            const nextSettings = { ...DEFAULT_SETTINGS };
+            const nextSettings = { ...NEW_COMPANY, email: user.email ?? '' };
             setSettings(nextSettings);
             initialSettingsRef.current = nextSettings;
         }
@@ -257,26 +273,23 @@ export default function CompanySetupPage() {
     };
 
     const update = (patch: Partial<CompanySettings>) => {
-        setSettings((prev) => ({ ...prev, ...patch }));
+        setSettings((prev) => changeCompanySettings(prev, patch));
         if ('accountNumber' in patch) {
             setBankNumberMasked(false);
             setShowBankNumber(true);
         }
-        setErrors({});
     };
 
     const handleBlur = (field: string) => {
         // The GSTIN is cross-checked against the PAN, so surface that error once PAN is edited.
         setTouched((prev) => ({ ...prev, [field]: true, ...(field === 'pan' && settings.gstin ? { gstin: true } : {}), ...(field === 'email' ? { contact: true } : {}) }));
-        setErrors(validateCompanySetup(settings));
     };
 
     // The GSTIN prefix must match the state, so re-check it right away instead of waiting for a blur.
     const handleStateChange = (state: string) => {
-        update({ state });
+        update({ state, ...(settings.defaultState === settings.state ? { defaultState: state } : {}) });
         if (settings.gstin) {
             setTouched((prev) => ({ ...prev, gstin: true }));
-            setErrors(validateCompanySetup({ ...settings, state }));
         }
     };
 
@@ -309,16 +322,31 @@ export default function CompanySetupPage() {
         }
     };
 
+    const toggleWork = (model: BusinessModel) => {
+        const now = settings.enabledBusinessModels ?? [];
+        update({ enabledBusinessModels: now.includes(model) ? now.filter((one) => one !== model) : [...now, model] });
+    };
+
+    const goNext = () => {
+        const keys = SETUP_STEPS[step].keys;
+        if (keys.some((key) => errors[key])) {
+            setTouched((prev) => ({ ...prev, ...Object.fromEntries(keys.map((key) => [key, true])) }));
+            return;
+        }
+        setStep(step + 1);
+        window.scrollTo({ top: 0 });
+    };
+
     const handleSave = async () => {
         if (!user) return;
 
-        const nextErrors = validateCompanySetup(settings);
-        if (Object.keys(nextErrors).length > 0) {
-            setErrors(nextErrors);
-            setStep(Object.keys(nextErrors).some((key) => PROFILE_STEP_KEYS.includes(key)) ? 0 : 2);
+        if (Object.keys(errors).length > 0) {
+            setStep(Math.max(0, SETUP_STEPS.findIndex((item) => item.keys.some((key) => errors[key]))));
             setTouched({
                 companyName: true,
                 city: true,
+                state: true,
+                enabledBusinessModels: true,
                 contact: true,
                 bankName: true,
                 mobile: true,
@@ -334,7 +362,7 @@ export default function CompanySetupPage() {
                 defaultState: true,
                 defaultTaxRate: true,
             });
-            const summary = SETUP_STEPS.map((item) => describeProblems(item.keys, nextErrors, false)).filter(Boolean).join('. ');
+            const summary = SETUP_STEPS.map((item) => describeProblems(item.keys, errors, false)).filter(Boolean).join('. ');
             push('error', summary || 'Please fix the highlighted fields and save again.');
             return;
         }
@@ -345,7 +373,6 @@ export default function CompanySetupPage() {
         if (created) {
             setBankNumberMasked(true);
             setShowBankNumber(false);
-            setErrors({});
             push('success', 'Company profile saved successfully.');
             writeSelectedPlan(null);
             navigate(getSafeRedirectPath(location, '/dashboard'), { replace: true });
@@ -366,8 +393,6 @@ export default function CompanySetupPage() {
     const bankDetailsEntered = [settings.bankName, settings.accountName, settings.accountNumber, settings.ifsc].some((value) => (value ?? '').trim());
     const gstApplies = settings.defaultTaxName === 'GST' && Number(settings.defaultTaxRate) > 0 && !settings.gstin;
     const displayAccountNumber = bankNumberMasked && !showBankNumber ? maskAccountNumber(settings.accountNumber) : settings.accountNumber;
-    const prefixExample = (settings.prefix || 'DOC/QTN').trim() || 'DOC/QTN';
-    const bookingExample = (settings.bookingPrefix || 'DOC/RCP').trim() || 'DOC/RCP';
 
     if (loading) {
         return <AppLoader message="Loading company details…" />;
@@ -391,7 +416,7 @@ export default function CompanySetupPage() {
                 <div>
                     <h1 className="text-xl font-bold text-[var(--text)] sm:text-2xl">Set up your company</h1>
                     <p className="mt-0.5 max-w-3xl text-sm text-[var(--text-secondary)]">
-                        Required: company name, city and a phone or email. Everything else is optional and can be added later.
+                        The first step is enough to start. The other details print on your quotations and invoices: add them now, or later in Settings.
                     </p>
                     {selectedPlan && (
                         <p className="mt-1 max-w-3xl text-xs text-[var(--text-secondary)]">
@@ -445,8 +470,8 @@ export default function CompanySetupPage() {
                 ) : null}
 
                 <div hidden={step !== 0}>
-                <SectionCard title="Company profile">
-                    <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                <SectionCard title="Your company">
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-5">
                             <Field label="Company Name" required={true} error={fieldError('companyName')} className="sm:col-span-2">
                                 <TextInput
                                     value={settings.companyName}
@@ -455,6 +480,63 @@ export default function CompanySetupPage() {
                                     placeholder="BuilderDocs Projects Pvt. Ltd."
                                 />
                             </Field>
+                            <Field label="Mobile number" error={fieldError('mobile') ?? fieldError('contact')}>
+                                <TextInput
+                                    type="tel"
+                                    inputMode="numeric"
+                                    maxLength={10}
+                                    value={settings.mobile}
+                                    onBlur={() => handleBlur('mobile')}
+                                    onChange={(e) => update({ mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                                    placeholder="98765 43210"
+                                />
+                            </Field>
+                            <Field label="City / Town" required={true} error={fieldError('city')}>
+                                <TextInput
+                                    value={settings.city}
+                                    onBlur={() => handleBlur('city')}
+                                    onChange={(e) => update({ city: e.target.value })}
+                                    placeholder="Hyderabad"
+                                />
+                            </Field>
+                            <Field label="State" required={true} error={fieldError('state')}>
+                                <Select value={settings.state} onChange={(e) => handleStateChange(e.target.value)}>
+                                    <option value="" disabled>Choose your state</option>
+                                    {INDIAN_STATES.map((state) => (
+                                        <option key={state} value={state}>{state}</option>
+                                    ))}
+                                </Select>
+                            </Field>
+                    </div>
+                    <fieldset className="mt-5">
+                        <legend className="text-[13px] font-semibold text-[var(--text)]">What do you do?<span className="ml-0.5 text-[var(--danger)]" aria-hidden="true">*</span> <span className="font-normal text-[var(--text-secondary)]">You can choose more than one.</span></legend>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                            {WORK_CHOICES.map((choice) => {
+                                const chosen = settings.enabledBusinessModels?.includes(choice.value) ?? false;
+                                return (
+                                    <label key={choice.value} className={`!mb-0 flex min-h-[60px] cursor-pointer items-center gap-3 rounded-xl border px-4 py-2.5 transition-colors ${chosen ? 'border-[var(--primary)] bg-[var(--primary-soft)]' : 'border-[var(--border)] bg-white hover:bg-[var(--surface-soft)]'}`}>
+                                        <input
+                                            type="checkbox"
+                                            checked={chosen}
+                                            onChange={() => toggleWork(choice.value)}
+                                            className="h-5 w-5 shrink-0 accent-[var(--primary)]"
+                                        />
+                                        <span>
+                                            <span className="block text-sm font-semibold text-[var(--text)]">{choice.label}</span>
+                                            <span className="block text-xs font-normal text-[var(--text-secondary)]">{choice.note}</span>
+                                        </span>
+                                    </label>
+                                );
+                            })}
+                        </div>
+                        {fieldError('enabledBusinessModels') ? <p role="alert" className="mt-1.5 text-xs font-medium text-[var(--danger)]">{errors.enabledBusinessModels}</p> : null}
+                    </fieldset>
+                </SectionCard>
+                </div>
+
+                <div hidden={step !== 1} className="space-y-3">
+                <SectionCard title="Company details" description="All optional. Your quotations, invoices, receipts and bookings use them.">
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
                             <Field label={gstApplies ? 'GSTIN (recommended for GST)' : 'GSTIN (optional)'} error={fieldError('gstin')}>
                                 <TextInput
                                     maxLength={15}
@@ -471,17 +553,6 @@ export default function CompanySetupPage() {
                                     onBlur={() => handleBlur('pan')}
                                     onChange={(e) => update({ pan: e.target.value.toUpperCase().replace(/\s+/g, '') })}
                                     placeholder="ABCDE1234F"
-                                />
-                            </Field>
-                            <Field label="Phone" error={fieldError('mobile') ?? fieldError('contact')}>
-                                <TextInput
-                                    type="tel"
-                                    inputMode="numeric"
-                                    maxLength={10}
-                                    value={settings.mobile}
-                                    onBlur={() => handleBlur('mobile')}
-                                    onChange={(e) => update({ mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                                    placeholder="98765 43210"
                                 />
                             </Field>
                             <Field label="Email" error={fieldError('email')}>
@@ -502,6 +573,14 @@ export default function CompanySetupPage() {
                                     placeholder="https://example.com"
                                 />
                             </Field>
+                            <Field label="Address" className="sm:col-span-2">
+                                <TextArea
+                                    rows={1}
+                                    value={settings.address}
+                                    onChange={(e) => update({ address: e.target.value })}
+                                    placeholder="Plot 12, ABC Industrial Estate, ..."
+                                />
+                            </Field>
                             <Field label="PIN Code" error={fieldError('pincode')}>
                                 <TextInput
                                     maxLength={6}
@@ -511,35 +590,80 @@ export default function CompanySetupPage() {
                                     placeholder="500001"
                                 />
                             </Field>
-                            <Field label="Address" className="sm:col-span-2">
-                                <TextArea
-                                    rows={1}
-                                    value={settings.address}
-                                    onChange={(e) => update({ address: e.target.value })}
-                                    placeholder="Plot 12, ABC Industrial Estate, ..."
-                                />
+                            <Field label="Line under your name">
+                                <TextInput value={settings.tagline} onChange={(e) => update({ tagline: e.target.value })} placeholder="Building homes since 2010" />
                             </Field>
-                            <Field label="City / Town" required={true} error={fieldError('city')}>
+                            <Field label="Contact person">
+                                <TextInput value={settings.contactPerson} onChange={(e) => update({ contactPerson: e.target.value })} />
+                            </Field>
+                    </div>
+                </SectionCard>
+                <SectionCard
+                    title="Where customers pay you"
+                    description="Optional. Customers see your bank and UPI on quotations and invoices."
+                    actions={(
+                        <Checkbox
+                            label="Show these on PDFs"
+                            checked={Boolean(settings.showBankOnPdf)}
+                            onChange={(checked) => update({ showBankOnPdf: checked })}
+                        />
+                    )}
+                >
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <Field label="Bank Name" required={bankDetailsEntered} error={fieldError('bankName')}>
+                                <TextInput value={settings.bankName} onBlur={() => handleBlur('bankName')} onChange={(e) => update({ bankName: e.target.value })} placeholder="HDFC Bank Ltd." />
+                            </Field>
+                            <Field label="Account Name">
+                                <TextInput value={settings.accountName} onChange={(e) => update({ accountName: e.target.value })} placeholder="BuilderDocs Projects Pvt. Ltd." />
+                            </Field>
+                            <Field label="Account Number" required={bankDetailsEntered} error={fieldError('accountNumber')}>
+                                <div className="relative">
+                                    <TextInput
+                                        value={displayAccountNumber}
+                                        onBlur={() => handleBlur('accountNumber')}
+                                        onChange={(e) => update({ accountNumber: e.target.value.replace(/\D/g, '') })}
+                                        placeholder="123456789012"
+                                        type={showBankNumber || !bankNumberMasked ? 'text' : 'password'}
+                                    />
+                                    {settings.accountNumber ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowBankNumber((prev) => !prev)}
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                                            aria-label="Toggle account number visibility"
+                                            aria-pressed={showBankNumber}
+                                        >
+                                            {showBankNumber ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    ) : null}
+                                </div>
+                            </Field>
+                            <Field label="IFSC" required={bankDetailsEntered} error={fieldError('ifsc')}>
                                 <TextInput
-                                    value={settings.city}
-                                    onBlur={() => handleBlur('city')}
-                                    onChange={(e) => update({ city: e.target.value })}
-                                    placeholder="Hyderabad"
+                                    value={settings.ifsc}
+                                    onBlur={() => handleBlur('ifsc')}
+                                    onChange={(e) => update({ ifsc: e.target.value.toUpperCase().replace(/\s+/g, '') })}
+                                    maxLength={11}
+                                    placeholder="HDFC0001234"
                                 />
                             </Field>
-                            <Field label="State">
-                                <Select value={settings.state} onChange={(e) => handleStateChange(e.target.value)}>
-                                    {INDIAN_STATES.map((state) => (
-                                        <option key={state} value={state}>{state}</option>
-                                    ))}
-                                </Select>
+                            <Field label="Branch">
+                                <TextInput value={settings.branch} onChange={(e) => update({ branch: e.target.value })} placeholder="Banjara Hills" />
+                            </Field>
+                            <Field label="UPI ID" error={fieldError('upiId')}>
+                                <TextInput
+                                    value={settings.upiId}
+                                    onBlur={() => handleBlur('upiId')}
+                                    onChange={(e) => update({ upiId: e.target.value })}
+                                    placeholder="username@upi"
+                                />
                             </Field>
                     </div>
                 </SectionCard>
                 </div>
 
-                <div hidden={step !== 1}>
-                <SectionCard title="Branding" description="Optional. Keeps your quotation and receipt branding consistent.">
+                <div hidden={step !== 2} className="space-y-3">
+                <SectionCard title="Logo and signature" description="Optional. They print on every PDF.">
                     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                         <div className="order-2 space-y-3 lg:order-1">
                             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -566,6 +690,15 @@ export default function CompanySetupPage() {
                                         accept="image/png,image/jpeg,image/webp"
                                         variant="signature"
                                     />
+                                </Field>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                <Field label="Name of the person who signs">
+                                    <TextInput value={settings.authorizedPersonName} onChange={(e) => update({ authorizedPersonName: e.target.value })} />
+                                </Field>
+                                <Field label="Position">
+                                    <TextInput value={settings.designation} onChange={(e) => update({ designation: e.target.value })} />
                                 </Field>
                             </div>
 
@@ -649,68 +782,8 @@ export default function CompanySetupPage() {
                         </div>
                     </div>
                 </SectionCard>
-                </div>
-
-                <div hidden={step !== 2}>
-                <SectionCard
-                    title="Banking & document defaults"
-                    actions={(
-                        <Checkbox
-                            label="Show bank details on quotations"
-                            checked={Boolean(settings.showBankOnPdf)}
-                            onChange={(checked) => update({ showBankOnPdf: checked })}
-                        />
-                    )}
-                >
+                <SectionCard title="How new quotations start" description="You can keep these as they are.">
                     <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
-                            <Field label="Bank Name" required={bankDetailsEntered} error={fieldError('bankName')}>
-                                <TextInput value={settings.bankName} onBlur={() => handleBlur('bankName')} onChange={(e) => update({ bankName: e.target.value })} placeholder="HDFC Bank Ltd." />
-                            </Field>
-                            <Field label="Account Name">
-                                <TextInput value={settings.accountName} onChange={(e) => update({ accountName: e.target.value })} placeholder="BuilderDocs Projects Pvt. Ltd." />
-                            </Field>
-                            <Field label="Account Number" required={bankDetailsEntered} error={fieldError('accountNumber')}>
-                                <div className="relative">
-                                    <TextInput
-                                        value={displayAccountNumber}
-                                        onBlur={() => handleBlur('accountNumber')}
-                                        onChange={(e) => update({ accountNumber: e.target.value.replace(/\D/g, '') })}
-                                        placeholder="123456789012"
-                                        type={showBankNumber || !bankNumberMasked ? 'text' : 'password'}
-                                    />
-                                    {settings.accountNumber ? (
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowBankNumber((prev) => !prev)}
-                                            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-                                            aria-label="Toggle account number visibility"
-                                            aria-pressed={showBankNumber}
-                                        >
-                                            {showBankNumber ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                        </button>
-                                    ) : null}
-                                </div>
-                            </Field>
-                            <Field label="IFSC" required={bankDetailsEntered} error={fieldError('ifsc')}>
-                                <TextInput
-                                    value={settings.ifsc}
-                                    onBlur={() => handleBlur('ifsc')}
-                                    onChange={(e) => update({ ifsc: e.target.value.toUpperCase().replace(/\s+/g, '') })}
-                                    maxLength={11}
-                                    placeholder="HDFC0001234"
-                                />
-                            </Field>
-                            <Field label="Branch">
-                                <TextInput value={settings.branch} onChange={(e) => update({ branch: e.target.value })} placeholder="Banjara Hills" />
-                            </Field>
-                            <Field label="UPI ID" error={fieldError('upiId')}>
-                                <TextInput
-                                    value={settings.upiId}
-                                    onBlur={() => handleBlur('upiId')}
-                                    onChange={(e) => update({ upiId: e.target.value })}
-                                    placeholder="username@upi"
-                                />
-                            </Field>
                             <Field label="Quotation Prefix">
                                 <TextInput value={settings.prefix} onChange={(e) => update({ prefix: e.target.value })} placeholder="DOC/QTN" />
                             </Field>
@@ -776,7 +849,7 @@ export default function CompanySetupPage() {
                             </>
                         ) : (
                             <>
-                                <ShieldCheck className="h-3.5 w-3.5 text-[var(--primary)]" aria-hidden="true" /> Your company is created when you save on the last step.
+                                <ShieldCheck className="h-3.5 w-3.5 text-[var(--primary)]" aria-hidden="true" /> Your company is created when you save.
                             </>
                         )}
                     </p>
@@ -786,13 +859,13 @@ export default function CompanySetupPage() {
                                 <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back
                             </AppButton>
                         )}
-                        {step === 1 && (
-                            <AppButton variant="ghost" onClick={() => setStep(2)} className="px-3 sm:flex-none">
-                                <span className="sm:hidden">Skip</span><span className="hidden sm:inline">Skip for now</span>
+                        {step < SETUP_STEPS.length - 1 && (
+                            <AppButton variant="ghost" onClick={handleSave} loading={saving} loadingText="Saving…" className="px-3 sm:flex-none">
+                                <span className="sm:hidden">Add later</span><span className="hidden sm:inline">Start now, add the rest later</span>
                             </AppButton>
                         )}
                         {step < SETUP_STEPS.length - 1 ? (
-                            <AppButton onClick={() => setStep(step + 1)} className="min-w-0 flex-1 sm:min-w-[160px] sm:flex-none">
+                            <AppButton onClick={goNext} className="min-w-0 flex-1 sm:min-w-[160px] sm:flex-none">
                                 Next <ArrowRight className="h-4 w-4" aria-hidden="true" />
                             </AppButton>
                         ) : (
