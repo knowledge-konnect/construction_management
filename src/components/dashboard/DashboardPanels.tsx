@@ -482,7 +482,7 @@ export function ProjectStatusStrip({ counts, active, onChange }: {
                         type="button"
                         aria-pressed={selected}
                         onClick={() => onChange(selected && o.key !== 'all' ? 'all' : o.key)}
-                        className={`inline-flex items-baseline gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${selected ? 'border-[var(--primary)] bg-[var(--primary)] text-white' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-soft)]'}`}
+                        className={`inline-flex items-baseline gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${selected ? 'border-[var(--navy)] bg-[var(--navy)] text-white' : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-soft)]'}`}
                     >
                         <span className="text-sm font-bold tabular-nums">{o.value}</span>
                         {o.label}

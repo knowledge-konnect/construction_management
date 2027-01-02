@@ -69,8 +69,8 @@
     /* icons and placeholders only, never body text */
 
     /* lines */
-    --border: #D8D2C4;
-    --border-strong: #C5BEAF;
+    --border: #ECE8DF;
+    --border-strong: #D8D2C4;
     --border-control: #928D80;
 
     /* status: fill = icons/bars, soft = tinted background, fg = text on soft */
@@ -102,13 +102,13 @@
     --chart-5: #A69E8E;
 
     /* shape (Tailwind's rounded-xl / rounded-2xl read these, see tailwind.config.js) */
-    --radius-control: 10px;
+    --radius-control: 12px;
     /* buttons, inputs, selects, icon tiles */
-    --radius-card: 12px;
+    --radius-card: 18px;
     /* cards, panels, modals, KPI cards */
 
     /* elevation */
-    --shadow-card: 0 1px 2px rgba(30, 42, 50, 0.04);
+    --shadow-card: 0 1px 2px rgba(30, 42, 50, 0.04), 0 4px 14px rgba(30, 42, 50, 0.05);
     --shadow-soft: 0 6px 18px rgba(30, 42, 50, 0.06);
     --shadow-pop: 0 18px 38px rgba(23, 33, 39, 0.11);
     --shadow-modal: 0 24px 60px rgba(23, 33, 39, 0.18);
@@ -137,6 +137,15 @@
     box-sizing: border-box;
   }
 
+  /* Headings and large amounts in Manrope, the same as the app */
+  h1,
+  h2,
+  h3,
+  .tabular-nums:is(.text-lg, .text-xl, .text-2xl, .text-3xl) {
+    font-family: 'Manrope', 'Inter', sans-serif;
+    letter-spacing: -0.02em;
+  }
+
   ::selection {
     background: rgba(140, 107, 56, 0.18);
     color: var(--text);
@@ -159,6 +168,11 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Small cards written by hand get the same soft shadow */
+  .rounded-2xl.border {
     box-shadow: var(--shadow-card);
   }
 
@@ -185,7 +199,7 @@
   .quotation-step-body .surface-card>div:first-child {
     position: relative;
     padding: var(--q-head-pad);
-    background: linear-gradient(90deg, var(--surface-soft), var(--surface-alt));
+    background: var(--surface);
   }
 
   .quotation-step-body .surface-card>div:first-child::before {
@@ -271,8 +285,8 @@
      ---------------------------------------------------------------------- */
   .data-table {
     /* default: soft brand tint */
-    --th-bg: var(--surface-soft);
-    --th-fg: var(--text);
+    --th-bg: var(--surface);
+    --th-fg: var(--text-secondary);
     --th-border: var(--border);
     /* other presets:
        navy   --th-bg: var(--navy);  --th-fg: #FFFFFF;  --th-border: var(--navy);
@@ -390,6 +404,25 @@
     border-top: 1px solid var(--border-strong);
   }
 
+  /* Row buttons stay in view when a wide table scrolls sideways; the columns fade out under them. */
+  .data-table .is-actions {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+  }
+
+  .data-table .is-actions::before {
+    position: absolute;
+    inset-block: 0;
+    left: -12px;
+    width: 12px;
+    background: inherit;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000);
+    mask-image: linear-gradient(to right, transparent, #000);
+    content: '';
+    pointer-events: none;
+  }
+
   .data-table .is-num {
     text-align: right;
     font-variant-numeric: tabular-nums;
@@ -427,7 +460,7 @@
 
   /* pagination bar and empty state that go with the table */
   .data-footer {
-    background: var(--surface-soft);
+    background: var(--surface);
     border-top: 1px solid var(--border);
   }
 
@@ -448,6 +481,14 @@
     line-height: 1.25rem;
     white-space: nowrap;
     border-radius: 9999px;
+  }
+
+  .badge-dot::before {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: currentColor;
+    content: '';
   }
 
   .badge-success {
@@ -838,4 +879,16 @@
     animation: none !important;
     stroke-dashoffset: 0 !important;
   }
+}
+
+/* Manrope needs one step more weight than Inter to read the same */
+h1.font-semibold,
+h1.font-bold {
+  font-weight: 800;
+}
+
+h2.font-semibold,
+h3.font-semibold,
+.tabular-nums.font-semibold:is(.text-lg, .text-xl, .text-2xl, .text-3xl) {
+  font-weight: 700;
 }

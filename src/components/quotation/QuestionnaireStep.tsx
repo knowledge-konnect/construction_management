@@ -35,7 +35,7 @@ function Collapsible({
   const panelId = useId();
   const complete = filled === total;
   return (
-    <section className={`overflow-hidden rounded-2xl border bg-[var(--surface)] transition-colors ${open ? 'border-[var(--primary)]/40 shadow-[var(--shadow-soft)]' : 'border-[var(--border)] hover:border-[var(--border-strong)]'}`}>
+    <section className={`overflow-hidden rounded-2xl border bg-[var(--surface)] transition-colors ${open ? 'border-[var(--primary)]/40 shadow-[shadow:var(--shadow-soft)]' : 'border-[var(--border)] hover:border-[var(--border-strong)]'}`}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}

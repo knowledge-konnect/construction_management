@@ -1203,6 +1203,7 @@ export default function InvoicesPage() {
                             </div>
                             <DataTable
                                 bare
+                                className="table-tight"
                                 caption="Invoices"
                                 columns={invoiceColumns}
                                 rows={invoices}

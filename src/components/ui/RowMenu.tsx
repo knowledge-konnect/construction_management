@@ -1,7 +1,8 @@
 import { MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
-/** Three-dots action menu for table rows and page headers (fixed-positioned so tables can't clip it). */
+/** Three-dots action menu for table rows and page headers. Drawn on the page body so no table can clip or cover it; clicks never reach the row behind. */
 export default function RowMenu({
     label,
     items,
@@ -62,17 +63,21 @@ export default function RowMenu({
                 aria-label={label}
                 aria-haspopup="menu"
                 aria-expanded={open}
-                onClick={toggle}
+                onClick={(event) => {
+                    event.stopPropagation();
+                    toggle();
+                }}
                 className="inline-flex h-10 w-10 items-center justify-center rounded-lg md:h-8 md:w-8 text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
                 <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
             </button>
-            {open ? (
+            {open ? createPortal(
                 <div
                     ref={menuRef}
                     role="menu"
+                    onClick={(event) => event.stopPropagation()}
                     style={{ position: 'fixed', top: position.top, right: position.right }}
-                    className="z-[70] min-w-[170px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-pop)]"
+                    className="z-[70] min-w-[170px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[shadow:var(--shadow-pop)]"
                 >
                     {items.map((item) => (
                         <button
@@ -91,7 +96,8 @@ export default function RowMenu({
                             {item.label}
                         </button>
                     ))}
-                </div>
+                </div>,
+                document.body,
             ) : null}
         </>
     );

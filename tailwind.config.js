@@ -14,7 +14,7 @@ export default {
         'primary-hover': '#73572D',
         'primary-fg': '#73572D',
         'primary-soft': '#F3EFE7',
-        border: '#D8D2C4',
+        border: '#ECE8DF',
         'border-control': '#928D80',
         text: '#1E2A32',
         'text-secondary': '#5E6870',
@@ -24,7 +24,7 @@ export default {
         danger: '#B54747',
         info: '#3F6F8F',
         slate: {
-          50: '#F1EEE7', 100: '#ECE8DF', 200: '#D8D2C4', 300: '#C5BEAF',
+          50: '#F1EEE7', 100: '#ECE8DF', 200: '#ECE8DF', 300: '#D8D2C4',
           400: '#5E6870', 500: '#5E6870', 600: '#526069', 700: '#3D4A52',
           800: '#2C3941', 900: '#1E2A32',
         },

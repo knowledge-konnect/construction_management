@@ -49,7 +49,7 @@ export default function QuotationSummary({ onGoToStep }: Props) {
   ];
 
   return (
-    <aside aria-label="Quotation summary" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[var(--shadow-card)] lg:sticky lg:top-20">
+    <aside aria-label="Quotation summary" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[shadow:var(--shadow-card)] lg:sticky lg:top-20">
       <h2 className="mb-3 text-[15px] font-semibold text-[var(--text)]">Quotation summary</h2>
 
       <div className="border-b border-[var(--border)] pb-3 text-sm">

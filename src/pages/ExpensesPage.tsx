@@ -5,6 +5,7 @@ import VoidReasonField from '@/components/VoidReasonField';
 import NamePicker from '@/components/ui/NamePicker';
 import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
+import RowMenu from '@/components/ui/RowMenu';
 import { gstChoiceOf, gstInside, type GstChoice } from '@/lib/billGst';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
@@ -488,14 +489,22 @@ export default function ExpensesPage() {
 
     const supplierColumns: Column<ExpenseRow>[] = [
         { key: 'project', header: 'Project', sortValue: (e) => e.projectName || e.projectNumber || '', cell: projectCell },
-        { key: 'supplier', header: 'Supplier', sortValue: (e) => e.supplierName || null, cell: (e) => <CellText>{e.supplierName}</CellText> },
-        { key: 'billNo', header: 'Bill no.', cell: (e) => <CellText>{e.supplierBillNumber}</CellText> },
+        { key: 'supplier', header: 'Supplier', sortValue: (e) => e.supplierName || null, cell: (e) => <CellStack title={e.supplierName} subtitle={e.supplierBillNumber ? `Bill ${e.supplierBillNumber}` : ''} /> },
         { key: 'billDate', header: 'Bill date', sortValue: (e) => (e.billDate ? Date.parse(e.billDate) || null : null), cell: (e) => <CellText>{e.billDate ? formatDate(e.billDate) : ''}</CellText> },
-        { key: 'dueDate', header: 'Due date', sortValue: (e) => (e.dueDate ? Date.parse(e.dueDate) || null : null), cell: (e) => <CellText>{e.dueDate ? formatDate(e.dueDate) : ''}</CellText> },
         { key: 'billAmount', header: 'Bill amount', align: 'right', sortValue: (e) => e.billAmount, cell: (e) => amountCell(e.billAmount) },
         { key: 'paid', header: 'Paid', align: 'right', sortValue: (e) => getPaidAmount(e), cell: (e) => amountCell(getPaidAmount(e)) },
-        { key: 'balance', header: 'Pending to Supplier', align: 'right', sortValue: (e) => getOutstandingAmount(e), cell: (e) => amountCell(getOutstandingAmount(e)) },
-        { key: 'status', header: 'Status', cell: statusPill },
+        { key: 'balance', header: 'Pending', align: 'right', sortValue: (e) => getOutstandingAmount(e), cell: (e) => amountCell(getOutstandingAmount(e)) },
+        {
+            key: 'status',
+            header: 'Status / due',
+            sortValue: (e) => (e.dueDate ? Date.parse(e.dueDate) || null : null),
+            cell: (e) => (
+                <div>
+                    {statusPill(e)}
+                    {e.dueDate ? <p className="mt-1 whitespace-nowrap text-xs text-[var(--text-muted)]">Due {formatDate(e.dueDate)}</p> : null}
+                </div>
+            ),
+        },
         {
             key: 'actions',
             header: 'Actions',
@@ -506,7 +515,7 @@ export default function ExpensesPage() {
                     <RowActions>
                         <AppButton
                             variant="outline"
-                            className="!min-h-[32px] !px-2.5 !py-1 text-xs"
+                            className="!min-h-[32px] !px-2.5 !py-1 whitespace-nowrap text-xs"
                             onClick={(ev) => { ev.stopPropagation(); openRecordPaymentDialog(e); }}
                             disabled={!canRecordPayment}
                             aria-label="Record payment"
@@ -515,14 +524,13 @@ export default function ExpensesPage() {
                             <CreditCard className="h-3.5 w-3.5" />
                             Record payment
                         </AppButton>
-                        <RowActionButton label="View bill and payments" icon={<Eye className="h-4 w-4" />} onClick={() => setDetailsExpenseId(e.id)} />
-                        <RowActionButton label="Edit supplier bill" icon={<Pencil className="h-4 w-4" />} onClick={() => openEditModal(e)} />
-                        <RowActionButton
-                            label={e.status === 'void' ? 'This bill is already cancelled' : 'Cancel supplier bill'}
-                            tone="danger"
-                            icon={<Trash2 className="h-4 w-4" />}
-                            disabled={e.status === 'void'}
-                            onClick={() => setDeleteId(e.id)}
+                        <RowMenu
+                            label={`More actions for ${e.supplierName || 'this bill'}`}
+                            items={[
+                                { label: 'View bill and payments', icon: <Eye className="h-4 w-4" />, onSelect: () => setDetailsExpenseId(e.id) },
+                                { label: 'Edit supplier bill', icon: <Pencil className="h-4 w-4" />, onSelect: () => openEditModal(e) },
+                                ...(e.status !== 'void' ? [{ label: 'Cancel supplier bill', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setDeleteId(e.id) }] : []),
+                            ]}
                         />
                     </RowActions>
                 );
@@ -588,25 +596,25 @@ export default function ExpensesPage() {
 
             <p className="text-sm text-[var(--text-muted)]">{summaryDescription}</p>
 
-            <div className="inline-flex rounded-xl border border-[var(--border)] bg-white p-1 shadow-sm">
+            <div className="inline-flex rounded-xl bg-[var(--surface-muted)] p-1">
                 <button
                     type="button"
                     onClick={() => setWorkflow('all')}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition ${workflow === 'all' ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
+                    className={`rounded-lg px-3 py-2 text-sm font-medium transition ${workflow === 'all' ? 'bg-[var(--navy)] text-white shadow-sm' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
                 >
                     All Expenses
                 </button>
                 <button
                     type="button"
                     onClick={() => setWorkflow('direct')}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition ${workflow === 'direct' ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
+                    className={`rounded-lg px-3 py-2 text-sm font-medium transition ${workflow === 'direct' ? 'bg-[var(--navy)] text-white shadow-sm' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
                 >
                     Direct Expenses
                 </button>
                 <button
                     type="button"
                     onClick={() => setWorkflow('supplier')}
-                    className={`rounded-lg px-3 py-2 text-sm font-medium transition ${workflow === 'supplier' ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
+                    className={`rounded-lg px-3 py-2 text-sm font-medium transition ${workflow === 'supplier' ? 'bg-[var(--navy)] text-white shadow-sm' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
                 >
                     Supplier Bills
                 </button>
@@ -691,6 +699,7 @@ export default function ExpensesPage() {
 
                 <DataTable
                     bare
+                    className="table-tight"
                     caption={workflow === 'supplier' ? 'Supplier bills' : workflow === 'direct' ? 'Direct expenses' : 'Expenses'}
                     columns={columns}
                     rows={visibleExpenses}
@@ -818,7 +827,7 @@ export default function ExpensesPage() {
                             ) : (
                                 <div className="block">
                                     <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Is it paid?</span>
-                                    <div className="inline-flex rounded-xl border border-[var(--border)] bg-white p-1" role="radiogroup" aria-label="Payment status">
+                                    <div className="inline-flex rounded-xl bg-[var(--surface-muted)] p-1" role="radiogroup" aria-label="Payment status">
                                         {(['paid', 'unpaid'] as const).map((value) => (
                                             <button
                                                 key={value}
@@ -826,7 +835,7 @@ export default function ExpensesPage() {
                                                 role="radio"
                                                 aria-checked={form.status === value}
                                                 onClick={() => setForm((prev) => ({ ...prev, status: value }))}
-                                                className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${form.status === value ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
+                                                className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${form.status === value ? 'bg-[var(--navy)] text-white shadow-sm' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
                                             >
                                                 {value === 'paid' ? 'Paid' : 'Unpaid'}
                                             </button>

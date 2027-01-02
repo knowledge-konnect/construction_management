@@ -58,7 +58,7 @@ export default function PreviewStep() {
       )}
 
       {/* A4 Preview */}
-      <div className="mx-auto w-full max-w-[880px] overflow-hidden rounded-lg border border-[var(--border)] bg-white shadow-[var(--shadow-soft)]">
+      <div className="mx-auto w-full max-w-[880px] overflow-hidden rounded-lg border border-[var(--border)] bg-white shadow-[shadow:var(--shadow-soft)]">
         <div className="bg-[#1E2A32] px-8 py-6 relative">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
