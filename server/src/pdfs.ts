@@ -10,8 +10,10 @@ import { buildFlatBookingPdf } from './shared/flatBookingPdf.js';
 import { renderQuotation, setPdfImageLoader } from './shared/pdf.js';
 import { setPdfFontLoader } from './shared/pdfFonts.js';
 import { parseDocumentRow } from './shared/quotationMapper.js';
+import { buildProgressPdf } from './shared/progressPdf.js';
 import type { Report } from './shared/report.js';
 import { buildReportPdf } from './shared/reportPdf.js';
+import { getProgress } from './weeklyUpdate.js';
 
 // The mobile app's PDFs. The drawing code in shared/ is the website's own, so both make the same document.
 
@@ -19,7 +21,7 @@ setPdfFontLoader((file) => readFile(new URL(`../fonts/${file}`, import.meta.url)
 
 // A logo is normally a data URL. Any other address is opened only on the company's own storage, never one that
 // somebody typed, because this request comes from the server.
-setPdfImageLoader(async (url) => {
+async function pictureOf(url: string): Promise<string | null> {
     if (url.startsWith('data:image/')) return url;
     const storage = process.env.SUPABASE_URL;
     if (!storage || !URL.canParse(url) || new URL(url).origin !== new URL(storage).origin) return null;
@@ -31,7 +33,8 @@ setPdfImageLoader(async (url) => {
     } catch {
         return null;
     }
-});
+}
+setPdfImageLoader(pictureOf);
 
 const settingsOf = async (companyId: string) => companySettingsOf(await getCompanyById(companyId));
 
@@ -70,4 +73,12 @@ export async function reportPdf(report: Report, companyId: string): Promise<Buff
 
 export async function reportExcel(report: Report, companyId: string): Promise<Buffer> {
     return Buffer.from(buildReportExcel(report, (await settingsOf(companyId)).companyName || 'Company'));
+}
+
+export async function progressPdf(projectId: string, companyId: string, photoIds: string[]): Promise<Buffer> {
+    const [progress, settings] = await Promise.all([getProgress(projectId, companyId, photoIds), settingsOf(companyId)]);
+    const photos = await Promise.all(progress.photos.map(async ({ url, ...photo }) => ({ ...photo, image: await pictureOf(url) })));
+    // The builder chose these photos, so a PDF without one of them is not made silently
+    if (photos.some((one) => !one.image)) throw new Error('A chosen photo could not be read.');
+    return bytesOf(await buildProgressPdf({ ...progress, photos: photos as Array<(typeof photos)[number] & { image: string }> }, settings));
 }

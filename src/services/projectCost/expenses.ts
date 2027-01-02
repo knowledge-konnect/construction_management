@@ -38,6 +38,8 @@ export function mapExpenseRow(row: any): ProjectExpenseRecord {
         billDate: row.bill_date ?? null,
         dueDate: row.due_date ?? null,
         billAmount: Number(row.bill_amount ?? 0),
+        gstAmount: Number(row.gst_amount ?? 0),
+        gstClaim: row.gst_claim === true,
         expenseType: normalizeExpenseType(row.expense_type ?? (hasSupplierFields ? 'supplier_bill' : 'direct')),
         status: normalizeExpenseStatus(row.status),
         visibilityStatus: normalizeExpenseVisibility(row.visibility_status),
@@ -70,6 +72,8 @@ export async function createProjectExpenseResult(input: {
     billDate?: string | null;
     dueDate?: string | null;
     billAmount: number;
+    gstAmount?: number;
+    gstClaim?: boolean;
     status?: ProjectExpenseStatus;
     visibilityStatus?: ProjectExpenseVisibility;
 }): Promise<ServiceResult<ProjectExpenseRecord>> {
@@ -87,6 +91,8 @@ export async function createProjectExpenseResult(input: {
             billDate: input.billDate ?? null,
             dueDate: input.dueDate ?? null,
             billAmount: Number(input.billAmount ?? 0),
+            gstAmount: input.gstAmount,
+            gstClaim: input.gstClaim,
             status: input.status ?? 'unpaid',
             visibilityStatus: input.visibilityStatus ?? 'internal',
         },
@@ -116,6 +122,8 @@ export async function createProjectExpense(input: {
     billDate?: string | null;
     dueDate?: string | null;
     billAmount: number;
+    gstAmount?: number;
+    gstClaim?: boolean;
     status?: ProjectExpenseStatus;
     visibilityStatus?: ProjectExpenseVisibility;
 }): Promise<ProjectExpenseRecord | null> {
@@ -136,6 +144,8 @@ export async function updateProjectExpenseResult(id: string, input: Partial<Proj
             billDate: input.billDate,
             dueDate: input.dueDate,
             billAmount: input.billAmount,
+            gstAmount: input.gstAmount,
+            gstClaim: input.gstClaim,
             status: input.status,
             visibilityStatus: input.visibilityStatus,
         },

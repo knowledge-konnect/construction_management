@@ -118,7 +118,7 @@ Projects add business-model fields:
 
 | Table | Purpose / important constraints |
 |---|---|
-| `project_expenses` | Project, category, description/supplier/bill values/dates, status, visibility, soft void, company/supplier/party fields. `purchase_order_id` (0058) is the order a supplier bill is for |
+| `project_expenses` | Project, category, description/supplier/bill values/dates, status, visibility, soft void, company/supplier/party fields. `purchase_order_id` (0058) is the order a supplier bill is for. `gst_amount` and `gst_claim` (0062) are the GST inside the bill and if it is claimed back |
 | `project_expense_payments` | Positive payment amount/date/method/reference/notes; void timestamp; company scope |
 | `project_receipts` | Project may be null after migration 0035; company/customer and receipt number, amount/date/method, void |
 | `project_investors` | Project/company user and party identity, investment percentage, view/approve flags, active flag |

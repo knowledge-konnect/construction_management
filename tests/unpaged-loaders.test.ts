@@ -27,6 +27,7 @@ function fakeFrom(table: string) {
             return builder;
         },
         range(from: number, to: number) { range = [from, to]; return builder; },
+        limit() { return builder; },
         then(resolve: (v: any) => void, reject?: (e: any) => void) {
             if (failTable === table) return Promise.resolve({ data: null, error: { message: 'boom' }, count: null }).then(resolve, reject);
             const total = rows.length;

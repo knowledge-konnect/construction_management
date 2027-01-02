@@ -395,6 +395,13 @@ const EXPENSE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}/;
  * Checks the fields of a supplier bill or direct expense. Returns a user-safe message, or null when fine.
  * Only fields that are present are checked. A bill is never voided through create or edit: use the void action.
  */
+/** The GST inside a bill has to be less than the bill. Both are what the bill has after the change. */
+export function billGstError(gstAmount: unknown, billAmount: unknown): string | null {
+    const gst = Number(gstAmount ?? 0);
+    if (!Number.isFinite(gst) || gst < 0) return 'GST must be 0 or more.';
+    return gst > 0 && gst >= Number(billAmount ?? 0) ? 'GST must be less than the bill amount.' : null;
+}
+
 export function expenseRuleError(
     fields: { billAmount?: unknown; status?: unknown; billDate?: unknown; dueDate?: unknown; currentBillDate?: unknown; currentDueDate?: unknown; expenseType?: unknown; currentStatus?: unknown },
     options: { creating: boolean },

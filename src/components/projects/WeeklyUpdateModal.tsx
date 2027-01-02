@@ -1,8 +1,9 @@
 import { AppButton, Modal } from '@/components/ui/DesignSystem';
 import { useToast } from '@/context/ToastContext';
 import { whatsAppUrl } from '@/lib/whatsApp';
+import { downloadFile } from '@/services/apiClient';
 import { getWeeklyUpdate, sharePhotos, type WeeklyUpdate } from '@/services/siteUpdates.service';
-import { Check } from 'lucide-react';
+import { Check, FileText } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 /** The week's news for the customer. The builder reads and changes it, chooses photos, and sends it on WhatsApp. */
@@ -13,6 +14,7 @@ export default function WeeklyUpdateModal({ projectId, onClose, onShared }: { pr
     const [chosen, setChosen] = useState<string[]>([]);
     const [files, setFiles] = useState<Record<string, File>>({});
     const [busy, setBusy] = useState(false);
+    const [making, setMaking] = useState(false);
 
     useEffect(() => {
         let active = true;
@@ -59,6 +61,13 @@ export default function WeeklyUpdateModal({ projectId, onClose, onShared }: { pr
         if (ok) onClose();
     };
 
+    const makePdf = async () => {
+        setMaking(true);
+        const problem = await downloadFile(`/api/projects/${projectId}/progress-pdf?photos=${chosen.join(',')}`, 'Progress-report.pdf');
+        setMaking(false);
+        if (problem) push('error', problem);
+    };
+
     return (
         <Modal title="Send weekly update" onClose={onClose} size="lg">
             {!update ? <p className="text-sm text-[var(--text-muted)]">Preparing…</p> : (
@@ -85,6 +94,7 @@ export default function WeeklyUpdateModal({ projectId, onClose, onShared }: { pr
                         </fieldset>
                     ) : <p className="text-sm text-[var(--text-secondary)]">No site photos in the last 7 days.</p>}
                     <div className="flex flex-wrap justify-end gap-2">
+                        <AppButton variant="secondary" className="sm:mr-auto" disabled={busy || making} loading={making} loadingText="Making PDF…" onClick={() => void makePdf()}><FileText className="h-4 w-4" /> Progress PDF</AppButton>
                         <AppButton variant={canSendPhotos ? 'secondary' : 'primary'} disabled={busy || !message.trim()} onClick={() => void send(false)}>{canSendPhotos ? 'Send words only' : 'Send on WhatsApp'}</AppButton>
                         {canSendPhotos ? <AppButton disabled={busy || !message.trim()} onClick={() => void send(true)}>Send with photos</AppButton> : null}
                     </div>

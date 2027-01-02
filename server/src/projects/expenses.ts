@@ -4,7 +4,8 @@ import { fetchAllRows } from '../fetchAll.js';
 import { pageBounds, type PageRequest } from '../pagination.js';
 import { normalizeProjectExpenseStatus, normalizeProjectExpenseType, normalizeProjectExpenseVisibility } from './normalizers.js';
 import { ProjectExpenseType } from './types.js';
-import { expenseRuleError } from './projectRules.js';
+import { billGstError, expenseRuleError } from './projectRules.js';
+import { hasBillGst } from './billGst.js';
 import { applyExpenseChange, readReason } from './expenseAudit.js';
 
 function expenseError(message: string, statusCode = 400) {
@@ -203,6 +204,9 @@ export async function createProjectExpenseForProject(projectId: string, companyI
     const expenseType = inferProjectExpenseType(payload);
     const ruleError = expenseRuleError({ billAmount: payload?.billAmount, status: payload?.status, billDate: payload?.billDate, dueDate: payload?.dueDate, expenseType }, { creating: true });
     if (ruleError) throw expenseError(ruleError);
+    const gstError = billGstError(payload?.gstAmount, payload?.billAmount);
+    if (gstError) throw expenseError(gstError);
+    if (Number(payload?.gstAmount) > 0 && !(await hasBillGst())) throw expenseError('GST on bills is not ready yet. Save this bill without it.', 409);
 
     const expensePayload = {
         project_id: projectId,
@@ -215,6 +219,8 @@ export async function createProjectExpenseForProject(projectId: string, companyI
         party_id: supplierPartyId ?? null,
         // Left out when there is none, so bills also save on a database without migration 0058.
         ...(payload?.purchaseOrderId && expenseType === 'supplier_bill' ? { purchase_order_id: payload.purchaseOrderId } : {}),
+        // Left out when there is none, so bills also save on a database without migration 0062.
+        ...(Number(payload?.gstAmount) > 0 ? { gst_amount: Number(payload.gstAmount), gst_claim: payload.gstClaim === true } : {}),
         supplier_name: String(payload?.supplierName ?? supplierParty?.name ?? supplier?.name ?? '').trim() || null,
         supplier_bill_number: payload?.supplierBillNumber ?? null,
         bill_date: payload?.billDate ?? null,
@@ -317,6 +323,11 @@ export async function updateProjectExpenseRow(id: string, companyId: string, pay
     if (payload.billDate !== undefined) updates.bill_date = payload.billDate ?? null;
     if (payload.dueDate !== undefined) updates.due_date = payload.dueDate ?? null;
     if (payload.billAmount !== undefined) updates.bill_amount = Number(payload.billAmount ?? 0);
+    const gstError = billGstError(payload.gstAmount ?? existing.gst_amount, payload.billAmount ?? existing.bill_amount);
+    if (gstError) throw expenseError(gstError);
+    if (Number(payload?.gstAmount) > 0 && !(await hasBillGst())) throw expenseError('GST on bills is not ready yet. Save this bill without it.', 409);
+    if (payload.gstAmount !== undefined && Number(payload.gstAmount ?? 0) !== Number(existing.gst_amount ?? 0)) updates.gst_amount = Number(payload.gstAmount ?? 0);
+    if (payload.gstClaim !== undefined && (payload.gstClaim === true) !== (existing.gst_claim === true)) updates.gst_claim = payload.gstClaim === true;
     // For a supplier bill the status follows its payments (recomputed below), so a manual status is only kept on direct expenses.
     if (typeChanged) updates.status = 'unpaid';
     else if (payload.status !== undefined && existing.expense_type !== 'supplier_bill') updates.status = normalizeProjectExpenseStatus(payload.status);

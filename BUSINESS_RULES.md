@@ -131,6 +131,11 @@ Project statuses are `planned`, `in_progress`, `on_hold`, `completed`, and `canc
 - Paid and outstanding for project expenses come from one shared calculation (`server/src/projects/expenseMath.ts`): supplier bills use non-voided payments, direct expenses use their status, void expenses count for nothing (their payments too).
 - The type of an expense (direct or supplier bill) can change only while it has no payment records at all, voided ones included (409 otherwise). A type change resets the status to `unpaid`.
 
+### GST on a bill (migration 0062)
+- `project_expenses.gst_amount` is the GST inside `bill_amount`, which stays the whole bill. It is 0 or more and less than the bill. `gst_claim` says if the company claims it back (input tax credit). A new bill starts with "claim" on when the company has a GST number; builders on the 1% or 5% housing rate turn it off.
+- Spending, budgets, what is paid and what is still to pay always use the whole bill. Only profit differs: GST that is claimed back is not a cost (`claimedGst` in `server/src/projects/expenseMath.ts`). GST that is not claimed stays a cost.
+- Office expenses have no GST field. Bills from before 0062 have GST 0.
+
 ### Supplier payment integrity (migration 0051)
 
 - Payments can be recorded against a **supplier bill** only. A direct expense is paid in full when it is recorded, so a payment request for one is refused (400).
@@ -286,10 +291,16 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
   - Profit = issued invoices without GST, less project costs by bill date (and office expenses in the month summary). It is a management figure.
   - Day book = money that moved: receipts, investor money (shown apart from customers), supplier payments, direct expenses marked paid, and office expenses paid. Nothing cancelled, and no unpaid bill.
   - How late = days after the due date. Due today or without a due date is not late. An advance is taken off its own customer's total only.
+  - Expenses: every active bill and expense by its date, whole amounts, paid or not; office expenses only for all projects.
+  - GST for your CA: issued invoices with GST (of a deleted project too) and active bills with GST. "GST to pay" is GST on sales less the GST claimed back, for information only. Cancelled numbers are named in a note.
+  - Flat sales: the same rules as `flatSales` on the dashboard. Shown only when the company sells flats.
+  - In the profit reports "Cost" is without claimed GST, so billed less cost is the profit. "Budget used" is of the whole bills.
+- **Progress PDF** (`GET /api/projects/:projectId/progress-pdf?photos=ids`, owner and admin only): stages and up to 12 chosen site photos for the customer. Never an amount.
 - Company overhead (`company_expenses`, not cancelled) appears only in company-wide reports, next to project figures and never inside them. A report for one project carries no overhead fields. The additive fields are:
   - `projectSpend` (non-void project expenses), `companyOverhead`, `totalSpend` (the two together).
   - `projectRevenue` = issued invoices excluding GST, from the stored invoice totals (`grand_total` minus `tax_amount`, after discount). An invoice with no tax counts in full. The stored tax decides, not `is_gst_invoice`. Draft and cancelled invoices are excluded. Total Invoiced (`totalBilled`, `billed`) still includes GST.
-  - `projectResult` = `projectRevenue` minus `projectSpend`. `profitAfterOverhead` = `projectResult` minus `companyOverhead`, shown as "Company result after overhead". These are management figures and must not be labelled net profit: project spend is the full bill amount, including any GST on it. `profitAfterOverhead` is not the same as `profitEstimate`, which uses accepted quotations and is unchanged.
+  - `projectGstClaimed` = GST on active project bills that is claimed back. `projectResult` = `projectRevenue` less (`projectSpend` less `projectGstClaimed`).
+  - `profitAfterOverhead` = `projectResult` minus `companyOverhead`, shown as "Company result after overhead". These are management figures and must not be labelled net profit: project spend is the full bill amount, including any GST on it. `profitAfterOverhead` is not the same as `profitEstimate`, which uses accepted quotations and is unchanged.
   - `companyOverheadPaid`, `companyOverheadUnpaid`, and `companyNetCashFlowAfterOverhead` = `projectNetCashFlow` minus `companyOverheadPaid`.
   - Monthly and yearly series: `projectRevenue`, `projectResult`, `profitAfterOverhead`, `overhead`, `overheadPaid`, `companyNetCashFlowAfterOverhead`.
 - Overhead counts on its expense date and overhead paid on its paid date, so in a date range paid plus unpaid need not equal overhead.

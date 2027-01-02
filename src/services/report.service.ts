@@ -8,7 +8,9 @@ export interface CompanyResultFigures {
     projectSpend?: number;
     /** Issued invoices excluding GST. Total Invoiced (totalBilled) includes GST. */
     projectRevenue?: number;
-    /** projectRevenue minus projectSpend. */
+    /** GST on bills that the company claims back, so it is not a cost. */
+    projectGstClaimed?: number;
+    /** projectRevenue minus projectSpend, with projectGstClaimed added back. */
     projectResult?: number;
     projectNetCashFlow?: number;
     companyOverhead?: number | null;

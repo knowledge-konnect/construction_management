@@ -19,7 +19,10 @@ export interface ProjectExpenseRecord {
     supplierBillNumber?: string | null;
     billDate?: string | null;
     dueDate?: string | null;
+    /** The whole bill, with its GST. */
     billAmount: number;
+    gstAmount?: number;
+    gstClaim?: boolean;
     expenseType: ProjectExpenseType;
     status: ProjectExpenseStatus;
     visibilityStatus: ProjectExpenseVisibility;
