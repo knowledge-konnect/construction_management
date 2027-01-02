@@ -2,16 +2,13 @@ import { supabaseAdmin } from '../auth.js';
 import { normalizeProjectProgressVisibility } from './normalizers.js';
 
 export async function listProjectProgressUpdatesForProject(projectId: string, companyId: string, externalOnly = false) {
-    const { data: project, error: projectError } = await supabaseAdmin
+    // Both reads start together to save a trip to the database. Rows are only given when the project is this company's.
+    const owned = supabaseAdmin
         .from('projects')
         .select('id')
         .eq('id', projectId)
         .eq('company_id', companyId)
         .maybeSingle();
-
-    if (projectError) throw projectError;
-    if (!project) return [];
-
     let query = supabaseAdmin
         .from('project_progress_updates')
         .select('*, project_stages!project_progress_updates_stage_id_fkey(name)')
@@ -21,8 +18,10 @@ export async function listProjectProgressUpdatesForProject(projectId: string, co
         query = query.eq('visibility_status', 'published');
     }
 
-    const { data, error } = await query.order('update_date', { ascending: false });
+    const [{ data: project, error: projectError }, { data, error }] = await Promise.all([owned, query.order('update_date', { ascending: false })]);
 
+    if (projectError) throw projectError;
+    if (!project) return [];
     if (error) throw error;
     return data ?? [];
 }

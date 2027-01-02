@@ -14,12 +14,11 @@ export function registerProgressRoutes(app: FastifyInstance) {
             }
 
             try {
-                const companyProjectId = await getProjectCompanyId(projectId);
+                const [companyProjectId, updates] = await Promise.all([getProjectCompanyId(projectId), listProjectProgressUpdatesForProject(projectId, membership.companyId)]);
                 if (!companyProjectId || companyProjectId !== membership.companyId) {
                     return reply.status(403).send({ error: 'Forbidden.' });
                 }
 
-                const updates = await listProjectProgressUpdatesForProject(projectId, membership.companyId);
                 return reply.send({ updates });
             } catch (err: any) {
                 app.log.error(err, 'Failed to list project progress updates');

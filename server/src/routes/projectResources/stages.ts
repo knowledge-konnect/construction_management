@@ -14,12 +14,11 @@ export function registerStagesRoutes(app: FastifyInstance) {
             }
 
             try {
-                const companyProjectId = await getProjectCompanyId(projectId);
+                const [companyProjectId, stages] = await Promise.all([getProjectCompanyId(projectId), listProjectStagesForProject(projectId, membership.companyId)]);
                 if (!companyProjectId || companyProjectId !== membership.companyId) {
                     return reply.status(403).send({ error: 'Forbidden.' });
                 }
 
-                const stages = await listProjectStagesForProject(projectId, membership.companyId);
                 return reply.send({ stages });
             } catch (err: any) {
                 app.log.error(err, 'Failed to list project stages');

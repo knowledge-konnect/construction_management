@@ -6,23 +6,24 @@ import { deleteReceiptRow, updateReceiptRow } from '../receipts.js';
 import type { VoidActor } from '../dbConflict.js';
 
 export async function listProjectReceiptsForProject(projectId: string, companyId: string) {
-    const { data: project, error: projectError } = await supabaseAdmin
+    // Both reads start together to save a trip to the database. Rows are only given when the project is this company's.
+    const owned = supabaseAdmin
         .from('projects')
         .select('id')
         .eq('id', projectId)
         .eq('company_id', companyId)
         .maybeSingle();
-
-    if (projectError) throw projectError;
-    if (!project) return [];
-
-    return fetchAllRows((from, to) => supabaseAdmin
+    const rows = fetchAllRows((from, to) => supabaseAdmin
         .from('project_receipts')
         .select('*', { count: 'exact' })
         .eq('project_id', projectId)
         .order('received_date', { ascending: false })
         .order('id', { ascending: true })
         .range(from, to));
+    const [{ data: project, error: projectError }, receipts] = await Promise.all([owned, rows]);
+    if (projectError) throw projectError;
+    if (!project) return [];
+    return receipts;
 }
 // Clients and investors only see receipts the builder published, never voided ones or who entered or voided them.
 export function receiptsVisibleToExternalViewer(rows: any[]): any[] {

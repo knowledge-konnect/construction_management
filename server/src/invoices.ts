@@ -618,13 +618,16 @@ export async function listInvoicesForCompany(companyId: string, projectId?: stri
     if (invoices.length === 0) return [];
 
     const invoiceIds = invoices.map((item) => item.id).filter(Boolean);
-    const items = await fetchAllRowsForIds(invoiceIds, (idChunk, from, to) => supabaseAdmin
-        .from('invoice_items')
-        .select('*', { count: 'exact' })
-        .in('invoice_id', idChunk)
-        .order('display_order', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to));
+    const [items, paymentSummaryByInvoice] = await Promise.all([
+        fetchAllRowsForIds(invoiceIds, (idChunk, from, to) => supabaseAdmin
+            .from('invoice_items')
+            .select('*', { count: 'exact' })
+            .in('invoice_id', idChunk)
+            .order('display_order', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to)),
+        getInvoicePaymentSummaryByInvoiceIds(invoiceIds),
+    ]);
 
     const byInvoice = new Map<string, any[]>();
     for (const row of items) {
@@ -634,8 +637,6 @@ export async function listInvoicesForCompany(companyId: string, projectId?: stri
         bucket.push(row);
         byInvoice.set(invoiceId, bucket);
     }
-
-    const paymentSummaryByInvoice = await getInvoicePaymentSummaryByInvoiceIds(invoiceIds);
 
     return invoices.map((invoice) => {
         const paidAmount = paymentSummaryByInvoice.get(String(invoice.id))?.paid_amount ?? 0;

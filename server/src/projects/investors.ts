@@ -97,20 +97,21 @@ function parseContributionDate(value: unknown): string {
 }
 
 export async function listProjectInvestorsForProject(projectId: string, companyId: string) {
-    const { data: project, error: projectError } = await supabaseAdmin
+    // Both reads start together to save a trip to the database. Rows are only given when the project is this company's.
+    const owned = supabaseAdmin
         .from('projects')
         .select('id')
         .eq('id', projectId)
         .eq('company_id', companyId)
         .maybeSingle();
-    if (projectError) throw projectError;
-    if (!project) return [];
-
-    const { data, error } = await supabaseAdmin
+    const rows = supabaseAdmin
         .from('project_investors')
         .select('*')
         .eq('project_id', projectId)
         .order('created_at', { ascending: false });
+    const [{ data: project, error: projectError }, { data, error }] = await Promise.all([owned, rows]);
+    if (projectError) throw projectError;
+    if (!project) return [];
     if (error) throw error;
     return data ?? [];
 }
