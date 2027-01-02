@@ -1,4 +1,5 @@
 import { AppLoader, DocumentGenerationLoader } from '@/components/loading/Loaders';
+import AddFlats from '@/components/projects/AddFlats';
 import { AppButton } from '@/components/ui/DesignSystem';
 import { Field, SectionCard } from '@/components/ui/Form';
 import { useAuth } from '@/context/AuthContext';
@@ -13,8 +14,8 @@ import { getFlatBilling, nextFlatBillingSequence, saveFlatBilling } from '@/serv
 import { listProjects, type ProjectRecord } from '@/services/project.service';
 import { listProjectUnits, type ProjectUnitRecord } from '@/services/projectUnit.service';
 import { ArrowLeft, Building2, Download, Plus, Save, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { v4 as uuid } from 'uuid';
 
 const PAYMENT_STAGE_OPTIONS = [
@@ -173,6 +174,7 @@ function validate(b: BillingDraft, projectUnitsList: ProjectUnitRecord[] = []): 
 export default function FlatBillingEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { push } = useToast();
   const { user } = useAuth();
   const { company } = useCompany();
@@ -285,6 +287,15 @@ export default function FlatBillingEditor() {
       }
     })();
   }, [id, company, user]);
+
+  // Back from adding a project for this booking
+  const newProjectId = (location.state as { newProjectId?: string } | null)?.newProjectId;
+  const newProjectHandled = useRef(false);
+  useEffect(() => {
+    if (!newProjectId || !projectsLoaded || newProjectHandled.current) return;
+    newProjectHandled.current = true;
+    handleProjectChange(newProjectId);
+  });
 
   const handleProjectChange = (nextProjectId: string) => {
     const selectedProject = eligibleProjects.find((project) => project.id === nextProjectId) ?? null;
@@ -503,8 +514,8 @@ export default function FlatBillingEditor() {
               {!isPropertyDevelopmentEnabled && (
                 <p className="mt-1 text-xs text-amber-600">Flat bookings are available only for property development projects when that business model is enabled.</p>
               )}
-              {isPropertyDevelopmentEnabled && eligibleProjects.length === 0 && (
-                <p className="mt-1 text-xs text-amber-600">There are no eligible property-development projects with flats and units for this company yet.</p>
+              {isPropertyDevelopmentEnabled && projectsLoaded && eligibleProjects.length === 0 && (
+                <AppButton className="mt-2" onClick={() => navigate(`/projects/new?type=property_development&back=${encodeURIComponent('/flat-billing/new')}`)}><Plus className="h-4 w-4" /> Add project</AppButton>
               )}
             </Field>
             <Field label="Flat / Unit" error={errors.projectUnitId ?? errors.flatNo}>
@@ -531,15 +542,22 @@ export default function FlatBillingEditor() {
                   </option>
                 ))}
               </select>
-              {billing.projectId && !isLoadingProjectUnits && projectUnits.length === 0 && (
-                <p className="mt-1 text-xs text-amber-600">Add flats and units to this project before creating a flat booking.</p>
-              )}
             </Field>
             <Field label="Date" error={errors.date}>
               <TextInput type="date" value={billing.date} onChange={(v) => update({ date: v })} />
             </Field>
           </div>
         </SectionCard>
+
+        {billing.projectId && projectsLoaded && !isLoadingProjectUnits && projectUnits.length === 0 ? (
+          <SectionCard title="Add the flats of this project" description="This project has no flats yet. Add them here, then choose one.">
+            <AddFlats
+              projectId={billing.projectId}
+              joint={eligibleProjects.find((project) => project.id === billing.projectId)?.developmentArrangement === 'joint_development'}
+              onAdded={() => { const projectId = billing.projectId; if (projectId) void listProjectUnits(projectId).then(({ units }) => setProjectUnits(units)); }}
+            />
+          </SectionCard>
+        ) : null}
 
         <SectionCard title="Buyer Details">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

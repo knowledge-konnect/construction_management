@@ -7,8 +7,8 @@ import { useNavigate } from 'react-router-dom';
 const steps = [
     { key: 'customer', title: 'Add your first customer', note: 'Name and mobile number are enough.', button: 'Add customer', to: '/customers?new=1' },
     { key: 'quotation', title: 'Make a quotation', note: 'Add the work, the price and the payment plan.', button: 'New quotation', to: '/quotations/new' },
-    { key: 'project', title: 'Start the project', note: 'When the customer says yes, mark the quotation accepted and create the project from it.', button: 'Open quotations', to: '/quotations' },
-    { key: 'payment', title: 'Record the first payment', note: 'Ask for the advance on the project, then record the money.', button: 'Open projects', to: '/projects' },
+    { key: 'project', title: 'Start the project', note: 'From an accepted quotation, or without one.', button: 'New project', to: '/projects/new' },
+    { key: 'payment', title: 'Record the first payment', note: 'Ask for the advance on the project, then record the money.', button: 'Add payment', to: '/invoices?new=receipt' },
 ] as const;
 
 /** For a new company: the first four steps, until they are done. Also accepted quotations that wait for a project. */
@@ -63,7 +63,7 @@ export default function GettingStarted() {
                                         <p className={`text-sm font-medium ${done ? 'text-[var(--text-muted)]' : 'text-[var(--text)]'}`}>{title}</p>
                                         {current ? <p className="text-sm text-[var(--text-secondary)]">{note}</p> : null}
                                     </div>
-                                    {current ? <AppButton onClick={() => navigate(to)}>{button}</AppButton> : null}
+                                    {done ? null : <AppButton variant={current ? 'primary' : 'secondary'} onClick={() => navigate(to)}>{button}</AppButton>}
                                 </li>
                             );
                         })}

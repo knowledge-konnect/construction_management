@@ -4,7 +4,9 @@ import { AppButton, Modal, PremiumCard, StatusPill } from '@/components/ui/Desig
 import { Field, Select, TextInput } from '@/components/ui/Form';
 import RowMenu from '@/components/ui/RowMenu';
 import { useToast } from '@/context/ToastContext';
+import { mobileDigits } from '@/lib/contactMatch';
 import { investorAccessStatus } from '@/lib/investorStatus';
+import { listFlatBillings } from '@/services/flatBilling.service';
 import { createPartyResult, listParties, updatePartyResult, type PartyRecord } from '@/services/party.service';
 import type { ProjectRecord } from '@/services/project.service';
 import {
@@ -20,7 +22,7 @@ import {
 } from '@/services/projectCost.service';
 import { Ban, Link2, UserPlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 const NEW = 'new';
 type Kind = 'customer' | 'investor';
@@ -35,6 +37,7 @@ const clientStatus = {
 /** Who outside the company can open this project, and the way to invite them from here. */
 export default function ProjectPeopleCard({ project }: { project: ProjectRecord }) {
     const { push } = useToast();
+    const navigate = useNavigate();
     const [clients, setClients] = useState<ProjectClientAccessRecord[]>([]);
     const [investors, setInvestors] = useState<ProjectInvestorRecord[]>([]);
     const [loading, setLoading] = useState(true);
@@ -42,6 +45,7 @@ export default function ProjectPeopleCard({ project }: { project: ProjectRecord 
     const [invite, setInvite] = useState<PortalInvite | null>(null);
     const [removing, setRemoving] = useState<{ kind: Kind; id: string; label: string } | null>(null);
     const [busy, setBusy] = useState(false);
+    const [needsBooking, setNeedsBooking] = useState(false);
     const isApartment = project.businessModel === 'property_development';
     const customer = project.customer ?? null;
 
@@ -57,10 +61,12 @@ export default function ProjectPeopleCard({ project }: { project: ProjectRecord 
         setBusy(true);
         const all = await listParties(undefined, kind, '', { activeOnly: true });
         setBusy(false);
-        // A house has one customer, so only that customer can be invited. An apartment has many buyers.
-        const own = kind === 'customer' && !isApartment ? all.filter((party) => party.id === customer?.partyId) : all;
+        // A house has one customer, so only that customer can be invited. An apartment has many buyers, each with a booking.
+        const phones = kind === 'customer' && isApartment ? new Set((await listFlatBillings(project.companyId, project.id)).filter((one) => one.bookingStatus !== 'Cancelled').map((one) => mobileDigits(one.buyerPhone))) : null;
+        const own = kind !== 'customer' ? all : phones ? all.filter((party) => phones.has(mobileDigits(party.mobile))) : all.filter((party) => party.id === customer?.partyId);
         if (kind === 'customer' && own.length === 0) {
-            push('error', isApartment ? 'Add the buyer in Customers first.' : 'Save this customer once in Customers, then invite again.');
+            if (isApartment) setNeedsBooking(true);
+            else push('error', 'Save this customer once in Customers, then invite again.');
             return;
         }
         const fixed = kind === 'customer' && !isApartment;
@@ -187,6 +193,13 @@ export default function ProjectPeopleCard({ project }: { project: ProjectRecord 
             ) : null}
             {!loading && !isApartment && !customer ? (
                 <p className="mt-3 text-sm text-[var(--text-secondary)]">This project has no customer yet. <Link className="font-medium text-[var(--primary-fg)] underline" to={`/projects/${project.id}/edit`}>Add the customer</Link> to invite them.</p>
+            ) : null}
+
+            {needsBooking ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-4 py-3">
+                    <p className="text-sm text-[var(--text)]">A buyer can be invited after a flat is booked for them.</p>
+                    <AppButton onClick={() => navigate('/flat-billing/new', { state: { newProjectId: project.id } })}>Book a flat</AppButton>
+                </div>
             ) : null}
 
             {form ? (
