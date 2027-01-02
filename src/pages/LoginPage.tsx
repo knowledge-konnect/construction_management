@@ -285,7 +285,7 @@ export default function LoginPage() {
                 </div>
             </AuthCard>
 
-            <p className={`${isRegister ? 'mt-3 [@media(min-width:1024px)_and_(max-height:700px)]:hidden' : 'mt-4'} text-center text-xs leading-5 text-[var(--text-secondary)]`}>By continuing, you agree to use BuilderDocs responsibly and keep your account credentials secure.</p>
+            <p className={`${isRegister ? 'mt-3' : 'mt-4'} text-center text-xs leading-5 text-[var(--text-secondary)]`}>{isRegister ? 'By creating an account, you agree to the' : 'See our'} <Link to="/terms" className="font-semibold underline">Terms</Link> and <Link to="/privacy" className="font-semibold underline">Privacy policy</Link>.</p>
         </AuthShell>
     );
 }

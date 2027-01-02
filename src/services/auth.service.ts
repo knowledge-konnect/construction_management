@@ -95,7 +95,7 @@ function buildAuthUser(raw: { id: string; email?: string | null; phone?: string 
 // refresh-and-retry logic calls back into refreshAccessToken() below, so
 // this file must not depend on apiClient to avoid a circular refresh loop.
 
-async function apiPost<T>(path: string, body: unknown, token?: string | null): Promise<{ data?: T; error?: string }> {
+async function apiPost<T>(path: string, body: unknown, token?: string | null): Promise<{ data?: T; error?: string; status?: number }> {
     try {
         const res = await fetch(`${API_BASE}${path}`, {
             method: 'POST',
@@ -106,7 +106,7 @@ async function apiPost<T>(path: string, body: unknown, token?: string | null): P
             body: JSON.stringify(body),
         });
         const json = await res.json().catch(() => null);
-        if (!res.ok) return { error: toUserFacingApiError({ status: res.status, error: json?.error }) };
+        if (!res.ok) return { error: toUserFacingApiError({ status: res.status, error: json?.error }), status: res.status };
         return { data: json as T };
     } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
@@ -116,13 +116,13 @@ async function apiPost<T>(path: string, body: unknown, token?: string | null): P
     }
 }
 
-async function apiGet<T>(path: string, token: string): Promise<{ data?: T; error?: string }> {
+async function apiGet<T>(path: string, token: string): Promise<{ data?: T; error?: string; status?: number }> {
     try {
         const res = await fetch(`${API_BASE}${path}`, {
             headers: { Authorization: `Bearer ${token}` },
         });
         const json = await res.json().catch(() => null);
-        if (!res.ok) return { error: toUserFacingApiError({ status: res.status, error: json?.error }) };
+        if (!res.ok) return { error: toUserFacingApiError({ status: res.status, error: json?.error }), status: res.status };
         return { data: json as T };
     } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
@@ -131,6 +131,9 @@ async function apiGet<T>(path: string, token: string): Promise<{ data?: T; error
         return { error: networkErrorMessage() };
     }
 }
+
+// The sign-in itself was refused. Too many requests, a broken server and no answer at all are not that.
+const isRefused = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 // ─── Refresh ────────────────────────────────────────────────────────────────────
 
@@ -143,12 +146,16 @@ export async function refreshAccessToken(): Promise<string | null> {
     if (inFlightRefresh) return inFlightRefresh;
 
     const refreshToken = getRefreshToken();
-    if (!refreshToken) return null;
+    if (!refreshToken) {
+        clearTokens();
+        return null;
+    }
 
     inFlightRefresh = (async () => {
-        const { data, error } = await apiPost<{ token: string; refreshToken: string }>('/api/refresh', { refreshToken });
-        if (error || !data?.token) {
-            clearTokens();
+        const { data, status } = await apiPost<{ token: string; refreshToken: string }>('/api/refresh', { refreshToken });
+        if (!data?.token) {
+            // Only the server's "no" ends the sign-in. A lost connection or a busy server does not.
+            if (isRefused(status)) clearTokens();
             return null;
         }
         saveTokens(data.token, data.refreshToken);
@@ -228,25 +235,31 @@ export async function changePassword(currentPassword: string, newPassword: strin
     return { ok: true };
 }
 
+type MeAnswer = { user: { id: string; email: string | null; phone?: string | null; fullName?: string | null; mustChangePassword?: boolean } };
+const TRY_FOR_MS = 90_000; // the server may need a minute to wake up
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
 export async function getCurrentUser(): Promise<AuthUser | null> {
-    const token = getToken();
-    if (!token) return null;
-
-    let { data, error } = await apiGet<{ user: { id: string; email: string | null; phone?: string | null; fullName?: string | null; mustChangePassword?: boolean } }>('/api/me', token);
-
-    if (error && !data) {
-        // Access token may simply have expired — try a silent refresh before giving up.
-        const refreshed = await refreshAccessToken();
-        if (refreshed) {
-            ({ data, error } = await apiGet<{ user: { id: string; email: string | null; phone?: string | null; fullName?: string | null; mustChangePassword?: boolean } }>('/api/me', refreshed));
+    const started = Date.now();
+    let renewed = false;
+    while (true) {
+        const token = getToken();
+        if (!token) return null;
+        const { data, status } = await apiGet<MeAnswer>('/api/me', token);
+        if (data) return buildAuthUser(data.user);
+        if (isRefused(status)) {
+            // The access token may simply have expired: renew it once, now that the server answers
+            if (!renewed && (await refreshAccessToken())) {
+                renewed = true;
+                continue;
+            }
+            // Refused for good. After a lost connection the refresh token is still here, and the next visit tries again.
+            if (renewed) clearTokens();
+            return null;
         }
+        if (Date.now() - started > TRY_FOR_MS) return null;
+        await wait(2000);
     }
-
-    if (error || !data) {
-        clearTokens();
-        return null;
-    }
-    return buildAuthUser(data.user);
 }
 
 export async function updateProfile(input: { fullName: string; phone: string | null }): Promise<AuthResult> {

@@ -231,6 +231,10 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - Contributions are voided with a reason, never deleted. Voided contributions are excluded from every total, report and the investor portal, and cannot be edited.
 - Company-level investor contribution endpoints are restricted to owner/admin.
 
+### Limits and staying signed in
+- At most 300 requests a minute: for each signed-in person, and otherwise for each internet address. Sign-in and sign-up have their own lower limits by address.
+- The website signs a person out only when the server says the sign-in is no longer valid (401). A lost connection, a busy server or one that is waking up never does.
+
 ### Deleting an account
 
 - A person deletes their own account with their password (`DELETE /api/me`, `close_account`). Name, email, phone and password are removed at once; the user id stays, because records name who made them.

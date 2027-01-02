@@ -9,7 +9,6 @@ Observed by comparing the root documentation with the implementation. Source cod
 | Migration runner | `PROJECT_CONTEXT.md` §8 and `ARCHITECTURE.md` §10: no runner in package scripts | Root `package.json` has `npm run migrate` → `server/scripts/migrate.cjs` (psql-based, needs `DATABASE_URL`, tracks checksums in `schema_migrations`, skips `DESTRUCTIVE`/`rollback` files). Verified 2026-12-18 on the development database: `public.schema_migrations` does not exist (only Supabase's `auth.` and `realtime.` ones) and Supabase's own migration list is empty, so the runner has never been used there and its schema came from another route (likely the schema dump). Running `npm run migrate` now would try to re-apply 0001 onward. Baseline the ledger first (procedure below). |
 | RLS | `PROJECT_CONTEXT.md` §8: public-table RLS policies not comprehensively implemented in migrations | `server/builderdocs_final_schema.sql` enables RLS on the `public` tables. Live DB state is not verifiable from the repo. |
 | Backend build script | `ARCHITECTURE.md` §10 mentions `npm run backend` scripts | Actual scripts: `backend:dev`, `backend:build`, `backend:start`. |
-| `TRUST_PROXY` | Not documented in `ARCHITECTURE.md` env list | Present in `server/.env.example`, but nothing in `server/src` reads it or sets Fastify `trustProxy`. |
 
 ## Code and repo
 
@@ -29,7 +28,6 @@ Observed by comparing the root documentation with the implementation. Source cod
   - Changing a project's business type does not regenerate its stages (the edit form warns).
   - Project edits use a simple `updated_at` check, and only the Edit Project form sends it.
   - Direct expenses are paid or unpaid only: the API refuses `partially_paid` for them and reports treat a legacy `partially_paid` direct row as unpaid. No database constraint enforces this yet, and no existing record was changed.
-  - Supplier payment integrity is still application-level: two simultaneous payments can both pass the overpayment check, voided payments can still be edited, and a bill with active payments can be voided. Planned for a later phase of the expense work.
   - One supplier bill in the development database (company Sohi Constructions, project Ramana Royale, bill no. 8663343, 5,00,000, 2026-11-05) is marked `paid` with no payment records and no supplier. Reports now show its full amount as supplier outstanding. It needs manual verification: record the real payment, or mark it unpaid, once the owner confirms.
   - `src/components/projects/tabs/` now holds only `ProjectInvestorsPanel.tsx` and `shared.tsx`; the other panels live in `ProjectDetailTabs.tsx`.
 
