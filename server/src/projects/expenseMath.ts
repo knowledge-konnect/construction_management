@@ -69,6 +69,14 @@ function money(value: unknown): number {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/**
+ * GST in a bill that the company claims back, so it is not a cost. 0 for a void row, GST that is not claimed, and every
+ * row before migration 0062. Used for profit only: spending, budgets and what is still to pay use the whole bill.
+ */
+export function claimedGst(row: { status?: string | null; gst_amount?: unknown; gst_claim?: unknown }): number {
+    return isActiveExpense(row) && row.gst_claim === true ? money(row.gst_amount) : 0;
+}
+
 export function isActiveExpense(row: ExpenseMathExpense): boolean {
     return (row.status ?? 'void') !== 'void';
 }

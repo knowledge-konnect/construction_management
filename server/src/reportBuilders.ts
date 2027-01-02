@@ -1,13 +1,14 @@
-import { addDays, dashboardToday } from './dashboardInsights.js';
+import { addDays, bookingDetails, bookingSchedules, dashboardToday, isPaidSchedule, summarizeFlatSales } from './dashboardInsights.js';
 import { invoiceRevenue, isIssuedInvoice } from './companyOverhead.js';
-import { expenseAmounts, expenseKind, isActiveExpense, sumActivePaymentsByExpense } from './projects/expenseMath.js';
+import { claimedGst, expenseAmounts, expenseKind, isActiveExpense, sumActivePaymentsByExpense } from './projects/expenseMath.js';
 import { buildCompanyFinancialReport, buildCompanyResultFromSource, summarizeReceivables, toMoney } from './routeHelpers.js';
+import { gstStateName } from './shared/constants.js';
 import type { Report, ReportCell, ReportColumn, ReportRow } from './shared/report.js';
 
 // The rows behind each report. Pure functions on the same source as the dashboard, with the same rules (BUSINESS_RULES.md, 13).
 
 type Row = Record<string, any>;
-export type ReportSource = { projects: Row[]; invoices: Row[]; expenses: Row[]; receipts: Row[]; allocations: Row[]; investors: Row[]; customers: Row[]; expensePayments: Row[]; companyExpenses: Row[] | null; investorNames?: Map<string, string> };
+export type ReportSource = { projects: Row[]; invoices: Row[]; expenses: Row[]; receipts: Row[]; allocations: Row[]; investors: Row[]; customers: Row[]; expensePayments: Row[]; companyExpenses: Row[] | null; investorNames?: Map<string, string>; supplierGstins?: Map<string, string> };
 export type Period = { from: string | null; to: string | null };
 
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -218,7 +219,10 @@ export function toPay(source: ReportSource, projectId: string | null, today = da
 
 // ── Project profit and month summary ────────────────────────────────────────────
 
-/** One project in the period: billed without GST, received, cost, and the profit, which is billed less cost. */
+/** What a bill costs the company: the bill without the GST that is claimed back. */
+const costOf = (row: Row) => toMoney(row.bill_amount) - claimedGst(row);
+
+/** One project in the period: billed without GST, received, cost, and the profit, which is billed less cost. The budget is compared with the whole bills. */
 function projectNumbers(source: ReportSource, period: Period) {
     const all = !period.from && !period.to;
     return source.projects.map((project) => {
@@ -227,15 +231,15 @@ function projectNumbers(source: ReportSource, period: Period) {
         const receipts = source.receipts.filter((row) => mine(row) && !row.voided_at && (all || inside(period, dayOf(row.received_date, row.created_at))));
         const costs = source.expenses.filter((row) => mine(row) && isActiveExpense(row) && (all || inside(period, dayOf(row.bill_date, row.created_at))));
         const billed = sum(invoices, invoiceRevenue);
-        const cost = sum(costs, (row) => toMoney(row.bill_amount));
+        const cost = sum(costs, costOf);
         const received = sum(receipts, (row) => toMoney(row.amount));
         const value = toMoney(project.contract_amount) || toMoney(project.projected_sales_value);
         const budget = toMoney(project.budget_amount);
-        return { project, costs, billed, received, cost, profit: round(billed - cost), value, budget, used: budget > 0 ? Math.round((cost / budget) * 100) : null };
+        return { project, costs, billed, received, cost, profit: round(billed - cost), value, budget, used: budget > 0 ? Math.round((sum(costs, (row) => toMoney(row.bill_amount)) / budget) * 100) : null };
     });
 }
 
-const costNote = 'Profit here is the work billed without GST, less every bill and expense. A purchase bill is counted with its GST. Work that is done but not billed yet is not in it.';
+const costNote = 'Profit here is the work billed without GST, less every bill and expense. GST that you claim back on a bill is not counted as a cost. Work that is done but not billed yet is not in it.';
 
 export function projectProfit(source: ReportSource, period: Period, projectId: string | null): Report {
     const list = projectNumbers(source, period);
@@ -249,7 +253,7 @@ export function projectProfit(source: ReportSource, period: Period, projectId: s
         const group = (of: (row: Row) => string) => [...new Set(one.costs.map(of))]
             .map((name) => {
                 const rows = one.costs.filter((row) => of(row) === name);
-                return { name, many: rows.length, amount: sum(rows, (row) => toMoney(row.bill_amount)) };
+                return { name, many: rows.length, amount: sum(rows, costOf) };
             })
             .sort((a, b) => b.amount - a.amount);
         const costTable = (title: string, first: string, rows: ReturnType<typeof group>) => ({
@@ -327,7 +331,7 @@ export function monthSummary(source: ReportSource, period: Period, today = dashb
                     ...(other.billed || other.received ? [{ cells: ['No project', other.billed, other.received, 0, other.billed] }] : []),
                     ...(office ? [{ cells: ['Office expenses', null, null, office, -office] }] : []),
                 ],
-                total: ['Total', result.projectRevenue, received, round(result.projectSpend + office), profit],
+                total: ['Total', result.projectRevenue, received, round(result.projectSpend - result.projectGstClaimed + office), profit],
             },
             ...(weeks.length > 1 ? [{
                 title: 'Week by week', empty: '',
@@ -351,6 +355,178 @@ function weeksOf({ from, to }: Period, entries: Entry[], today: string) {
         weeks.push({ name: `${Number(start.slice(8))} to ${Number(end.slice(8))}`, in: sum(mine, (one) => one.in), out: sum(mine, (one) => one.out) });
     }
     return weeks;
+}
+
+// ── Expenses ────────────────────────────────────────────────────────────────────
+
+/** Every bill and expense of the dates, paid or not. Whole amounts, as on the dashboard. Office expenses only for the whole company. */
+export function expenseReport(source: ReportSource, period: Period, projectId: string | null): Report {
+    const inScope = scopeOf(source, projectId);
+    const projects = nameMap(source.projects);
+    const paid = sumActivePaymentsByExpense(source.expensePayments);
+    const lines = [
+        ...source.expenses.filter(inScope).filter(isActiveExpense).map((row) => ({
+            day: dayOf(row.bill_date, row.created_at), name: row.supplier_name || row.description || row.category || 'Expense', supplier: row.supplier_name || 'No supplier', type: row.category || 'Other',
+            where: projects.get(String(row.project_id)) || 'No project', amount: toMoney(row.bill_amount), left: round(expenseAmounts(row, paid).outstanding), to: { kind: 'expense' as const, id: String(row.id) },
+        })),
+        ...(projectId ? [] : source.companyExpenses ?? []).filter((row) => row.status === 'paid' || row.status === 'unpaid').map((row) => ({
+            day: dayOf(row.expense_date), name: row.vendor_name || row.description || row.category || 'Office', supplier: row.vendor_name || 'No supplier', type: row.category || 'Office expense',
+            where: 'Office', amount: toMoney(row.amount), left: row.status === 'unpaid' ? toMoney(row.amount) : 0, to: { kind: 'office' as const, id: String(row.id) },
+        })),
+    ].filter((one) => (!period.from && !period.to) || inside(period, one.day)).sort((a, b) => b.day.localeCompare(a.day) || b.amount - a.amount);
+    const spent = sum(lines, (one) => one.amount);
+    const left = sum(lines, (one) => one.left);
+    const group = (title: string, first: string, of: (one: (typeof lines)[number]) => string) => {
+        const rows = [...new Set(lines.map(of))].map((name) => {
+            const mine = lines.filter((one) => of(one) === name);
+            return { name, many: mine.length, amount: sum(mine, (one) => one.amount) };
+        }).sort((a, b) => b.amount - a.amount);
+        return {
+            title, empty: 'Nothing was spent in these dates.',
+            columns: [column(first, 'text', 'title'), column('Bills', 'number', 'note'), column('Part of all', 'percent', 'note'), column('Amount', 'money', 'main')],
+            rows: rows.map((one): ReportRow => ({ cells: [one.name, one.many, spent ? Math.round((one.amount / spent) * 100) : 0, one.amount] })),
+            total: ['Total', lines.length, null, spent] as ReportCell[],
+        };
+    };
+    return {
+        id: 'expenses', title: 'Expenses', scope: scopeName(source, projectId), ...period,
+        figures: [{ name: 'Spent', value: spent }, { name: 'Paid', value: round(spent - left) }, { name: 'Not paid yet', value: left, ...(left > 0 && { tone: 'late' as const }) }],
+        tables: [
+            group('By type', 'Type', (one) => one.type),
+            group('By supplier', 'Supplier', (one) => one.supplier),
+            ...(projectId ? [] : [group('By project', 'Project', (one) => one.where)]),
+            {
+                title: 'Every bill and expense', empty: 'Nothing was spent in these dates.',
+                columns: [column('Date', 'date', 'note'), column('Name', 'text', 'title'), column('Type', 'text', 'note'), column('Project', 'text', 'note'), column('Not paid yet', 'money', 'note'), column('Amount', 'money', 'main')],
+                rows: lines.map((one): ReportRow => ({ cells: [one.day, one.name, one.type, one.where, one.left, one.amount], to: one.to })),
+                total: ['Total', '', '', '', left, spent],
+            },
+        ],
+        notes: ['Bills are counted on their bill date, paid or not, with their GST. Money that was really paid is in the Day book.'],
+    };
+}
+
+// ── GST for the CA ──────────────────────────────────────────────────────────────
+
+/**
+ * Issued invoices with GST and bills with GST, by invoice and bill date. Of every project, a deleted one too, because
+ * its invoices still belong in the GST return. The CA decides what is really due, so this only adds up.
+ */
+export function gstReport(source: ReportSource, period: Period): Report {
+    const all = !period.from && !period.to;
+    const customers = nameMap(source.customers);
+    const dated = source.invoices.map((row) => ({ row, day: dayOf(row.invoice_date, row.created_at) })).filter((one) => all || inside(period, one.day));
+    const issued = dated.filter(({ row }) => isIssuedInvoice(row));
+    const sales = issued.filter(({ row }) => row.is_gst_invoice || toMoney(row.tax_amount) > 0).map(({ row, day }) => {
+        const tax = toMoney(row.tax_amount);
+        const parts = row.tax_breakup ?? {};
+        const igst = toMoney(parts.igst_amount);
+        const sgst = toMoney(parts.sgst_amount);
+        const before = round(toMoney(row.grand_total) - tax);
+        // An old invoice has only its total tax. It is shown as CGST and SGST only when it says so.
+        const split = Math.abs(round(toMoney(parts.cgst_amount) + sgst + igst) - tax) < 0.02;
+        const rates: Array<{ rate: number; before: number; tax: number }> = split && Array.isArray(parts.rates) && parts.rates.length
+            ? parts.rates.map((one: Row) => ({ rate: Number(one.rate), before: toMoney(one.taxable_amount), tax: toMoney(one.tax_amount) }))
+            : [{ rate: before > 0 ? Math.round((tax / before) * 100) : 0, before, tax }];
+        return { row, day, before, tax, cgst: split ? toMoney(parts.cgst_amount) : null, sgst: split ? sgst : null, igst: split ? igst : null, rates };
+    }).sort((a, b) => a.day.localeCompare(b.day) || String(a.row.invoice_number).localeCompare(String(b.row.invoice_number)));
+    const byRate = [...new Set(sales.flatMap((one) => one.rates.map((part) => part.rate)))].sort((a, b) => a - b).map((rate) => {
+        const mine = sales.flatMap((one) => one.rates.filter((part) => part.rate === rate));
+        return { rate, before: sum(mine, (one) => one.before), tax: sum(mine, (one) => one.tax) };
+    });
+    const active = source.expenses.filter(isActiveExpense).map((row) => ({ row, day: dayOf(row.bill_date, row.created_at), gst: toMoney(row.gst_amount), claimed: claimedGst(row) })).filter((one) => all || inside(period, one.day));
+    const bills = active.filter((one) => one.gst > 0).sort((a, b) => a.day.localeCompare(b.day));
+    const withoutGst = active.length - bills.length;
+    const noGstInvoices = issued.length - sales.length;
+    const cancelled = dated.filter(({ row }) => row.status === 'Cancelled' && row.invoice_number).map(({ row }) => String(row.invoice_number)).sort();
+    const onSales = sum(sales, (one) => one.tax);
+    const claimed = sum(bills, (one) => one.claimed);
+    const due = round(onSales - claimed);
+    return {
+        id: 'gst', title: 'GST for your CA', scope: 'Whole company', ...period,
+        figures: [
+            { name: 'Sales before GST', value: sum(sales, (one) => one.before) },
+            { name: 'GST on sales', value: onSales },
+            { name: 'GST you claim back', value: claimed },
+            { name: due < 0 ? 'More claimed than charged' : 'GST to pay', value: Math.abs(due) },
+        ],
+        tables: [
+            {
+                title: 'Sales: invoices with GST', empty: 'No GST invoices in these dates.',
+                columns: [column('Date', 'date', 'note'), column('Invoice', 'text', 'note'), column('Customer', 'text', 'title'), column('GSTIN', 'text'), column('Place', 'text'), column('Before GST', 'money', 'note'), column('CGST', 'money'), column('SGST', 'money'), column('IGST', 'money'), column('GST', 'money', 'main')],
+                rows: sales.map((one): ReportRow => ({ cells: [one.day, one.row.invoice_number ?? '', customers.get(String(one.row.customer_id)) || 'Customer', one.row.customer_gstin_snapshot || 'None', one.row.place_of_supply_state_code ? gstStateName(String(one.row.place_of_supply_state_code)) : '', one.before, one.cgst, one.sgst, one.igst, one.tax], to: { kind: 'invoice', id: String(one.row.id) } })),
+                total: ['Total', '', '', '', '', sum(sales, (one) => one.before), sum(sales, (one) => one.cgst ?? 0), sum(sales, (one) => one.sgst ?? 0), sum(sales, (one) => one.igst ?? 0), onSales],
+            },
+            ...(byRate.length > 1 ? [{
+                title: 'Sales by GST rate', empty: '',
+                columns: [column('Rate', 'text', 'title'), column('Before GST', 'money', 'note'), column('GST', 'money', 'main')],
+                rows: byRate.map((one): ReportRow => ({ cells: [`${one.rate}%`, one.before, one.tax] })),
+                total: ['Total', sum(byRate, (one) => one.before), sum(byRate, (one) => one.tax)] as ReportCell[],
+            }] : []),
+            {
+                title: 'Purchases: bills with GST', empty: 'No bills with GST in these dates. Add the GST when you save a bill.',
+                columns: [column('Date', 'date', 'note'), column('Bill', 'text', 'note'), column('Supplier', 'text', 'title'), column('GSTIN', 'text'), column('Before GST', 'money', 'note'), column('Claimed back', 'money', 'note'), column('GST', 'money', 'main')],
+                rows: bills.map((one): ReportRow => ({ cells: [one.day, one.row.supplier_bill_number ?? '', one.row.supplier_name || one.row.description || 'Supplier', source.supplierGstins?.get(String(one.row.party_id)) || 'None', round(toMoney(one.row.bill_amount) - one.gst), one.claimed, one.gst], to: { kind: 'expense', id: String(one.row.id) } })),
+                total: ['Total', '', '', '', sum(bills, (one) => toMoney(one.row.bill_amount) - one.gst), claimed, sum(bills, (one) => one.gst)],
+            },
+        ],
+        notes: [
+            'This adds up what is saved here, to send to your CA. Your CA checks what can be claimed and what is to pay.',
+            ...(withoutGst ? [`${withoutGst} ${withoutGst === 1 ? 'bill or expense has' : 'bills and expenses have'} no GST saved, so they are not in the list. Office expenses are not in it either.`] : []),
+            ...(noGstInvoices ? [`${noGstInvoices} ${noGstInvoices === 1 ? 'invoice' : 'invoices'} without GST, ${sum(issued, ({ row }) => (row.is_gst_invoice || toMoney(row.tax_amount) > 0 ? 0 : toMoney(row.grand_total))).toLocaleString('en-IN')} rupees in all, not in the list.`] : []),
+            ...(cancelled.length ? [`Cancelled invoices: ${cancelled.join(', ')}.`] : []),
+        ],
+    };
+}
+
+// ── Flat sales ──────────────────────────────────────────────────────────────────
+
+/** Flats sold up to today, on the rules of the dashboard's flat sales (summarizeFlatSales): cancelled bookings never count, a draft is never late. */
+export function flatSales(source: ReportSource, bookings: Row[], projectId: string | null, today = dashboardToday()): Report {
+    const sites = source.projects.filter((row) => row.business_model === 'property_development' && (!projectId || row.id === projectId));
+    const ids = new Set(sites.map((row) => String(row.id)));
+    const totals = summarizeFlatSales(bookings, ids, today);
+    const sold = bookings.filter((row) => ids.has(String(row.project_id ?? '')) && String(bookingDetails(row)?.booking_status ?? '').toLowerCase() !== 'cancelled').map((row) => {
+        const details = bookingDetails(row) ?? {};
+        const draft = String(details.booking_status ?? '').toLowerCase() === 'draft';
+        const plan = bookingSchedules(row);
+        const open = plan.filter((one) => !isPaidSchedule(one) && toMoney(one.amount) > 0);
+        const price = toMoney(details.agreement_value ?? row.grand_total);
+        const paid = sum(plan.filter(isPaidSchedule), (one) => toMoney(one.amount));
+        return {
+            id: String(row.id), projectId: String(row.project_id), buyer: [row.customers].flat()[0]?.name || 'Buyer', flat: [details.block_tower, details.flat_no].filter(Boolean).join(' ') || 'No flat yet', draft, price, paid,
+            left: round(Math.max(0, price - paid)),
+            late: draft ? 0 : sum(open.filter((one) => one.due_date && dayOf(one.due_date) < today), (one) => toMoney(one.amount)),
+            next: draft ? '' : open.map((one) => dayOf(one.due_date)).filter((day) => day >= today).sort()[0] ?? '',
+        };
+    }).sort((a, b) => b.late - a.late || b.left - a.left);
+    const names = nameMap(source.projects);
+    const perSite = sites.map((site) => {
+        const mine = sold.filter((one) => one.projectId === site.id);
+        // With a landowner only the builder's share is for sale
+        const forSale = Number(site.builder_share_units ?? 0) || Number(site.total_project_flats ?? 0);
+        return { site, many: mine.length, unsold: forSale ? Math.max(0, forSale - mine.length) : null, price: sum(mine, (one) => one.price), paid: sum(mine, (one) => one.paid), left: sum(mine, (one) => one.left), late: sum(mine, (one) => one.late) };
+    }).sort((a, b) => b.price - a.price);
+    const late = totals?.overdue.amount ?? 0;
+    return {
+        id: 'flats', title: 'Flat sales', scope: scopeName(source, projectId), from: null, to: today,
+        figures: [{ name: 'Sold for', value: totals?.agreementValue ?? 0 }, { name: 'Paid', value: totals?.paid ?? 0 }, { name: 'Left to collect', value: totals?.balanceDue ?? 0 }, { name: 'Late', value: late, tone: late > 0 ? 'late' : 'good' }],
+        tables: [
+            {
+                title: 'Each project', empty: 'No project with flats to sell yet.',
+                columns: [column('Project', 'text', 'title'), column('Sold', 'number', 'note'), column('Not sold', 'number', 'note'), column('Sold for', 'money', 'note'), column('Paid', 'money', 'note'), column('Late', 'money', 'note'), column('Left to collect', 'money', 'main')],
+                rows: perSite.map((one): ReportRow => ({ cells: [String(one.site.name ?? ''), one.many, one.unsold, one.price, one.paid, one.late, one.left], to: { kind: 'project', id: String(one.site.id) }, ...(one.late > 0 && { late: true }) })),
+                total: ['Total', sold.length, perSite.some((one) => one.unsold !== null) ? sum(perSite, (one) => one.unsold ?? 0) : null, sum(perSite, (one) => one.price), sum(perSite, (one) => one.paid), sum(perSite, (one) => one.late), sum(perSite, (one) => one.left)],
+            },
+            {
+                title: 'Each flat', empty: 'No flats sold yet.',
+                columns: [column('Flat', 'text', 'note'), column('Buyer', 'text', 'title'), ...(projectId ? [] : [column('Project', 'text', 'note')]), column('Price', 'money', 'note'), column('Paid', 'money', 'note'), column('Next payment', 'date', 'note'), column('Late', 'money', 'note'), column('Left to pay', 'money', 'main')],
+                rows: sold.map((one): ReportRow => ({ cells: [`${one.flat}${one.draft ? ' (draft)' : ''}`, one.buyer, ...(projectId ? [] : [names.get(one.projectId) ?? '']), one.price, one.paid, one.next || null, one.late, one.left], to: { kind: 'booking', id: one.id }, ...(one.late > 0 && { late: true }) })),
+                total: ['Total', '', ...(projectId ? [] : ['']), sum(sold, (one) => one.price), sum(sold, (one) => one.paid), null, sum(sold, (one) => one.late), sum(sold, (one) => one.left)],
+            },
+        ],
+        notes: ['Paid is what is marked as paid in the payment plan of each flat. Cancelled bookings are not counted.'],
+    };
 }
 
 // ── Statements ──────────────────────────────────────────────────────────────────

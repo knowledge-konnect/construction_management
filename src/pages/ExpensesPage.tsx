@@ -5,6 +5,7 @@ import VoidReasonField from '@/components/VoidReasonField';
 import NamePicker from '@/components/ui/NamePicker';
 import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
+import { gstChoiceOf, gstInside, type GstChoice } from '@/lib/billGst';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { todayISODate } from '@/lib/defaults';
@@ -40,6 +41,9 @@ const emptyForm = {
     billDate: '',
     dueDate: '',
     billAmount: '',
+    gstChoice: '0' as GstChoice,
+    gstTyped: '', // only for 'other'
+    gstClaim: true,
     status: 'unpaid' as 'unpaid' | 'partially_paid' | 'paid' | 'void',
     visibilityStatus: 'internal' as 'internal' | 'published',
 };
@@ -91,6 +95,9 @@ export default function ExpensesPage() {
     const [paymentForm, setPaymentForm] = useState(emptyPaymentForm);
     const [paymentSaving, setPaymentSaving] = useState(false);
     const [selectedProjectId, setSelectedProjectId] = useState(searchParams.get('projectId') ?? '');
+
+    const hasGstNumber = Boolean(company?.settings.gstin?.trim());
+    const gstAmount = form.gstChoice === 'other' ? Number(form.gstTyped || 0) : gstInside(Number(form.billAmount || 0), Number(form.gstChoice));
 
     const getPaidAmount = (expense: ProjectExpenseRecord) => {
         // The server computes paid and outstanding with the same rules as the reports (GET /api/project-expenses).
@@ -228,6 +235,7 @@ export default function ExpensesPage() {
             expenseType: workflow === 'supplier' ? 'supplier_bill' : 'direct',
             category: workflow === 'supplier' ? 'Materials' : 'Labour',
             billDate: todayISODate(),
+            gstClaim: hasGstNumber,
             status: workflow === 'supplier' ? 'unpaid' : 'paid', // most small expenses are paid on the spot
         });
         setStatusAtModalOpen('unpaid');
@@ -267,6 +275,9 @@ export default function ExpensesPage() {
             billDate: expense.billDate ?? '',
             dueDate: expense.dueDate ?? '',
             billAmount: String(expense.billAmount ?? 0),
+            gstChoice: gstChoiceOf(expense.billAmount, expense.gstAmount ?? 0),
+            gstTyped: expense.gstAmount ? String(expense.gstAmount) : '',
+            gstClaim: expense.gstAmount ? expense.gstClaim === true : hasGstNumber,
             status: expense.status,
             visibilityStatus: expense.visibilityStatus,
         });
@@ -305,6 +316,10 @@ export default function ExpensesPage() {
         }
 
         const billAmount = Number(form.billAmount || 0);
+        if (gstAmount < 0 || gstAmount >= billAmount) {
+            push('error', 'GST must be less than the bill amount.');
+            return;
+        }
 
         setSaving(true);
         const payload = {
@@ -319,6 +334,8 @@ export default function ExpensesPage() {
             billDate: form.billDate || null,
             dueDate: form.dueDate || null,
             billAmount,
+            gstAmount,
+            gstClaim: gstAmount > 0 && form.gstClaim,
             // A supplier bill's status follows its payments; only a direct expense sends paid / unpaid.
             ...(isSupplierExpense ? {} : { status: form.status }),
             visibilityStatus: form.visibilityStatus,
@@ -769,6 +786,27 @@ export default function ExpensesPage() {
                                 <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">{modalIsSupplier ? 'Bill Amount' : 'Amount'} <span className="text-[var(--danger-fg)]">*</span></span>
                                 <input type="number" min="0" step="0.01" value={form.billAmount} onChange={(event) => setForm((prev) => ({ ...prev, billAmount: event.target.value }))} placeholder="Example: 45000" className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]" />
                             </label>
+
+                            <div className="space-y-2">
+                                <span className="block text-sm font-medium text-[var(--text-secondary)]">GST in this amount</span>
+                                <div className="flex gap-2">
+                                    <select aria-label="GST in this amount" value={form.gstChoice} onChange={(event) => setForm((prev) => ({ ...prev, gstChoice: event.target.value as GstChoice }))} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]">
+                                        <option value="0">No GST</option>
+                                        <option value="5">5%</option>
+                                        <option value="18">18%</option>
+                                        <option value="other">Other amount</option>
+                                    </select>
+                                    {form.gstChoice === 'other' ? (
+                                        <input type="number" min="0" step="0.01" aria-label="GST amount" placeholder="GST (₹)" value={form.gstTyped} onChange={(event) => setForm((prev) => ({ ...prev, gstTyped: event.target.value }))} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]" />
+                                    ) : gstAmount > 0 ? <span className="flex min-w-24 items-center justify-end text-sm font-semibold tabular-nums text-[var(--text)]">{formatINR(gstAmount)}</span> : null}
+                                </div>
+                                {gstAmount > 0 && (
+                                    <label className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
+                                        <input type="checkbox" className="h-4 w-4 accent-[var(--primary)]" checked={form.gstClaim} onChange={(event) => setForm((prev) => ({ ...prev, gstClaim: event.target.checked }))} />
+                                        We claim this GST back (then it is not a cost)
+                                    </label>
+                                )}
+                            </div>
 
                             {modalIsSupplier ? (
                                 <div className="block">

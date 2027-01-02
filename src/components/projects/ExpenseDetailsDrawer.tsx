@@ -136,6 +136,7 @@ export default function ExpenseDetailsDrawer({ expense, onClose, onChanged, onRe
                     <div className="rounded-xl border border-[var(--border)] p-3">
                         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">{isSupplier ? 'Bill amount' : 'Amount'}</p>
                         <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--text)]">{formatCurrency(expense.billAmount)}</p>
+                        {expense.gstAmount ? <p className="mt-0.5 text-xs text-[var(--text-muted)]">GST {formatCurrency(expense.gstAmount)}{expense.gstClaim ? ', claimed back' : ''}</p> : null}
                     </div>
                     <div className="rounded-xl border border-[var(--border)] p-3">
                         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Paid</p>

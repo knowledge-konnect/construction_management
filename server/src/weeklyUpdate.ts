@@ -4,6 +4,7 @@ import { getPaymentPlan, type NextStep, type PlanStage } from './projects/paymen
 import { projectError } from './projects/projectError.js';
 import { computeStageProgress } from './projects/projectRules.js';
 import { listProjectStagesForProject } from './projects/stages.js';
+import type { ProgressForPdf } from './shared/progressPdf.js';
 import { formatDate, formatINR } from './shared/utils.js';
 import { listSiteUpdates } from './siteUpdates.js';
 
@@ -98,4 +99,36 @@ export async function shareSiteUpdates(projectId: string, companyId: string, ids
     if (ids.length === 0) return;
     const { error } = await supabaseAdmin.from('project_progress_updates').update({ visibility_status: 'published' }).eq('project_id', projectId).in('id', ids);
     if (error) throw error;
+}
+
+const STAGE_WORDS: Record<string, string> = { pending: 'Not started', in_progress: 'Going on', completed: 'Finished', on_hold: 'Stopped for now' };
+const MAX_PDF_PHOTOS = 12;
+
+/** What the progress PDF shows, with links to the chosen photos. No amount is ever in it. */
+export async function getProgress(projectId: string, companyId: string, photoIds: string[]): Promise<Omit<ProgressForPdf, 'photos'> & { photos: Array<Omit<ProgressForPdf['photos'][number], 'image'> & { url: string }> }> {
+    if (photoIds.length > MAX_PDF_PHOTOS) throw projectError(`Choose up to ${MAX_PDF_PHOTOS} photos for the PDF.`, 400);
+    const [{ data: project, error }, stages, updates] = await Promise.all([
+        supabaseAdmin.from('projects').select('name, site_address, customers(name)').eq('id', projectId).eq('company_id', companyId).is('deleted_at', null).maybeSingle(),
+        listProjectStagesForProject(projectId, companyId),
+        photoIds.length ? listSiteUpdates(companyId, { projectId }) : [],
+    ]);
+    if (error) throw error;
+    if (!project) throw projectError('Project not found.', 404);
+    const chosen = updates.filter((one) => photoIds.includes(one.id));
+    if (chosen.length < photoIds.length) throw projectError('A photo you chose is not there any more. Choose again.', 404);
+    const work = (stages as any[]).filter((stage) => stage.status !== 'skipped');
+    return {
+        project: project.name ?? 'Project',
+        address: project.site_address ?? null,
+        customer: [(project as any).customers].flat()[0]?.name ?? null,
+        percent: work.length ? computeStageProgress(work).percent ?? 0 : null,
+        stages: work.map((stage) => ({
+            name: stage.name,
+            state: STAGE_WORDS[stage.status] ?? '',
+            percent: stage.status === 'completed' ? 100 : Number(stage.completion_percentage ?? 0),
+            finish: String((stage.status === 'completed' && stage.actual_end_date) || stage.planned_end_date || '').slice(0, 10) || null,
+        })),
+        photos: chosen.map((one) => ({ url: one.photoUrl!, title: one.stage || 'Site photo', note: one.note, day: String(one.at).slice(0, 10) })),
+        madeOn: dashboardToday(),
+    };
 }

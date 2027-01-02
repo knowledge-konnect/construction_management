@@ -1,4 +1,4 @@
-import { projectCashOutRows, type ExpenseMathExpense, type ExpenseMathPayment } from './projects/expenseMath.js';
+import { claimedGst, projectCashOutRows, type ExpenseMathExpense, type ExpenseMathPayment } from './projects/expenseMath.js';
 
 /**
  * Company-level result after overhead. Pure functions: no database access.
@@ -80,7 +80,8 @@ export interface CompanyResultInput {
 }
 
 /**
- * projectRevenue = issued invoices excluding GST. projectResult = projectRevenue minus project spend.
+ * projectRevenue = issued invoices excluding GST. projectResult = projectRevenue minus project spend, without the GST on
+ * bills that the company claims back (projectGstClaimed).
  * profitAfterOverhead = projectResult minus overhead. A management figure, not statutory net profit.
  * companyNetCashFlowAfterOverhead = projectNetCashFlow minus overhead paid.
  * When overhead is unavailable every figure that depends on it is null, never 0.
@@ -102,12 +103,14 @@ export function buildCompanyResult(input: CompanyResultInput, inPeriod: InPeriod
     );
     const cashOut = sum(projectCashOutRows(input.expenses, input.expensePayments), (row) => row.amount, (row) => row.date);
 
-    const projectResult = projectRevenue - projectSpend;
+    const projectGstClaimed = sum(input.expenses, (row) => claimedGst(row), (row) => row.bill_date ?? row.created_at);
+    const projectResult = projectRevenue - (projectSpend - projectGstClaimed);
     const projectNetCashFlow = collected - cashOut;
     const overhead = input.companyExpenses ? summarizeCompanyOverhead(input.companyExpenses, inPeriod) : null;
 
     return {
         projectSpend: round(projectSpend),
+        projectGstClaimed: round(projectGstClaimed),
         projectRevenue: round(projectRevenue),
         projectResult: round(projectResult),
         projectNetCashFlow: round(projectNetCashFlow),
@@ -139,7 +142,7 @@ export function addCompanyResultToSeries<K extends 'month' | 'year'>(
     }
     const projectFigures = (entry: any) => {
         const revenue = revenueByPeriod.get(entry[periodField]) ?? 0;
-        return { projectRevenue: round(revenue), projectResult: round(revenue - money(entry.expenses)) };
+        return { projectRevenue: round(revenue), projectResult: round(revenue - (money(entry.expenses) - money(entry.gstClaimed))) };
     };
     if (!rows) {
         return series.map((entry) => ({

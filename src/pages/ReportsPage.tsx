@@ -1,15 +1,16 @@
 import { SkeletonLoader } from '@/components/loading/Loaders';
 import { AppButton, PageHeader, PremiumCard } from '@/components/ui/DesignSystem';
+import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { datesOf, REPORTS, type PeriodKind, type Report, type ReportCell, type ReportColumn, type ReportFigure, type ReportId, type ReportLink, type ReportTable } from '@/lib/report';
 import { formatDate, formatINR } from '@/lib/utils';
 import { apiGet, downloadFile } from '@/services/apiClient';
 import { listProjects, type ProjectRecord } from '@/services/project.service';
-import { ArrowLeft, BookOpen, CalendarDays, FileSpreadsheet, FileText, HandCoins, TrendingUp, Truck, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, BookOpen, Building2, CalendarDays, FileSpreadsheet, FileText, HandCoins, Percent, TrendingUp, Truck, WalletCards, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
-const ICONS: Partial<Record<ReportId, LucideIcon>> = { month: CalendarDays, projects: TrendingUp, daybook: BookOpen, collect: HandCoins, pay: Truck };
+const ICONS: Partial<Record<ReportId, LucideIcon>> = { month: CalendarDays, projects: TrendingUp, daybook: BookOpen, collect: HandCoins, pay: Truck, expenses: WalletCards, gst: Percent, flats: Building2 };
 const PERIODS: Array<{ value: PeriodKind; title: string }> = [
     { value: 'month', title: 'This month' },
     { value: 'lastMonth', title: 'Last month' },
@@ -28,17 +29,18 @@ const shown = (kind: ReportColumn['kind'], value: ReportCell) => {
 
 /** Where a row leads. A customer or supplier opens their statement. */
 const linkOf = (to?: ReportLink): string | null =>
-    !to ? null : to.kind === 'project' ? `/projects/${to.id}` : to.kind === 'customer' || to.kind === 'supplier' ? `/reports?report=${to.kind}&person=${to.id}` : null;
+    !to ? null : to.kind === 'project' ? `/projects/${to.id}` : to.kind === 'booking' ? `/flat-billing/${to.id}/edit` : to.kind === 'customer' || to.kind === 'supplier' ? `/reports?report=${to.kind}&person=${to.id}` : null;
 
 export default function ReportsPage() {
     const [params, setParams] = useSearchParams();
     const { push } = useToast();
+    const { company } = useCompany();
     const id = (params.get('report') as ReportId | null) ?? (params.get('projectId') ? 'projects' : 'month');
     const person = params.get('person') ?? '';
     const about = REPORTS.find((one) => one.id === id);
     const isStatement = id === 'customer' || id === 'supplier';
     const hasPeriod = isStatement || (about && about.period !== 'none');
-    const period = (params.get('period') as PeriodKind | null) ?? (isStatement ? 'all' : about?.period === 'month' ? 'month' : 'all');
+    const period = (params.get('period') as PeriodKind | null) ?? (isStatement ? 'all' : about && about.period !== 'none' ? about.period : 'all');
     const projectId = about?.byProject ? params.get('projectId') ?? '' : '';
     const dates = !hasPeriod ? { from: '', to: '' } : period === 'dates' ? { from: params.get('from') ?? '', to: params.get('to') ?? '' } : datesOf(period);
     const wrongDates = Boolean(dates.from && dates.to && dates.from > dates.to);
@@ -106,8 +108,8 @@ export default function ReportsPage() {
                     <ArrowLeft className="h-4 w-4" /> {id === 'customer' ? 'To collect' : 'To pay'}
                 </Link>
             ) : (
-                <nav aria-label="Reports" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-                    {REPORTS.map((one) => {
+                <nav aria-label="Reports" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                    {REPORTS.filter((one) => !one.flats || one.id === id || company?.settings.enabledBusinessModels?.includes('property_development')).map((one) => {
                         const Icon = ICONS[one.id] ?? FileText;
                         const on = one.id === id;
                         return (

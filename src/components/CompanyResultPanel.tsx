@@ -24,6 +24,7 @@ export default function CompanyResultPanel({ figures, periodLabel }: { figures: 
             lines: [
                 { label: 'Project revenue (excl. GST)', value: figures.projectRevenue },
                 { label: 'Less project expenses', value: figures.projectSpend },
+                ...(figures.projectGstClaimed ? [{ label: 'Add back GST you claim on bills', value: figures.projectGstClaimed }] : []),
                 { label: 'Project result', value: figures.projectResult, subtotal: true },
                 { label: 'Less office & general expenses', value: figures.companyOverhead },
                 { label: 'Company result after office & general expenses', value: figures.profitAfterOverhead, total: true },

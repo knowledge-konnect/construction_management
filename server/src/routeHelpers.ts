@@ -15,7 +15,8 @@ import {
 } from './authz.js';
 import { listProjectExpensesForCompany } from './projects.js';
 import { addCompanyResultToSeries, buildCompanyResult, type CompanyOverheadRow } from './companyOverhead.js';
-import { pendingSupplierBills, projectCashOutRows, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from './projects/expenseMath.js';
+import { hasBillGst } from './projects/billGst.js';
+import { claimedGst, pendingSupplierBills, projectCashOutRows, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from './projects/expenseMath.js';
 import { buildUpcomingItems, dashboardToday, summarizeFlatSales, summarizeOverdueReceivables, summarizeSupplierOverdue } from './dashboardInsights.js';
 
 // ─── Error sanitization ──────────────────────────────────────────────────────
@@ -223,6 +224,7 @@ export async function loadCompanyOverheadRows(companyId: string, more = ''): Pro
  *  Fetches only the columns each consumer actually needs to minimise wire payload. detail adds what only the reports print. */
 export async function loadCompanyFinancialSource(companyId: string, detail = false): Promise<CompanyFinancialSource> {
     const more = (columns: string) => (detail ? `, ${columns}` : '');
+    const billGst = (await hasBillGst()) ? ', gst_amount, gst_claim' : '';
     const readAll = (table: string, columns: string, filter?: (query: any) => any) =>
         fetchAllRows((from, to) => {
             let query: any = supabaseAdmin.from(table).select(columns, { count: 'exact' }).eq('company_id', companyId);
@@ -235,9 +237,9 @@ export async function loadCompanyFinancialSource(companyId: string, detail = fal
         (await import('./projects.js')).listProjectsForCompany(companyId),
         // Only the columns used by buildCompanyFinancialReport / buildMonthlySeriesFromSource.
         // tax_amount is required: without it project revenue would silently include GST.
-        readAll('invoices', 'id, invoice_number, project_id, customer_id, status, grand_total, tax_amount, invoice_date, due_date, created_at'),
+        readAll('invoices', `id, invoice_number, project_id, customer_id, status, grand_total, tax_amount, invoice_date, due_date, created_at${more('is_gst_invoice, subtotal, tax_breakup, supply_type, place_of_supply_state_code, customer_gstin_snapshot')}`),
         // expense_type is required: without it every supplier bill would be read as a direct expense (see projects/expenseMath.ts).
-        readAll('project_expenses', `id, project_id, expense_type, status, bill_amount, bill_date, due_date, created_at, supplier_name, supplier_bill_number, description${more('category, party_id')}`),
+        readAll('project_expenses', `id, project_id, expense_type, status, bill_amount, bill_date, due_date, created_at, supplier_name, supplier_bill_number, description${more('category, party_id')}${billGst}`),
         readAll('project_receipts', `id, project_id, customer_id, amount, received_date, voided_at, created_at${more('receipt_number, payment_method')}`),
         readAll('payment_allocations', 'id, invoice_id, receipt_id, allocated_amount'),
         readAll('project_investor_contributions', `id, project_id, amount, contribution_date, created_at${more('project_investor_id')}`, (q) => q.is('voided_at', null)),
@@ -738,6 +740,8 @@ function monthlySeriesFromRows(invoices: any[], expenses: any[], receipts: any[]
         if (!key) continue;
         const cur = monthMap.get(key) ?? { month: key, billed: 0, collected: 0, expenses: 0, paid: 0, netCashFlow: 0 };
         cur.expenses += toMoney(exp.bill_amount);
+        const gst = claimedGst(exp);
+        if (gst) cur.gstClaimed = (cur.gstClaimed ?? 0) + gst;
         monthMap.set(key, cur);
     }
     for (const payment of payments) {
@@ -834,6 +838,8 @@ export async function getCompanyFinancialYearlySeries(companyId: string, project
         if (!key) continue;
         const cur = yearMap.get(key) ?? { year: key, billed: 0, collected: 0, expenses: 0, netCashFlow: 0 };
         cur.expenses += toMoney(exp.bill_amount);
+        const gst = claimedGst(exp);
+        if (gst) cur.gstClaimed = (cur.gstClaimed ?? 0) + gst;
         yearMap.set(key, cur);
     }
     for (const payment of filteredPayments) {

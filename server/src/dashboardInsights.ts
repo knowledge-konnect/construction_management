@@ -112,7 +112,7 @@ export function bookingSchedules(row: any): any[] {
 function isCancelled(row: any): boolean {
     return String(bookingDetails(row)?.booking_status ?? '').trim().toLowerCase() === 'cancelled';
 }
-const isPaidSchedule = (schedule: any) => String(schedule?.status ?? '').trim().toLowerCase() === 'paid';
+export const isPaidSchedule = (schedule: any) => String(schedule?.status ?? '').trim().toLowerCase() === 'paid';
 
 export function buildUpcomingItems(input: UpcomingInput): UpcomingItem[] {
     const end = addDays(input.asOf, input.days ?? 14);
