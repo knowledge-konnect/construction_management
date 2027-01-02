@@ -4,12 +4,15 @@ import { netCustomerOutstanding, invoicePaymentStatus, invoicePaymentStatusTone,
 import { formatDate as formatShortDate, formatINR } from '@/lib/utils';
 import { todayInIndia } from '@/lib/quotationStatus';
 import DataTable, { CellText, RowActions, type Column } from '@/components/ui/DataTable';
+import NamePicker from '@/components/ui/NamePicker';
 import RowMenu from '@/components/ui/RowMenu';
 import { AppButton, Modal, PageHeader, PremiumCard, StatCard, StatusPill } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/services/apiClient';
-import { createCustomerResult, listCustomers } from '@/services/customer.service';
+import { mergeCustomerOptions } from '@/lib/customerOptions';
+import { billingCustomerOf } from '@/services/billingCustomer.service';
+import { listCustomers } from '@/services/customer.service';
 import { listParties, type PartyRecord } from '@/services/party.service';
 import { listProjects } from '@/services/project.service';
 import { paymentMethodLabel, RECEIPT_PAYMENT_METHODS } from '@/lib/paymentMethods';
@@ -114,67 +117,7 @@ export default function InvoicesPage() {
         notes: '',
     });
 
-    const { customerOptions, customerMap, customerAlias, inactiveOptionIds } = useMemo(() => {
-        type Option = { id: string; name: string; email?: string; mobile?: string; address?: string; city?: string; state?: string; pincode?: string; gstin?: string };
-        const toOption = (row: any): Option => ({
-            id: row.id,
-            name: row.name ?? 'Unknown customer',
-            email: row.email ?? '',
-            mobile: row.mobile ?? '',
-            address: row.address ?? '',
-            city: row.city ?? '',
-            state: row.state ?? '',
-            pincode: row.pincode ?? '',
-            gstin: row.gstin ?? '',
-        });
-        const identityKey = (row: any, option: Option) => {
-            const partyId = row.partyId ?? row.party_id ?? null;
-            if (partyId) return `party:${partyId}`;
-            const name = option.name.trim().toLowerCase();
-            const contact = (option.mobile || option.email || '').trim().toLowerCase();
-            return `name:${name}|${contact}`;
-        };
-
-        // Customer records and party records describe the same person, so one person gets one dropdown entry.
-        const byKey = new Map<string, Option>();
-        const lookup = new Map<string, Option>();
-        const alias = new Map<string, string>();
-        const register = (row: any, keys: string[]) => {
-            if (!row?.id) return;
-            const option = toOption(row);
-            lookup.set(option.id, option);
-            const existing = keys.map((key) => byKey.get(key)).find(Boolean);
-            if (existing) {
-                alias.set(option.id, existing.id);
-                keys.forEach((key) => { if (!byKey.has(key)) byKey.set(key, existing); });
-                return;
-            }
-            keys.forEach((key) => byKey.set(key, option));
-        };
-
-        for (const customer of customers) {
-            const option = toOption(customer);
-            const keys = [identityKey(customer, option)];
-            if (customer?.partyId) keys.push(`party:${customer.partyId}`);
-            register(customer, keys);
-        }
-        for (const party of partyCustomers) {
-            const option = toOption(party);
-            register(party, [`party:${party.id}`, identityKey({}, option)]);
-        }
-
-        const options = Array.from(new Set(byKey.values())).sort((left, right) => left.name.localeCompare(right.name));
-
-        // A person whose contact was marked inactive is not offered for new invoices (history is untouched).
-        const inactive = new Set<string>();
-        for (const party of partyCustomers) {
-            if (party.isActive === false) {
-                const canonical = byKey.get(`party:${party.id}`);
-                if (canonical) inactive.add(canonical.id);
-            }
-        }
-        return { customerOptions: options, customerMap: lookup, customerAlias: alias, inactiveOptionIds: inactive };
-    }, [customers, partyCustomers]);
+    const { customerOptions, customerMap, customerAlias, inactiveOptionIds } = useMemo(() => mergeCustomerOptions(customers, partyCustomers), [customers, partyCustomers]);
 
     const allocatableInvoices = allocationTarget ? invoicesForReceiptAllocation(invoices, allocationTarget) : [];
 
@@ -282,6 +225,13 @@ export default function InvoicesPage() {
         setEditingReceiptId(null);
     };
 
+    // A project of another customer does not fit the new one any more
+    const withCustomer = <T extends { customerId: string; projectId: string }>(previous: T, customerId: string): T => {
+        const owner = projectCustomerOptionId(projectMap.get(previous.projectId), customerAlias);
+        return { ...previous, customerId, projectId: owner && customerId && owner !== customerId ? '' : previous.projectId };
+    };
+    const addPartyCustomer = (party: PartyRecord) => setPartyCustomers((previous) => [...previous.filter((one) => one.id !== party.id), party]);
+
     const ensureCustomerSelection = async (customerId: string) => {
         if (!customerId) {
             throw new Error('Select a customer before creating an invoice.');
@@ -296,25 +246,7 @@ export default function InvoicesPage() {
             throw new Error('Selected customer could not be found.');
         }
 
-        // Contacts may be saved without a mobile number, but invoices and receipts need one on the finance record.
-        if (!(party.mobile ?? '').trim()) {
-            throw new Error(`Add a 10-digit mobile number to ${party.name} on the Customers page before invoicing them.`);
-        }
-
-        const createdResult = await createCustomerResult(company?.companyId ?? '', {
-            name: party.name,
-            email: party.email ?? '',
-            mobile: party.mobile ?? '',
-            address: party.address ?? '',
-            city: party.city ?? '',
-            state: party.state ?? '',
-            pincode: party.pincode ?? '',
-            gstin: party.gstin ?? '',
-            gstRegistrationType: party.gstRegistrationType ?? '',
-            gstStateCode: party.gstStateCode ?? '',
-            partyId: party.id,
-        });
-
+        const createdResult = await billingCustomerOf(party);
         if (!createdResult.ok) {
             throw new Error(createdResult.error || 'We could not sync this customer with the finance records.');
         }
@@ -587,6 +519,8 @@ export default function InvoicesPage() {
             setShowCreateInvoiceForm(false);
             resetInvoiceForm();
             await loadData();
+        } catch (error) {
+            push('error', error instanceof Error ? error.message : 'Could not save. Please try again.');
         } finally {
             setSavingInvoice(false);
         }
@@ -633,6 +567,8 @@ export default function InvoicesPage() {
             setShowCreateReceiptForm(false);
             resetReceiptForm();
             await loadData();
+        } catch (error) {
+            push('error', error instanceof Error ? error.message : 'Could not save. Please try again.');
         } finally {
             setSavingReceipt(false);
         }
@@ -1090,27 +1026,20 @@ export default function InvoicesPage() {
             {showCreateInvoiceForm && (
                 <Modal eyebrow="Invoice" title={editingInvoiceId ? 'Edit draft invoice' : 'Create draft invoice'} onClose={() => { setShowCreateInvoiceForm(false); resetInvoiceForm(); }} size="xl">
                     <div className="grid gap-4 md:grid-cols-2">
-                        <label className="space-y-2 text-sm text-[var(--text)]">
+                        <div className="space-y-2 text-sm text-[var(--text)]">
                             <span>Customer <span className="text-[var(--danger)]" aria-hidden="true">*</span></span>
-                            <select
-                                value={invoiceForm.customerId}
-                                onChange={(event) => {
-                                    const customerId = event.target.value;
-                                    setInvoiceForm((previous) => {
-                                        const owner = projectCustomerOptionId(projectMap.get(previous.projectId), customerAlias);
-                                        return { ...previous, customerId, projectId: owner && customerId && owner !== customerId ? '' : previous.projectId };
-                                    });
+                            <NamePicker
+                                kind="customer"
+                                label="Customer"
+                                options={customerOptions.filter((customer) => !inactiveOptionIds.has(customer.id) || customer.id === (customerAlias.get(invoiceForm.customerId) ?? invoiceForm.customerId))}
+                                value={customerAlias.get(invoiceForm.customerId) ?? invoiceForm.customerId}
+                                onChange={(customerId) => setInvoiceForm((previous) => withCustomer(previous, customerId))}
+                                onAdded={(party) => {
+                                    addPartyCustomer(party);
+                                    setInvoiceForm((previous) => withCustomer(previous, party.id));
                                 }}
-                                className="input-shell"
-                            >
-                                <option value="">Select customer</option>
-                                {customerOptions
-                                    .filter((customer) => !inactiveOptionIds.has(customer.id) || customer.id === (customerAlias.get(invoiceForm.customerId) ?? invoiceForm.customerId))
-                                    .map((customer) => (
-                                        <option key={customer.id} value={customer.id}>{customer.name}{inactiveOptionIds.has(customer.id) ? ' (inactive)' : ''}</option>
-                                    ))}
-                            </select>
-                        </label>
+                            />
+                        </div>
 
                         <label className="space-y-2 text-sm text-[var(--text)]">
                             <span>Project</span>
@@ -1237,25 +1166,20 @@ export default function InvoicesPage() {
                             </span>
                         </label>
 
-                        <label className="space-y-2 text-sm text-[var(--text)]">
+                        <div className="space-y-2 text-sm text-[var(--text)]">
                             <span>Customer <span className="text-[var(--danger)]" aria-hidden="true">*</span></span>
-                            <select
-                                value={receiptForm.customerId}
-                                onChange={(event) => {
-                                    const customerId = event.target.value;
-                                    setReceiptForm((previous) => {
-                                        const owner = projectCustomerOptionId(projectMap.get(previous.projectId), customerAlias);
-                                        return { ...previous, customerId, projectId: owner && customerId && owner !== customerId ? '' : previous.projectId };
-                                    });
+                            <NamePicker
+                                kind="customer"
+                                label="Customer"
+                                options={customerOptions}
+                                value={customerAlias.get(receiptForm.customerId) ?? receiptForm.customerId}
+                                onChange={(customerId) => setReceiptForm((previous) => withCustomer(previous, customerId))}
+                                onAdded={(party) => {
+                                    addPartyCustomer(party);
+                                    setReceiptForm((previous) => withCustomer(previous, party.id));
                                 }}
-                                className="input-shell"
-                            >
-                                <option value="">Select customer</option>
-                                {customerOptions.map((customer) => (
-                                    <option key={customer.id} value={customer.id}>{customer.name}</option>
-                                ))}
-                            </select>
-                        </label>
+                            />
+                        </div>
 
                         <label className="space-y-2 text-sm text-[var(--text)]">
                             <span>Project</span>

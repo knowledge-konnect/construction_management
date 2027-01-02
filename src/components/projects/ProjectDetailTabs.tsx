@@ -1,7 +1,10 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
 import ProjectExtraWork from '@/components/projects/ProjectExtraWork';
 import ProjectMoneyNumbers from '@/components/projects/ProjectMoneyNumbers';
+import AddFlats from '@/components/projects/AddFlats';
 import ProjectNextSteps from '@/components/projects/ProjectNextSteps';
+import ProjectSetup from '@/components/projects/ProjectSetup';
+import NamePicker from '@/components/ui/NamePicker';
 import ProjectPeopleCard from '@/components/projects/ProjectPeopleCard';
 import SitePhotos from '@/components/projects/SitePhotos';
 import SourceQuotationCard from '@/components/projects/SourceQuotationCard';
@@ -339,6 +342,7 @@ export function ProjectOverviewPanel({ project, showMoney = true, onChanged }: {
 
             {showMoney ? (
                 <>
+                    <ProjectSetup project={project} onChanged={onChanged} />
                     <ProjectNextSteps project={project} onChanged={onChanged} />
                     <ProjectMoneyNumbers projectId={project.id} />
                     {project.businessModel === 'property_development' ? null : <ProjectExtraWork project={project} onChanged={onChanged} />}
@@ -630,7 +634,15 @@ export function ProjectFinancePanel({
                     <h2 className="text-sm font-semibold text-[var(--text)]">Investors and contributions</h2>
                     <ProjectInvestorsPanel projectId={projectId} />
                 </section>
-            ) : null}
+            ) : (
+                <PremiumCard className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+                    <div>
+                        <p className="text-sm font-semibold text-[var(--text)]">Investors</p>
+                        <p className="mt-1 text-sm text-[var(--text-secondary)]">If someone invests in this project, record their share and their money here.</p>
+                    </div>
+                    <AppButton variant="secondary" onClick={() => setHasInvestors(true)}><Plus className="h-4 w-4" /> Investors</AppButton>
+                </PremiumCard>
+            )}
         </div>
     );
 }
@@ -641,7 +653,7 @@ export function ProjectInventoryPanel({ project }: { project: ProjectRecord }) {
     }
 
     if (project.businessModel === 'property_development') {
-        return <ProjectUnitInventoryPanel projectId={project.id} />;
+        return <ProjectUnitInventoryPanel projectId={project.id} joint={project.developmentArrangement === 'joint_development'} />;
     }
 
     return (
@@ -654,7 +666,7 @@ export function ProjectInventoryPanel({ project }: { project: ProjectRecord }) {
     );
 }
 
-function ProjectUnitInventoryPanel({ projectId }: { projectId: string }) {
+function ProjectUnitInventoryPanel({ projectId, joint }: { projectId: string; joint: boolean }) {
     const [units, setUnits] = useState<ProjectUnitRecord[]>([]);
     const [summary, setSummary] = useState<ProjectUnitSummary | null>(null);
     const [loading, setLoading] = useState(true);
@@ -841,11 +853,7 @@ function ProjectUnitInventoryPanel({ projectId }: { projectId: string }) {
 
                 {units.length === 0 ? (
                     <div className="mt-4">
-                        <EmptyState
-                            icon={<FolderKanban className="h-5 w-5" />}
-                            title="No units added yet"
-                            description="Add your first unit to start tracking the flat distribution and bookings."
-                        />
+                        <AddFlats projectId={projectId} joint={joint} onAdded={() => void loadUnits()} />
                     </div>
                 ) : (
                     <DataTable className="mt-4" caption="Project units" columns={unitColumns} rows={units} rowKey={(unit) => String(unit.id)} />
@@ -1339,18 +1347,20 @@ export function ProjectMaterialReceiptPanel({ projectId }: { projectId: string }
                 <Modal eyebrow="Purchase order" title="Create purchase order" onClose={() => setPoModalOpen(false)} size="lg">
                     <form onSubmit={handleCreatePurchaseOrder} className="space-y-4">
                         <div className="grid gap-3 md:grid-cols-2">
-                            <Field label="Supplier" required>
-                                <select
-                                    className={inputClass}
+                            <div>
+                                <span className={labelClass}>Supplier <span className="text-[var(--danger-fg)]">*</span></span>
+                                <NamePicker
+                                    kind="supplier"
+                                    label="Supplier"
+                                    options={supplierContacts}
                                     value={poForm.supplierPartyId}
-                                    onChange={(event) => setPoForm((prev) => ({ ...prev, supplierPartyId: event.target.value }))}
-                                >
-                                    <option value="">Select active supplier</option>
-                                    {supplierContacts.map((party) => (
-                                        <option key={party.id} value={party.id}>{party.name}</option>
-                                    ))}
-                                </select>
-                            </Field>
+                                    onChange={(supplierPartyId) => setPoForm((prev) => ({ ...prev, supplierPartyId }))}
+                                    onAdded={(party) => {
+                                        setSupplierContacts((prev) => [...prev.filter((one) => one.id !== party.id), party]);
+                                        setPoForm((prev) => ({ ...prev, supplierPartyId: party.id }));
+                                    }}
+                                />
+                            </div>
                             <Field label="Purchase order no.">
                                 <input className={inputClass} placeholder="Made automatically" value={poForm.poNumber} onChange={(event) => setPoForm((prev) => ({ ...prev, poNumber: event.target.value }))} />
                             </Field>

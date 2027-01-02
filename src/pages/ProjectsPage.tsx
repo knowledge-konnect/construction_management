@@ -10,15 +10,18 @@ import ProjectDocumentsPanel from '@/components/projects/ProjectDocumentsPanel';
 import WeeklyUpdateModal from '@/components/projects/WeeklyUpdateModal';
 import DataTable, { CellStack, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { AppButton, PageHeader, PremiumCard, StatusPill, TabList } from '@/components/ui/DesignSystem';
+import NamePicker from '@/components/ui/NamePicker';
 import RowMenu from '@/components/ui/RowMenu';
 import { useCompany } from '@/context/CompanyContext';
 import { usePageLabel } from '@/context/PageLabelContext';
 import { useToast } from '@/context/ToastContext';
 import { BUSINESS_MODEL_OPTIONS, calculateProjectedMargin, getBusinessModelFormConfig, type BusinessModel } from '@/lib/businessModels';
+import { mergeCustomerOptions } from '@/lib/customerOptions';
 import type { Quotation } from '@/lib/models';
 import { safeHttpUrl } from '@/lib/safeUrl';
 import { buildProjectPrefillFromQuotation, getAvailableSourceQuotations, hasPrefillEdits } from '@/lib/projectQuotationLinking';
 import { formatDate, formatINR } from '@/lib/utils';
+import { billingCustomerOf } from '@/services/billingCustomer.service';
 import { listCustomers, type CustomerRecord } from '@/services/customer.service';
 import { listDocumentsWithSource } from '@/services/document.service';
 import { listMasterData, type MasterItem } from '@/services/masterData.service';
@@ -266,136 +269,6 @@ function getProjectFinancialSummary(project: ProjectRecord) {
 
 const formFieldClass = 'w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] shadow-sm outline-none transition-colors placeholder:text-[var(--text-subtle)] focus:border-[var(--primary)] focus:ring-1 focus:ring-[rgba(140,107,56,0.22)]';
 
-function LandownerPartySelector({
-    parties,
-    selectedPartyId,
-    onSelect,
-    onClear,
-}: {
-    parties: PartyRecord[];
-    selectedPartyId: string;
-    onSelect: (partyId: string) => void;
-    onClear: () => void;
-}) {
-    const [query, setQuery] = useState('');
-    const [isOpen, setIsOpen] = useState(false);
-
-    const selectedParty = useMemo(
-        () => parties.find((party) => party.id === selectedPartyId) ?? null,
-        [parties, selectedPartyId],
-    );
-
-    useEffect(() => {
-        if (!selectedParty) {
-            setQuery('');
-            return;
-        }
-        setQuery(selectedParty.name);
-    }, [selectedParty]);
-
-    const filteredParties = useMemo(() => {
-        const normalizedQuery = query.trim().toLowerCase();
-        if (!normalizedQuery) return parties;
-        return parties.filter((party) => {
-            const haystack = `${party.name} ${party.email} ${party.mobile}`.toLowerCase();
-            return haystack.includes(normalizedQuery);
-        });
-    }, [parties, query]);
-
-    return (
-        <div className="relative">
-            {selectedParty ? (
-                <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--text)]">
-                    <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium">Selected landowner</div>
-                        <div className="truncate text-[var(--text-secondary)]">{selectedParty.name}</div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                        <button
-                            type="button"
-                            className="rounded-lg border border-[var(--border)] bg-white px-2 py-1 text-xs font-medium text-[var(--text)] transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
-                            onClick={() => {
-                                setIsOpen(true);
-                                setQuery(selectedParty.name);
-                            }}
-                        >
-                            Change
-                        </button>
-                        <button
-                            type="button"
-                            className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-2 py-1 text-xs font-medium text-[var(--danger-fg)] transition hover:bg-[var(--danger-soft)]"
-                            onClick={() => {
-                                onClear();
-                                setIsOpen(true);
-                                setQuery('');
-                            }}
-                        >
-                            Clear
-                        </button>
-                    </div>
-                </div>
-            ) : null}
-
-            <div className="relative">
-                <input
-                    type="text"
-                    value={query}
-                    placeholder={selectedParty ? 'Search another landowner by name' : 'Search landowner by name'}
-                    onFocus={() => setIsOpen(true)}
-                    onChange={(event) => {
-                        const nextQuery = event.target.value;
-                        setQuery(nextQuery);
-                        setIsOpen(true);
-                    }}
-                    className={formFieldClass}
-                />
-                <div className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-slate-400">
-                    <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4">
-                        <path fillRule="evenodd" d="M9 3a6 6 0 104.725 10.275l3.436 3.436a1 1 0 101.414-1.414l-3.436-3.436A6 6 0 009 3zm0 2a4 4 0 110 8 4 4 0 010-8z" clipRule="evenodd" />
-                    </svg>
-                </div>
-            </div>
-
-            {isOpen ? (
-                <div className="absolute z-20 mt-2 w-full overflow-hidden rounded-xl border border-[var(--border)] bg-white shadow-lg">
-                    {filteredParties.length > 0 ? (
-                        <div className="max-h-64 overflow-y-auto">
-                            {filteredParties.map((party) => (
-                                <button
-                                    key={party.id}
-                                    type="button"
-                                    className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm transition ${selectedPartyId === party.id ? 'bg-[var(--primary-soft)] text-[var(--text)]' : 'hover:bg-[var(--surface-soft)]'}`}
-                                    onClick={() => {
-                                        onSelect(party.id);
-                                        setQuery(party.name);
-                                        setIsOpen(false);
-                                    }}
-                                >
-                                    <span className="min-w-0 flex-1">
-                                        <span className="block truncate font-medium">{party.name}</span>
-                                        {party.email || party.mobile ? (
-                                            <span className="mt-0.5 block truncate text-xs text-[var(--text-muted)]">
-                                                {party.email || party.mobile}
-                                            </span>
-                                        ) : null}
-                                    </span>
-                                    {selectedPartyId === party.id ? (
-                                        <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-white">Selected</span>
-                                    ) : null}
-                                </button>
-                            ))}
-                        </div>
-                    ) : (
-                        <div className="px-3 py-3 text-sm text-[var(--text-muted)]">
-                            No matching landowners found for this company. Try a different name.
-                        </div>
-                    )}
-                </div>
-            ) : null}
-        </div>
-    );
-}
-
 function parseDateOnly(value: string | null | undefined): Date | null {
     if (!value) return null;
     const [yearText, monthText, dayText] = value.split('T')[0].split('-');
@@ -575,16 +448,19 @@ function ProjectFormLayout({
     const [linkedQuotationIds, setLinkedQuotationIds] = useState<Set<string>>(new Set());
     const [searchParams] = useSearchParams();
     const requestedQuotationId = mode === 'create' ? searchParams.get('quotationId') : null;
+    // Another form can send someone here to add a project, and gets them back with it. Only our own pages are allowed.
+    const backTo = mode === 'create' && /^\/(expenses|flat-billing\/new)(\?|$)/.test(searchParams.get('back') ?? '') ? searchParams.get('back') : null;
+    const wantsFlats = mode === 'create' && searchParams.get('type') === 'property_development';
     const enabledModels = useMemo<BusinessModel[]>(() => {
         const configured = company?.settings?.enabledBusinessModels;
         return configured && configured.length > 0 ? configured : BUSINESS_MODEL_OPTIONS.map((option) => option.value);
     }, [company?.settings?.enabledBusinessModels]);
-    const [form, setForm] = useState<ProjectFormState>(mode === 'edit' && project ? mapProjectToForm(project) : getDefaultProjectFormState(enabledModels));
+    const [form, setForm] = useState<ProjectFormState>(() => mode === 'edit' && project ? mapProjectToForm(project) : { ...getDefaultProjectFormState(enabledModels), ...(wantsFlats ? { businessModel: 'property_development' as const } : {}) });
     const [initialSnapshot, setInitialSnapshot] = useState<string>(JSON.stringify(mode === 'edit' && project ? mapProjectToForm(project) : getDefaultProjectFormState(enabledModels)));
     const [quotationsLoaded, setQuotationsLoaded] = useState(false);
     const [appliedPrefill, setAppliedPrefill] = useState<Partial<ProjectFormState> | null>(null);
     const [pendingQuotationId, setPendingQuotationId] = useState<string | null>(null);
-    const [businessModelChosen, setBusinessModelChosen] = useState(mode === 'edit');
+    const [businessModelChosen, setBusinessModelChosen] = useState(mode === 'edit' || wantsFlats);
     const requestedQuotationHandled = useRef(false);
     const [saving, setSaving] = useState(false);
     const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -613,7 +489,7 @@ function ProjectFormLayout({
         void (async () => {
             const [projectTypes, parties] = await Promise.all([
                 listMasterData('projectTypes'),
-                listParties(undefined, 'all', '', { activeOnly: true }),
+                listParties(undefined, 'all'),
             ]);
             if (!active) return;
             setProjectTypeOptions(projectTypes);
@@ -672,6 +548,11 @@ function ProjectFormLayout({
         () => projectTypeOptions.find((item) => item.id === form.projectTypeId) ?? null,
         [form.projectTypeId, projectTypeOptions],
     );
+    // Every saved customer, also one who has no quotation, invoice or payment yet
+    const { customerOptions: customerChoices, customerAlias, inactiveOptionIds } = useMemo(
+        () => mergeCustomerOptions(customerOptions, partyOptions.filter((party) => party.isCustomer)),
+        [customerOptions, partyOptions],
+    );
     const availableSourceQuotations = useMemo(
         () => getAvailableSourceQuotations(acceptedQuotations, linkedQuotationIds, form.customerId),
         [acceptedQuotations, form.customerId, linkedQuotationIds],
@@ -703,6 +584,31 @@ function ProjectFormLayout({
             projectTypeId: prefill.projectTypeId,
             projectTypeSnapshot: prefill.projectTypeSnapshot,
         });
+    };
+
+    const chooseCustomer = (customerId: string) => setForm((prev) => {
+        // The linked quotation stays only if it belongs to the newly selected customer.
+        const selectedQuotation = acceptedQuotations.find((item) => item.id === prev.sourceQuotationId);
+        const keepQuotation = Boolean(selectedQuotation) && selectedQuotation?.customerId === customerId;
+        return { ...prev, customerId, sourceQuotationId: keepQuotation ? prev.sourceQuotationId : '' };
+    });
+
+    const addParty = (party: PartyRecord) => setPartyOptions((prev) => [...prev.filter((one) => one.id !== party.id), party]);
+
+    /** The billing record of the chosen customer. It is made here when the customer is only a contact so far. */
+    const resolveCustomerId = async (): Promise<string | null | undefined> => {
+        if (!form.customerId) return null;
+        if (customerOptions.some((one) => one.id === form.customerId)) return form.customerId;
+        const party = partyOptions.find((one) => one.id === form.customerId);
+        if (!party) return form.customerId;
+        const result = await billingCustomerOf(party);
+        if (!result.ok) {
+            push('error', result.error);
+            return undefined;
+        }
+        setCustomerOptions((prev) => [...prev.filter((one) => one.id !== result.data.id), result.data]);
+        setForm((prev) => ({ ...prev, customerId: result.data.id }));
+        return result.data.id;
     };
 
     const requestSourceQuotation = (quotationId: string) => {
@@ -758,7 +664,7 @@ function ProjectFormLayout({
     const showProjectedMarginCard = businessModelConfig.showProjectedMargin;
     const propertyDevelopmentInventoryNote = 'Flats and units can be added after project creation under Project Details → Flats & Units. You can add individual flat numbers, floors, towers and the builder / landowner split there.';
 
-    const cancelPath = mode === 'create' ? '/projects' : `/projects/${project?.id ?? ''}`;
+    const cancelPath = mode === 'create' ? backTo ?? '/projects' : `/projects/${project?.id ?? ''}`;
 
     const goCancel = () => {
         if (hasUnsavedChanges) {
@@ -798,6 +704,11 @@ function ProjectFormLayout({
         const landownerShareUnits = totalProjectFlats !== null && builderShareUnits !== null ? totalProjectFlats - builderShareUnits : null;
 
         setSaving(true);
+        const customerId = await resolveCustomerId();
+        if (customerId === undefined) {
+            setSaving(false);
+            return;
+        }
 
         if (mode === 'create') {
             const createResult = await createProjectResult({
@@ -822,7 +733,7 @@ function ProjectFormLayout({
                 status: 'planned',
                 projectTypeId: selectedProjectType?.id ?? null,
                 projectTypeSnapshot: form.projectTypeSnapshot || selectedProjectType?.name || null,
-                customerId: form.customerId || null,
+                customerId,
                 sourceDocumentId: form.sourceQuotationId || null,
             });
             setSaving(false);
@@ -837,7 +748,8 @@ function ProjectFormLayout({
             const created = createResult.data;
             push('success', 'Project created successfully.');
             if (created.stageNotice) push('warning', created.stageNotice);
-            navigate(`/projects/${created.id}`);
+            if (backTo) navigate(backTo, { state: { newProjectId: created.id } });
+            else navigate(`/projects/${created.id}`);
             return;
         }
 
@@ -855,7 +767,7 @@ function ProjectFormLayout({
             budgetAmount: projectBudget,
             projectedSalesValue,
             landCost: landCostValue,
-            customerId: form.customerId || null,
+            customerId,
             sourceDocumentId: form.sourceQuotationId || null,
             businessModel: form.businessModel as BusinessModel,
             developmentArrangement: form.businessModel === 'property_development' ? form.developmentArrangement : null,
@@ -915,6 +827,81 @@ function ProjectFormLayout({
             ) : null}
 
             <form id="project-editor-form" onSubmit={handleSubmit} className="space-y-5">
+                {mode === 'create' && !form.sourceQuotationId && availableSourceQuotations.length > 0 ? (
+                    <div className="space-y-2">
+                        {availableSourceQuotations.slice(0, 3).map((quotation) => (
+                            <PremiumCard key={quotation.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                                <div className="min-w-[200px] flex-1">
+                                    <p className="text-sm font-semibold text-[var(--text)]">{quotation.customer.name} accepted {quotation.quotationNumber}, {formatINR(quotation.grandTotal)}</p>
+                                    <p className="text-sm text-[var(--text-secondary)]">{quotation.project.name || 'Unnamed project'}. Use it to fill in the customer, name, address and amount.</p>
+                                </div>
+                                <AppButton onClick={() => requestSourceQuotation(quotation.id)}>Use this quotation</AppButton>
+                            </PremiumCard>
+                        ))}
+                    </div>
+                ) : null}
+
+                <SectionCard
+                    title="Customer"
+                    description={mode === 'create'
+                        ? form.businessModel === 'property_development' ? 'Leave this empty if you sell flats to many buyers. Each buyer is added when you book a flat.' : 'Type a name. A new customer can be added here. You can also leave this empty and add the customer later.'
+                        : 'Optionally map this existing project to an accepted quotation. Changing the mapping does not modify the quotation or the project amounts.'}
+                >
+                    <div className="grid gap-4 md:grid-cols-2">
+                        <div className="space-y-1.5">
+                            <span className="text-sm font-medium text-[var(--text)]">Customer</span>
+                            <NamePicker
+                                kind="customer"
+                                label="Customer"
+                                clearable
+                                options={customerChoices.filter((one) => !inactiveOptionIds.has(one.id) || one.id === form.customerId)}
+                                value={customerAlias.get(form.customerId) ?? form.customerId}
+                                onChange={chooseCustomer}
+                                onAdded={(party) => {
+                                    addParty(party);
+                                    chooseCustomer(party.id);
+                                }}
+                            />
+                        </div>
+
+                        {mode === 'edit' || form.sourceQuotationId || availableSourceQuotations.length > 0 ? <InputField label="Accepted quotation">
+                            <select
+                                value={form.sourceQuotationId}
+                                onChange={(event) => {
+                                    if (mode === 'create') {
+                                        requestSourceQuotation(event.target.value);
+                                        return;
+                                    }
+                                    const chosen = acceptedQuotations.find((item) => item.id === event.target.value);
+                                    setForm((prev) => ({
+                                        ...prev,
+                                        sourceQuotationId: event.target.value,
+                                        customerId: chosen?.customerId ?? prev.customerId,
+                                    }));
+                                }}
+                                className={formFieldClass}
+                            >
+                                <option value="">No quotation</option>
+                                {form.sourceQuotationId && !availableSourceQuotations.some((item) => item.id === form.sourceQuotationId) ? (
+                                    <option value={form.sourceQuotationId}>
+                                        {(() => {
+                                            const current = acceptedQuotations.find((item) => item.id === form.sourceQuotationId);
+                                            return current
+                                                ? `${current.quotationNumber} · ${current.project.name || 'Unnamed project'} · ${formatINR(current.grandTotal)}`
+                                                : 'Linked quotation (no longer available)';
+                                        })()}
+                                    </option>
+                                ) : null}
+                                {availableSourceQuotations.map((quotation) => (
+                                    <option key={quotation.id} value={quotation.id}>
+                                        {quotation.quotationNumber} · {quotation.customer.name} · {quotation.project.name || 'Unnamed project'} · {formatINR(quotation.grandTotal)}
+                                    </option>
+                                ))}
+                            </select>
+                        </InputField> : null}
+                    </div>
+                </SectionCard>
+
                 <SectionCard title="Project Basics" description="Define the project identity, category and business type.">
                     <div className="grid gap-4 md:grid-cols-2">
                         <InputField label="Project name" required>
@@ -951,14 +938,6 @@ function ProjectFormLayout({
                                     <option key={type.id} value={type.id}>{type.name}</option>
                                 ))}
                             </select>
-                        </InputField>
-
-                        <InputField label="Project category label" helper="Taken from the project category above.">
-                            <input
-                                value={selectedProjectType?.name ?? form.projectTypeSnapshot}
-                                readOnly
-                                className={formFieldClass}
-                            />
                         </InputField>
 
                         <InputField label="Business type" required helper={BUSINESS_MODEL_OPTIONS.find((option) => option.value === form.businessModel)?.description ?? 'Choose the project business type.'}>
@@ -1023,76 +1002,72 @@ function ProjectFormLayout({
                     </div>
                 </SectionCard>
 
-                <SectionCard
-                    title="Customer & Source Quotation"
-                    description={mode === 'create'
-                        ? 'Both fields are optional. Choosing an accepted quotation fills in the customer, project name, address and contract amount, and you can review and edit them before creating the project. The quotation is not changed.'
-                        : 'Optionally map this existing project to an accepted quotation. Changing the mapping does not modify the quotation or the project amounts.'}
-                >
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <InputField label="Customer">
-                            <select
-                                value={form.customerId}
-                                onChange={(event) => {
-                                    const nextCustomerId = event.target.value;
-                                    setForm((prev) => {
-                                        // The linked quotation stays only if it belongs to the newly selected customer.
-                                        const selectedQuotation = acceptedQuotations.find((item) => item.id === prev.sourceQuotationId);
-                                        const keepQuotation = Boolean(selectedQuotation) && selectedQuotation?.customerId === nextCustomerId;
-                                        return { ...prev, customerId: nextCustomerId, sourceQuotationId: keepQuotation ? prev.sourceQuotationId : '' };
-                                    });
-                                }}
-                                className={formFieldClass}
-                            >
-                                <option value="">No customer selected</option>
-                                {customerOptions.map((customer) => (
-                                    <option key={customer.id} value={customer.id}>{customer.name}{customer.mobile ? ` · ${customer.mobile}` : ''}</option>
-                                ))}
-                            </select>
-                        </InputField>
+                {form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development' ? (
+                    <SectionCard title="Flat Distribution" description="How the flats of this project are divided between the builder and the landowner under the Joint Development Agreement (JDA). Individual flats and units are added later under Project Details → Flats & Units.">
+                        <div className="grid gap-4 md:grid-cols-2">
+                            <InputField label="Total project flats" required helper="Total number of flats in the development.">
+                                <input type="number" min="1" step="1" className={formFieldClass} placeholder="e.g. 120" value={form.totalProjectFlats} onChange={(event) => setForm((prev) => ({ ...prev, totalProjectFlats: event.target.value }))} />
+                            </InputField>
 
-                        <InputField label="Source Quotation">
-                            <select
-                                value={form.sourceQuotationId}
-                                onChange={(event) => {
-                                    if (mode === 'create') {
-                                        requestSourceQuotation(event.target.value);
-                                        return;
-                                    }
-                                    const chosen = acceptedQuotations.find((item) => item.id === event.target.value);
-                                    setForm((prev) => ({
-                                        ...prev,
-                                        sourceQuotationId: event.target.value,
-                                        customerId: chosen?.customerId ?? prev.customerId,
-                                    }));
-                                }}
-                                className={formFieldClass}
-                            >
-                                <option value="">No source quotation</option>
-                                {form.sourceQuotationId && !availableSourceQuotations.some((item) => item.id === form.sourceQuotationId) ? (
-                                    <option value={form.sourceQuotationId}>
-                                        {(() => {
-                                            const current = acceptedQuotations.find((item) => item.id === form.sourceQuotationId);
-                                            return current
-                                                ? `${current.quotationNumber} · ${current.project.name || 'Unnamed project'} · ${formatINR(current.grandTotal)}`
-                                                : 'Linked quotation (no longer available)';
-                                        })()}
-                                    </option>
-                                ) : null}
-                                {availableSourceQuotations.map((quotation) => (
-                                    <option key={quotation.id} value={quotation.id}>
-                                        {quotation.quotationNumber} · {quotation.customer.name} · {quotation.project.name || 'Unnamed project'} · {formatINR(quotation.grandTotal)}
-                                    </option>
-                                ))}
-                            </select>
-                            {availableSourceQuotations.length === 0 && !form.sourceQuotationId ? (
-                                <span className="mt-1 block text-xs text-[var(--text-muted)]">
-                                    {form.customerId ? 'No unlinked accepted quotations are available for this customer.' : 'No unlinked accepted quotations are available.'}
-                                </span>
-                            ) : null}
-                        </InputField>
-                    </div>
-                </SectionCard>
+                            <InputField label="Builder's Flats" required helper="Number of flats that belong to the builder.">
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    className={formFieldClass}
+                                    placeholder="e.g. 70"
+                                    value={form.builderShareUnits}
+                                    onChange={(event) => {
+                                        const nextBuilderShare = event.target.value;
+                                        const totalFlats = Number(form.totalProjectFlats || 0);
+                                        const nextLandownerShare = totalFlats > 0 && nextBuilderShare !== '' ? String(Math.max(totalFlats - Number(nextBuilderShare), 0)) : '';
+                                        setForm((prev) => ({ ...prev, builderShareUnits: nextBuilderShare, landownerShareUnits: nextLandownerShare }));
+                                    }}
+                                />
+                            </InputField>
+
+                            <InputField label="Landowner's Flats" required helper="Number of flats that belong to the landowner, worked out from the total and the builder's flats.">
+                                <input type="number" min="0" step="1" readOnly className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm text-[var(--text)] shadow-sm outline-none" placeholder="Auto-calculated" value={form.landownerShareUnits} />
+                            </InputField>
+                        </div>
+                        <div className="mt-4 rounded-xl border border-[var(--info-border)] bg-[var(--primary-soft)] px-3 py-2.5 text-sm text-[var(--text)]">
+                            {propertyDevelopmentInventoryNote}
+                        </div>
+                    </SectionCard>
+                ) : null}
+
+                {form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development' ? (
+                    <SectionCard title="Joint Development Agreement (JDA) Details" description="Capture landowner and agreement references for compliance and audits.">
+                        <div className="grid gap-4 md:grid-cols-2">
+                            <div id="project-landowner" className="space-y-1.5">
+                                <span className="text-sm font-medium text-[var(--text)]">Landowner <span className="text-[var(--danger-fg)]">*</span></span>
+                                <NamePicker
+                                    kind="landowner"
+                                    label="Landowner"
+                                    options={partyOptions.filter((party) => party.isActive || party.id === form.landownerPartyId)}
+                                    value={form.landownerPartyId}
+                                    onChange={(partyId) => setForm((prev) => ({ ...prev, landownerPartyId: partyId }))}
+                                    onAdded={(party) => {
+                                        addParty(party);
+                                        setForm((prev) => ({ ...prev, landownerPartyId: party.id }));
+                                    }}
+                                />
+                            </div>
+
+                            <InputField label="JDA agreement number (Joint Development Agreement)" helper="Agreement reference number from legal document.">
+                                <input className={formFieldClass} placeholder="e.g. JDA-2026-014" value={form.jdaAgreementReference} onChange={(event) => setForm((prev) => ({ ...prev, jdaAgreementReference: event.target.value }))} />
+                            </InputField>
+
+                            <InputField label="JDA document link" helper="URL for signed agreement, if stored externally.">
+                                <input className={formFieldClass} placeholder="e.g. https://docs.company.com/jda/phase2" value={form.jdaAgreementDocumentUrl} onChange={(event) => setForm((prev) => ({ ...prev, jdaAgreementDocumentUrl: event.target.value }))} />
+                            </InputField>
+
+                            <InputField label="JDA date" helper="Date on which agreement was executed (YYYY-MM-DD).">
+                                <input type="date" className={formFieldClass} placeholder="YYYY-MM-DD" value={form.jdaAgreementDate} onChange={(event) => setForm((prev) => ({ ...prev, jdaAgreementDate: event.target.value }))} />
+                            </InputField>
+                        </div>
+                    </SectionCard>
+                ) : null}
 
                 <SectionCard title="Commercial & Financial Details" description={financialSectionDescription}>
                     <div className="grid gap-4 md:grid-cols-2">
@@ -1147,67 +1122,6 @@ function ProjectFormLayout({
                         ) : null}
                     </div>
                 </SectionCard>
-
-                {form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development' ? (
-                    <SectionCard title="Flat Distribution" description="How the flats of this project are divided between the builder and the landowner under the Joint Development Agreement (JDA). Individual flats and units are added later under Project Details → Flats & Units.">
-                        <div className="grid gap-4 md:grid-cols-2">
-                            <InputField label="Total project flats" required helper="Total number of flats in the development.">
-                                <input type="number" min="1" step="1" className={formFieldClass} placeholder="e.g. 120" value={form.totalProjectFlats} onChange={(event) => setForm((prev) => ({ ...prev, totalProjectFlats: event.target.value }))} />
-                            </InputField>
-
-                            <InputField label="Builder's Flats" required helper="Number of flats that belong to the builder.">
-                                <input
-                                    type="number"
-                                    min="0"
-                                    step="1"
-                                    className={formFieldClass}
-                                    placeholder="e.g. 70"
-                                    value={form.builderShareUnits}
-                                    onChange={(event) => {
-                                        const nextBuilderShare = event.target.value;
-                                        const totalFlats = Number(form.totalProjectFlats || 0);
-                                        const nextLandownerShare = totalFlats > 0 && nextBuilderShare !== '' ? String(Math.max(totalFlats - Number(nextBuilderShare), 0)) : '';
-                                        setForm((prev) => ({ ...prev, builderShareUnits: nextBuilderShare, landownerShareUnits: nextLandownerShare }));
-                                    }}
-                                />
-                            </InputField>
-
-                            <InputField label="Landowner's Flats" required helper="Number of flats that belong to the landowner, worked out from the total and the builder's flats.">
-                                <input type="number" min="0" step="1" readOnly className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-sm text-[var(--text)] shadow-sm outline-none" placeholder="Auto-calculated" value={form.landownerShareUnits} />
-                            </InputField>
-                        </div>
-                        <div className="mt-4 rounded-xl border border-[var(--info-border)] bg-[var(--primary-soft)] px-3 py-2.5 text-sm text-[var(--text)]">
-                            {propertyDevelopmentInventoryNote}
-                        </div>
-                    </SectionCard>
-                ) : null}
-
-                {form.businessModel === 'property_development' && form.developmentArrangement === 'joint_development' ? (
-                    <SectionCard title="Joint Development Agreement (JDA) Details" description="Capture landowner and agreement references for compliance and audits.">
-                        <div className="grid gap-4 md:grid-cols-2">
-                            <InputField label="Landowner" required helper="Search and select the landowner party linked to this development agreement.">
-                                <LandownerPartySelector
-                                    parties={partyOptions}
-                                    selectedPartyId={form.landownerPartyId}
-                                    onSelect={(partyId) => setForm((prev) => ({ ...prev, landownerPartyId: partyId }))}
-                                    onClear={() => setForm((prev) => ({ ...prev, landownerPartyId: '' }))}
-                                />
-                            </InputField>
-
-                            <InputField label="JDA agreement number (Joint Development Agreement)" helper="Agreement reference number from legal document.">
-                                <input className={formFieldClass} placeholder="e.g. JDA-2026-014" value={form.jdaAgreementReference} onChange={(event) => setForm((prev) => ({ ...prev, jdaAgreementReference: event.target.value }))} />
-                            </InputField>
-
-                            <InputField label="JDA document link" helper="URL for signed agreement, if stored externally.">
-                                <input className={formFieldClass} placeholder="e.g. https://docs.company.com/jda/phase2" value={form.jdaAgreementDocumentUrl} onChange={(event) => setForm((prev) => ({ ...prev, jdaAgreementDocumentUrl: event.target.value }))} />
-                            </InputField>
-
-                            <InputField label="JDA date" helper="Date on which agreement was executed (YYYY-MM-DD).">
-                                <input type="date" className={formFieldClass} placeholder="YYYY-MM-DD" value={form.jdaAgreementDate} onChange={(event) => setForm((prev) => ({ ...prev, jdaAgreementDate: event.target.value }))} />
-                            </InputField>
-                        </div>
-                    </SectionCard>
-                ) : null}
 
                 <SectionCard title="Project Timeline" description="Capture expected delivery dates and implementation notes.">
                     <div className="grid gap-4 md:grid-cols-2">

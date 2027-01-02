@@ -2,6 +2,7 @@ import { formatDate, formatINR } from '@/lib/utils';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import ExpenseDetailsDrawer from '@/components/projects/ExpenseDetailsDrawer';
 import VoidReasonField from '@/components/VoidReasonField';
+import NamePicker from '@/components/ui/NamePicker';
 import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import { useCompany } from '@/context/CompanyContext';
@@ -22,7 +23,7 @@ import {
 } from '@/services/projectCost.service';
 import { CreditCard, Eye, Pencil, Plus, ReceiptText, Trash2, TrendingUp, WalletCards, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 function formatCurrency(value: number) {
     return formatINR(Number(value ?? 0));
@@ -60,6 +61,9 @@ export default function ExpensesPage() {
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const location = useLocation();
+    const navigate = useNavigate();
+    // After a project was added for an expense, the form opens again with it
+    const [newForProject, setNewForProject] = useState(() => (location.state as { newProjectId?: string } | null)?.newProjectId ?? null);
     // A bill started from a purchase order. Kept here because the address updates below drop the navigation state.
     const [startingBill, setStartingBill] = useState(() => (location.state as { newBill?: Pick<typeof emptyForm, 'supplierPartyId' | 'supplierName' | 'billAmount' | 'description'> & { purchaseOrderId: string } } | null)?.newBill ?? null);
     const [purchaseOrderId, setPurchaseOrderId] = useState<string | null>(null); // the order the new bill is for
@@ -209,6 +213,11 @@ export default function ExpensesPage() {
     const selectedExpensePaidAmount = selectedExpense ? getPaidAmount(selectedExpense) : 0;
     const selectedExpenseOutstandingAmount = selectedExpense ? getOutstandingAmount(selectedExpense) : 0;
 
+    const chooseSupplier = (id: string, name?: string) => {
+        setSelectedSupplierContactId(id);
+        setForm((prev) => ({ ...prev, supplierPartyId: id, supplierName: name ?? prev.supplierName }));
+    };
+
     const openCreateModal = () => {
         setEditingId(null);
         setPurchaseOrderId(null);
@@ -224,6 +233,13 @@ export default function ExpensesPage() {
         setStatusAtModalOpen('unpaid');
         setModalOpen(true);
     };
+
+    useEffect(() => {
+        if (!newForProject || loading) return;
+        setNewForProject(null);
+        openCreateModal();
+        setForm((prev) => ({ ...prev, projectId: newForProject }));
+    }, [newForProject, loading]);
 
     useEffect(() => {
         if (!startingBill || loading) return;
@@ -679,6 +695,12 @@ export default function ExpensesPage() {
             {modalOpen && (
                 <Modal eyebrow="Expense" title={editingId ? (modalIsSupplier ? 'Edit supplier bill' : 'Edit expense') : (modalIsSupplier ? 'Add supplier bill' : 'Add expense')} onClose={() => setModalOpen(false)} size="xl">
                     <div className="space-y-4">
+                        {!loading && projects.length === 0 ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-4 py-3">
+                                <p className="text-sm text-[var(--text)]">An expense belongs to a project, and you have none yet.</p>
+                                <AppButton onClick={() => navigate(`/projects/new?back=${encodeURIComponent(`/expenses?workflow=${workflow}`)}`)}>Add project</AppButton>
+                            </div>
+                        ) : null}
                         <div className="grid gap-3 md:grid-cols-2">
                             <label className="block">
                                 <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Project <span className="text-[var(--danger-fg)]">*</span></span>
@@ -793,32 +815,27 @@ export default function ExpensesPage() {
 
                             {form.expenseType === 'supplier_bill' && (
                                 <>
-                                    <label className="block md:col-span-2">
+                                    <div className="md:col-span-2">
                                         <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Supplier</span>
-                                        <select
+                                        <NamePicker
+                                            kind="supplier"
+                                            label="Supplier"
+                                            clearable
+                                            options={availableSupplierContacts}
                                             value={selectedSupplierContactId}
-                                            onChange={(event) => {
-                                                const nextValue = event.target.value;
-                                                setSelectedSupplierContactId(nextValue);
-                                                const selectedContact = availableSupplierContacts.find((party) => party.id === nextValue);
-                                                setForm((prev) => ({
-                                                    ...prev,
-                                                    supplierPartyId: nextValue,
-                                                    supplierName: selectedContact?.name ?? prev.supplierName,
-                                                }));
+                                            onChange={(id) => chooseSupplier(id, availableSupplierContacts.find((party) => party.id === id)?.name)}
+                                            onAdded={(party) => {
+                                                setAvailableSupplierContacts((prev) => [...prev.filter((one) => one.id !== party.id), party]);
+                                                chooseSupplier(party.id, party.name);
                                             }}
-                                            className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]"
-                                        >
-                                            <option value="">Select supplier contact</option>
-                                            {availableSupplierContacts.map((party) => (
-                                                <option key={party.id} value={party.id}>{party.name}</option>
-                                            ))}
-                                        </select>
-                                    </label>
+                                        />
+                                    </div>
+                                    {selectedSupplierContactId ? null : (
                                     <label className="block">
                                         <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Supplier name</span>
                                         <input value={form.supplierName} onChange={(event) => setForm((prev) => ({ ...prev, supplierName: event.target.value }))} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]" />
                                     </label>
+                                    )}
                                     <label className="block">
                                         <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Supplier invoice / bill no.</span>
                                         <input value={form.supplierBillNumber} onChange={(event) => setForm((prev) => ({ ...prev, supplierBillNumber: event.target.value }))} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]" />

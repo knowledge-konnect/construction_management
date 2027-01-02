@@ -1,6 +1,7 @@
 import ConfirmDialog from '@/components/ConfirmDialog';
 import VoidReasonField from '@/components/VoidReasonField';
 import DataTable, { CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
+import NamePicker from '@/components/ui/NamePicker';
 import { AppButton, EmptyState, Modal, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import { investorAccessStatus } from '@/lib/investorStatus';
 import { useCompany } from '@/context/CompanyContext';
@@ -49,7 +50,6 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
     const [savingContribution, setSavingContribution] = useState(false);
     const [availableInvestorContacts, setAvailableInvestorContacts] = useState<PartyRecord[]>([]);
     const [selectedContactId, setSelectedContactId] = useState('');
-    const [contactSearch, setContactSearch] = useState('');
     const [linkForm, setLinkForm] = useState({
         investmentPercentage: '',
     });
@@ -179,26 +179,14 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
         };
     }, [linkModalOpen]);
 
-    const filteredInvestorContacts = useMemo(() => {
-        const term = contactSearch.trim().toLowerCase();
-        return availableInvestorContacts.filter((party) => {
-            if (!term) return true;
-            return (
-                party.name.toLowerCase().includes(term) ||
-                (party.email ?? '').toLowerCase().includes(term) ||
-                (party.mobile ?? '').toLowerCase().includes(term)
-            );
-        });
-    }, [availableInvestorContacts, contactSearch]);
-
     const linkedPartyIds = useMemo(
         () => new Set(investors.map((investor) => investor.partyId).filter((id): id is string => Boolean(id))),
         [investors],
     );
 
     const linkableInvestorContacts = useMemo(
-        () => filteredInvestorContacts.filter((party) => !linkedPartyIds.has(party.id)),
-        [filteredInvestorContacts, linkedPartyIds],
+        () => availableInvestorContacts.filter((party) => !linkedPartyIds.has(party.id)),
+        [availableInvestorContacts, linkedPartyIds],
     );
 
     const openLinkInvestor = () => {
@@ -207,7 +195,6 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
             return;
         }
         setSelectedContactId('');
-        setContactSearch('');
         setLinkForm({ investmentPercentage: '' });
         setLinkModalOpen(true);
     };
@@ -232,7 +219,7 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
             return;
         }
         if (!selectedContactId) {
-            push('error', 'Select an existing investor from the Investors page.');
+            push('error', 'Choose the investor.');
             return;
         }
 
@@ -277,7 +264,6 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
         push('success', 'Investor linked to this project successfully.');
         setLinkModalOpen(false);
         setSelectedContactId('');
-        setContactSearch('');
         await loadInvestors();
     };
 
@@ -508,18 +494,18 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
                 <div className="flex items-center justify-between gap-3">
                     <div>
                         <p className="text-base font-semibold text-[var(--text)]">Investors</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Link existing investor contacts to this project and maintain project-specific terms.</p>
+                        <p className="mt-1 text-sm text-[var(--text-muted)]">Add who invests in this project, and record their money.</p>
                     </div>
                     <div className="flex items-center gap-2">
                         <a href="/investors" className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-soft)]">
                             <ArrowUpRight className="h-4 w-4" />
                             Open Investors
                         </a>
-                        {canManageInvestors ? <AppButton variant="primary" onClick={openLinkInvestor}><Plus className="h-4 w-4" /> Link investor</AppButton> : null}
+                        {canManageInvestors ? <AppButton variant="primary" onClick={openLinkInvestor}><Plus className="h-4 w-4" /> Add investor</AppButton> : null}
                     </div>
                 </div>
                 {investors.length === 0 ? (
-                    <div className="mt-4"><EmptyState icon={<Users className="h-5 w-5" />} title="No investors linked" description="Link an existing investor from the Investors page to track project-level share and contributions." /></div>
+                    <div className="mt-4"><EmptyState icon={<Users className="h-5 w-5" />} title="No investors yet" description="Add an investor to record their share and their money." /></div>
                 ) : (
                     <DataTable className="mt-4" caption="Investors" columns={investorsColumns} rows={investors} rowKey={(investor) => String(investor.id)} />
                 )}
@@ -558,34 +544,21 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
             </PremiumCard>
 
             {canManageInvestors && linkModalOpen && (
-                <Modal eyebrow="Investor" title="Link existing investor" onClose={() => setLinkModalOpen(false)} size="lg">
+                <Modal eyebrow="Investor" title="Add investor" onClose={() => setLinkModalOpen(false)} size="lg">
                     <form onSubmit={handleLinkInvestor} className="space-y-4">
-                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3">
-                            <span className="text-sm font-medium text-[var(--text)]">Select investor from company master</span>
-                            <input
-                                value={contactSearch}
-                                onChange={(event) => setContactSearch(event.target.value)}
-                                placeholder="Search investor contacts by name or phone"
-                                className={`${inputClass} mb-2`}
+                        <div className="space-y-1.5">
+                            <span className="text-sm font-medium text-[var(--text)]">Investor</span>
+                            <NamePicker
+                                kind="investor"
+                                label="Investor"
+                                options={linkableInvestorContacts}
+                                value={selectedContactId}
+                                onChange={setSelectedContactId}
+                                onAdded={(party) => {
+                                    setAvailableInvestorContacts((prev) => [...prev.filter((one) => one.id !== party.id), party]);
+                                    setSelectedContactId(party.id);
+                                }}
                             />
-                            {linkableInvestorContacts.length === 0 ? (
-                                <div className="rounded-lg border border-dashed border-[var(--border)] bg-white px-3 py-2 text-sm text-[var(--text-muted)]">
-                                    No unlinked active investor contacts are available.
-                                </div>
-                            ) : (
-                                <select
-                                    value={selectedContactId}
-                                    onChange={(event) => setSelectedContactId(event.target.value)}
-                                    className={inputClass}
-                                >
-                                    <option value="">Select an investor</option>
-                                    {linkableInvestorContacts.map((party) => (
-                                        <option key={party.id} value={party.id}>
-                                            {party.name}{party.email ? ` • ${party.email}` : ''}{party.mobile ? ` • ${party.mobile}` : ''}
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
                         </div>
 
                         <div className="grid gap-3 md:grid-cols-1">
@@ -596,7 +569,7 @@ function InvestorsPanelContent({ projectId }: { projectId: string }) {
 
                         <div className="flex justify-end gap-2 pt-1">
                             <AppButton variant="secondary" onClick={() => setLinkModalOpen(false)}>Cancel</AppButton>
-                            <AppButton type="submit" disabled={savingLink}>{savingLink ? 'Linking...' : 'Link investor'}</AppButton>
+                            <AppButton type="submit" disabled={savingLink}>{savingLink ? 'Saving…' : 'Add investor'}</AppButton>
                         </div>
                     </form>
                 </Modal>

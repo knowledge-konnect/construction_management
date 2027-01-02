@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { supabaseAdmin } from '../auth.js';
 import { authorizeCompany, COMPANY_MANAGEMENT_ROLES } from '../authz.js';
+import { chainIdsFrom } from '../quotationChain.js';
 
 // The start guide on the dashboard: which first steps are done, and accepted quotations that wait for a project.
 export function registerGettingStartedRoutes(app: FastifyInstance) {
@@ -17,10 +18,12 @@ export function registerGettingStartedRoutes(app: FastifyInstance) {
                 rows('project_receipts', 'id').is('voided_at', null).limit(1),
                 rows('documents', 'id, document_number, project_name, customers(name)').eq('document_type', 'Quotation').eq('is_deleted', false).eq('status', 'Accepted').order('accepted_at', { ascending: false }).limit(50),
                 rows('projects', 'source_document_id').is('deleted_at', null).not('source_document_id', 'is', null),
+                rows('documents', 'id, revision_of').eq('document_type', 'Quotation').not('revision_of', 'is', null),
             ]);
             for (const { error } of results) if (error) throw error;
-            const [contact, customer, quotation, project, payment, accepted, linked] = results.map(({ data }) => (data ?? []) as any[]);
-            const used = new Set(linked.map((row) => row.source_document_id));
+            const [contact, customer, quotation, project, payment, accepted, linked, versions] = results.map(({ data }) => (data ?? []) as any[]);
+            // A project made from one version of a quotation covers every version of it
+            const used = new Set(linked.flatMap((row) => chainIdsFrom(row.source_document_id, versions)));
             return reply.send({
                 done: { customer: contact.length + customer.length > 0, quotation: quotation.length > 0, project: project.length > 0, payment: payment.length > 0 },
                 readyForProject: accepted.filter((row) => !used.has(row.id)).slice(0, 3).map((row) => ({
