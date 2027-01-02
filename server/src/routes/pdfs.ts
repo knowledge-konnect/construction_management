@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { authorizeOwnedResource, COMPANY_MANAGEMENT_ROLES } from '../authz.js';
+import { getFlatBillingRow } from '../flatBilling.js';
 import { getInvoiceRowById } from '../invoices.js';
-import { invoicePdf, quotationPdf, receiptPdf } from '../pdfs.js';
+import { flatBookingPdf, invoicePdf, quotationPdf, receiptPdf } from '../pdfs.js';
 import { getReceiptRowById } from '../receipts.js';
 import { getQuotationRowById } from '../routeHelpers.js';
 
@@ -10,6 +11,7 @@ const kinds = [
     { path: 'quotations', find: getQuotationRowById, companyOf: (row: any) => row?.company_id, make: quotationPdf },
     { path: 'invoices', find: getInvoiceRowById, companyOf: (row: any) => row?.company_id, make: invoicePdf },
     { path: 'receipts', find: getReceiptRowById, companyOf: (row: any) => row?.companyId, make: receiptPdf },
+    { path: 'flat-billings', find: getFlatBillingRow, companyOf: (row: any) => row?.company_id, make: flatBookingPdf },
 ] as const;
 
 export function registerPdfRoutes(app: FastifyInstance) {

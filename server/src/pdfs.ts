@@ -3,6 +3,8 @@ import { supabaseAdmin } from './auth.js';
 import { getCompanyById } from './company.js';
 import { billToOf, buildInvoicePdf, buildReceiptPdf, receiptForPdf } from './shared/billingPdf.js';
 import { companySettingsOf } from './shared/companySettings.js';
+import { parseFlatBillingRow } from './shared/flatBooking.js';
+import { buildFlatBookingPdf } from './shared/flatBookingPdf.js';
 import { renderQuotation, setPdfImageLoader } from './shared/pdf.js';
 import { setPdfFontLoader } from './shared/pdfFonts.js';
 import { parseDocumentRow } from './shared/quotationMapper.js';
@@ -52,4 +54,8 @@ export async function invoicePdf(invoice: any, companyId: string): Promise<Buffe
 export async function receiptPdf(receipt: any, companyId: string): Promise<Buffer> {
     const [settings, customer, project] = await Promise.all([settingsOf(companyId), rowOf('customers', receipt.customerId, companyId), rowOf('projects', receipt.projectId, companyId)]);
     return bytesOf(await buildReceiptPdf(receiptForPdf(receipt), billToOf(customer), project?.name ?? null, settings));
+}
+
+export async function flatBookingPdf(row: any, companyId: string): Promise<Buffer> {
+    return bytesOf(await buildFlatBookingPdf(parseFlatBillingRow(row), await settingsOf(companyId)));
 }

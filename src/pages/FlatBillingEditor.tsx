@@ -180,6 +180,7 @@ export default function FlatBillingEditor() {
 
   const [settings, setSettings] = useState<CompanySettings | null>(null);
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [projectUnits, setProjectUnits] = useState<ProjectUnitRecord[]>([]);
   const [isLoadingProjectUnits, setIsLoadingProjectUnits] = useState(false);
   const [billing, setBilling] = useState<BillingDraft>(() => ({
@@ -210,10 +211,11 @@ export default function FlatBillingEditor() {
   const update = (patch: Partial<BillingDraft>) => setBilling((prev) => ({ ...prev, ...patch }));
 
   useEffect(() => {
-    if (billing.projectId && !eligibleProjects.some((project) => project.id === billing.projectId)) {
+    // Before the projects are here, a saved booking would lose its project and flat
+    if (projectsLoaded && billing.projectId && !eligibleProjects.some((project) => project.id === billing.projectId)) {
       update({ projectId: undefined, projectName: '', projectUnitId: '', flatNo: '', blockTower: '', floor: '' });
     }
-  }, [billing.projectId, eligibleProjects]);
+  }, [projectsLoaded, billing.projectId, eligibleProjects]);
 
   useEffect(() => {
     if (!company?.companyId || !billing.projectId) {
@@ -260,7 +262,7 @@ export default function FlatBillingEditor() {
     const activeSettings = company.settings ?? DEFAULT_SETTINGS;
     setSettings(activeSettings);
 
-    void listProjects().then(setProjects).catch(() => setProjects([]));
+    void listProjects().then((rows) => { setProjects(rows); setProjectsLoaded(true); }).catch(() => setProjects([]));
 
     (async () => {
       if (!id) {

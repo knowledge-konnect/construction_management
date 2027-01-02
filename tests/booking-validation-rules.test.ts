@@ -147,6 +147,17 @@ describe('booking save checks', () => {
         await assertRejected({}, 409, /already has a booking/);
     });
 
+    test('a flat that another buyer has confirmed cannot be confirmed again, and nothing is half-saved', async () => {
+        const held = (is_deleted: boolean) => baseTables({
+            booking_receipt_details: { one: { project_unit_id: 'u1', booking_status: 'Draft' }, rows: [{ document_id: 'doc2', booking_status: 'Confirmed', documents: { customer_id: 'c9', is_deleted } }] },
+        });
+        tables = held(false);
+        await assertRejected({ bookingStatus: 'Confirmed' }, 409, /already booked by another buyer/);
+        tables = held(true);
+        await save({ bookingStatus: 'Confirmed' }).catch(() => undefined);
+        assert.ok(writes.some((w) => w.table === 'documents'), 'a deleted booking does not hold the flat');
+    });
+
     test('another buyer, or a deleted booking, on the same flat does not block the save', async () => {
         tables = baseTables({
             booking_receipt_details: { one: { project_unit_id: 'u1', booking_status: 'Draft' }, rows: [
