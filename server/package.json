@@ -15,6 +15,7 @@
 		"@supabase/supabase-js": "^2.118.0",
 		"bcrypt": "^6.0.0",
 		"dotenv": "^16.3.1",
+		"fflate": "^0.8.4",
 		"fastify": "^5.11.2",
 		"jsonwebtoken": "^9.0.0",
 		"jspdf": "^4.2.1",

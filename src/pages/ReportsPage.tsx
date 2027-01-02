@@ -1,420 +1,234 @@
-import CompanyResultPanel from '@/components/CompanyResultPanel';
-import { InlineLoader, SkeletonLoader } from '@/components/loading/Loaders';
-import { AppButton, PageHeader, PremiumCard, StatCard, StatusPill } from '@/components/ui/DesignSystem';
+import { SkeletonLoader } from '@/components/loading/Loaders';
+import { AppButton, PageHeader, PremiumCard } from '@/components/ui/DesignSystem';
+import { useToast } from '@/context/ToastContext';
+import { datesOf, REPORTS, type PeriodKind, type Report, type ReportCell, type ReportColumn, type ReportFigure, type ReportId, type ReportLink, type ReportTable } from '@/lib/report';
 import { formatDate, formatINR } from '@/lib/utils';
+import { apiGet, downloadFile } from '@/services/apiClient';
 import { listProjects, type ProjectRecord } from '@/services/project.service';
-import {
-    getCollectionsReport,
-    getCompanyExpensesReport,
-    getCompanySummary,
-    getExpensesReport,
-    getProjectsReport,
-    getSupplierOutstandingReport,
-    type CollectionReportRow,
-    type CompanyExpensesReport,
-    type CompanySummary,
-    type ExpenseReportRow,
-    type ProjectReportRow,
-} from '@/services/report.service';
-import { Download, Filter, RefreshCcw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { ArrowLeft, BookOpen, CalendarDays, FileSpreadsheet, FileText, HandCoins, TrendingUp, Truck, type LucideIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 
-function toCsv(rows: Array<Array<string | number>>) {
-    return rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
-}
+const ICONS: Partial<Record<ReportId, LucideIcon>> = { month: CalendarDays, projects: TrendingUp, daybook: BookOpen, collect: HandCoins, pay: Truck };
+const PERIODS: Array<{ value: PeriodKind; title: string }> = [
+    { value: 'month', title: 'This month' },
+    { value: 'lastMonth', title: 'Last month' },
+    { value: 'year', title: 'This year (April to March)' },
+    { value: 'all', title: 'All dates' },
+    { value: 'dates', title: 'Choose dates' },
+];
+const field = 'input-shell min-h-11 rounded-xl px-3 text-sm';
+
+const shown = (kind: ReportColumn['kind'], value: ReportCell) => {
+    if (value === null || value === '') return '';
+    if (kind === 'date') return formatDate(String(value));
+    if (typeof value !== 'number') return value;
+    return kind === 'money' ? formatINR(value) : kind === 'percent' ? `${value}%` : value.toLocaleString('en-IN');
+};
+
+/** Where a row leads. A customer or supplier opens their statement. */
+const linkOf = (to?: ReportLink): string | null =>
+    !to ? null : to.kind === 'project' ? `/projects/${to.id}` : to.kind === 'customer' || to.kind === 'supplier' ? `/reports?report=${to.kind}&person=${to.id}` : null;
 
 export default function ReportsPage() {
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [params, setParams] = useSearchParams();
+    const { push } = useToast();
+    const id = (params.get('report') as ReportId | null) ?? (params.get('projectId') ? 'projects' : 'month');
+    const person = params.get('person') ?? '';
+    const about = REPORTS.find((one) => one.id === id);
+    const isStatement = id === 'customer' || id === 'supplier';
+    const hasPeriod = isStatement || (about && about.period !== 'none');
+    const period = (params.get('period') as PeriodKind | null) ?? (isStatement ? 'all' : about?.period === 'month' ? 'month' : 'all');
+    const projectId = about?.byProject ? params.get('projectId') ?? '' : '';
+    const dates = !hasPeriod ? { from: '', to: '' } : period === 'dates' ? { from: params.get('from') ?? '', to: params.get('to') ?? '' } : datesOf(period);
+    const wrongDates = Boolean(dates.from && dates.to && dates.from > dates.to);
+
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
-    const [projectRows, setProjectRows] = useState<ProjectReportRow[]>([]);
-    const [expenses, setExpenses] = useState<ExpenseReportRow[]>([]);
-    const [receipts, setReceipts] = useState<CollectionReportRow[]>([]);
-    const [outstanding, setOutstanding] = useState<any[]>([]);
-    const [summary, setSummary] = useState<CompanySummary | null>(null);
-    const [companyExpenses, setCompanyExpenses] = useState<CompanyExpensesReport | null>(null);
-    const [resultPeriod, setResultPeriod] = useState('All dates');
-
-    const [projectId, setProjectId] = useState(searchParams.get('projectId') ?? '');
-    const [status, setStatus] = useState('');
-    const [from, setFrom] = useState('');
-    const [to, setTo] = useState('');
-
-    const [loading, setLoading] = useState(true);
+    const [report, setReport] = useState<Report | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [again, setAgain] = useState(0);
+    const [making, setMaking] = useState<'pdf' | 'xlsx' | null>(null);
 
-    const load = async () => {
-        setLoading(true);
+    const query = new URLSearchParams(Object.entries({ from: dates.from, to: dates.to, projectId, person: isStatement ? person : '' }).filter(([, value]) => value)).toString();
+    const path = `/api/reports/view/${id}?${query}`;
+
+    useEffect(() => { void listProjects().then(setProjects); }, []);
+    useEffect(() => {
+        if (wrongDates) return;
+        let here = true;
+        setReport(null);
         setError(null);
+        void apiGet<{ report: Report }>(path).then((result) => {
+            if (!here) return;
+            if (result.data?.report) setReport(result.data.report);
+            else setError(result.error ?? 'Could not load this report.');
+        });
+        return () => { here = false; };
+    }, [path, again, wrongDates]);
 
-        const filters = {
-            projectId: projectId || undefined,
-            status: status || undefined,
-            from: from || undefined,
-            to: to || undefined,
-        };
-
-        const [projectList, projectReport, expenseReport, collectionReport, outstandingReport, companySummary, companyExpenseReport] = await Promise.all([
-            listProjects(),
-            getProjectsReport(filters),
-            getExpensesReport(filters),
-            getCollectionsReport(filters),
-            getSupplierOutstandingReport(projectId || undefined),
-            getCompanySummary({ from: filters.from, to: filters.to, projectId: filters.projectId }),
-            // Overhead belongs to no project, so it is loaded only for the all-projects view.
-            projectId ? null : getCompanyExpensesReport({ from: filters.from, to: filters.to }),
-        ]);
-
-        setProjects(projectList);
-        setProjectRows(projectReport);
-        setExpenses(expenseReport.expenses);
-        setReceipts(collectionReport.receipts);
-        setOutstanding(outstandingReport.outstanding);
-        setSummary(companySummary);
-        setCompanyExpenses(companyExpenseReport);
-        setResultPeriod(from || to ? `${from ? formatDate(from) : 'Start'} to ${to ? formatDate(to) : 'today'}` : 'All dates');
-
-        if (!companySummary || (!projectId && !companyExpenseReport)) setError('Some report data could not be loaded right now.');
-        setLoading(false);
-    };
-
-    useEffect(() => { void load(); }, []); // load once on mount; subsequent loads are triggered by Apply filters button
-
-    useEffect(() => {
-        const fromQuery = searchParams.get('projectId') ?? '';
-        if (fromQuery !== projectId) {
-            setProjectId(fromQuery);
-            // Trigger a load when the project filter arrives from the URL (e.g. navigating from dashboard)
-            void load();
+    // Every choice is in the address, so Back and a saved link open the same report
+    const set = (change: Record<string, string>) => {
+        const next = new URLSearchParams(params);
+        for (const [name, value] of Object.entries(change)) {
+            if (value) next.set(name, value);
+            else next.delete(name);
         }
-    }, [searchParams]);
-
-    useEffect(() => {
-        const next = new URLSearchParams(searchParams);
-        if (projectId) next.set('projectId', projectId);
-        else next.delete('projectId');
-        setSearchParams(next, { replace: true });
-    }, [projectId]);
-
-    const totals = useMemo(() => {
-        const expenseTotal = expenses.filter((row) => row.status !== 'void').reduce((sum, row) => sum + Number(row.bill_amount ?? 0), 0);
-        const receiptTotal = receipts.filter((row) => !row.voided_at).reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
-        const outstandingTotal = outstanding.reduce((sum, row) => sum + Number(row.outstandingAmount ?? 0), 0);
-        return { expenseTotal, receiptTotal, outstandingTotal };
-    }, [expenses, receipts, outstanding]);
-
-    const financialHealth = useMemo(() => {
-        const contractTotal = projectRows.reduce((sum, row) => sum + Number(row.contract_amount ?? 0), 0);
-        const budgetTotal = projectRows.reduce((sum, row) => sum + (Number(row.budget_amount ?? 0) || 0), 0);
-        const remainingBudget = budgetTotal > 0 ? budgetTotal - totals.expenseTotal : 0;
-        const budgetOverrun = budgetTotal > 0 ? Math.max(0, totals.expenseTotal - budgetTotal) : 0; // no budget entered, so nothing to compare with
-        const collectionGap = Math.max(0, contractTotal - totals.receiptTotal);
-        return {
-            contractTotal,
-            budgetTotal,
-            remainingBudget,
-            budgetOverrun,
-            collectionGap,
-            utilizationPct: budgetTotal > 0 ? Math.round((totals.expenseTotal / budgetTotal) * 100) : 0,
-        };
-    }, [projectRows, totals.expenseTotal, totals.receiptTotal]);
-
-    const followUps = useMemo(() => {
-        const now = new Date();
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        const inFiveDays = new Date(today);
-        inFiveDays.setDate(inFiveDays.getDate() + 5);
-
-        // Only this report has what is still to be paid on each bill
-        const supplier = outstanding
-            .filter((row) => Number(row.outstandingAmount ?? 0) > 0)
-            .map((row) => {
-                const dueDate = row.due_date ? new Date(row.due_date) : null;
-                const outstandingAmount = Number(row.outstandingAmount ?? 0);
-                const overdue = dueDate ? dueDate < today : false;
-                const dueSoon = dueDate ? dueDate >= today && dueDate <= inFiveDays : false;
-                return {
-                    id: row.id,
-                    type: 'supplier' as const,
-                    label: row.supplier_name || row.supplier_bill_number || 'Supplier payment',
-                    amount: outstandingAmount,
-                    dueDate: row.due_date || null,
-                    urgency: overdue ? 'Overdue' : dueSoon ? 'Due soon' : 'Upcoming',
-                };
-            })
-            .sort((a, b) => Number(new Date(a.dueDate || '9999-12-31')) - Number(new Date(b.dueDate || '9999-12-31')));
-
-        const client = projectRows
-            .map((row) => {
-                const received = receipts
-                    .filter((receipt) => receipt.project_id === row.id && !receipt.voided_at)
-                    .reduce((sum, receipt) => sum + Number(receipt.amount ?? 0), 0);
-                const pending = Math.max(0, Number(row.contract_amount ?? 0) - received);
-                if (pending <= 0) return null;
-                const dueDate = row.expected_end_date ?? null;
-                const due = dueDate ? new Date(dueDate) : null;
-                const overdue = due ? due < today : false;
-                const dueSoon = due ? due >= today && due <= inFiveDays : false;
-                return {
-                    id: row.id,
-                    type: 'client' as const,
-                    label: row.name,
-                    amount: pending,
-                    dueDate,
-                    urgency: overdue ? 'Overdue' : dueSoon ? 'Due soon' : 'Upcoming',
-                };
-            })
-            .filter((row): row is NonNullable<typeof row> => !!row)
-            .sort((a, b) => Number(new Date(a.dueDate || '9999-12-31')) - Number(new Date(b.dueDate || '9999-12-31')));
-
-        return {
-            supplier: supplier.slice(0, 6),
-            client: client.slice(0, 6),
-        };
-    }, [expenses, projectRows, receipts]);
-
-    const handleExport = () => {
-        const csvRows: Array<Array<string | number>> = [
-            ['Section', 'Reference', 'Date', 'Value', 'Status'],
-            ...projectRows.map((row) => ['Project', row.project_number ?? row.name ?? '-', row.start_date ?? row.created_at ?? '-', Number(row.contract_amount ?? 0), row.status ?? '-']),
-            ...expenses.map((row) => ['Expense', row.supplier_bill_number ?? row.description ?? '-', row.bill_date ?? row.created_at ?? '-', Number(row.bill_amount ?? 0), row.status ?? '-']),
-            ...receipts.map((row) => ['Payment received', row.receipt_number ?? '-', row.received_date ?? row.created_at ?? '-', Number(row.amount ?? 0), row.voided_at ? 'cancelled' : 'received']),
-            ...(companyExpenses?.expenses ?? []).map((row) => ['Office & General expense', row.description || row.category, row.expenseDate, row.amount, row.status]),
-        ];
-
-        const blob = new Blob([toCsv(csvRows)], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'reports-export.csv';
-        a.click();
-        URL.revokeObjectURL(url);
+        setParams(next);
+    };
+    const download = async (format: 'pdf' | 'xlsx') => {
+        if (!report) return;
+        setMaking(format);
+        const name = [report.title, report.scope, report.to].filter(Boolean).join(' ').replace(/[^\p{L}\p{N}]+/gu, '-');
+        const problem = await downloadFile(`${path}${query ? '&' : ''}format=${format}`, `${name}.${format}`);
+        setMaking(null);
+        if (problem) push('error', problem);
     };
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-5">
             <PageHeader
                 title="Reports"
-                description={loading ? <InlineLoader label="Refreshing report data…" /> : undefined}
+                description="Choose a report, then download it to send or print."
                 actions={
                     <div className="flex items-center gap-2">
-                        <AppButton variant="secondary" onClick={() => void load()}>
-                            <RefreshCcw className="h-4 w-4" />
-                            Refresh
+                        <AppButton variant="secondary" disabled={!report || making !== null} loading={making === 'xlsx'} loadingText="Making Excel…" onClick={() => void download('xlsx')}>
+                            <FileSpreadsheet className="h-4 w-4" /> Excel
                         </AppButton>
-                        <AppButton onClick={handleExport}>
-                            <Download className="h-4 w-4" />
-                            Export CSV
+                        <AppButton disabled={!report || making !== null} loading={making === 'pdf'} loadingText="Making PDF…" onClick={() => void download('pdf')}>
+                            <FileText className="h-4 w-4" /> PDF
                         </AppButton>
                     </div>
                 }
             />
 
-            {error && <div className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-soft)] px-4 py-3 text-sm text-[var(--danger-fg)]">{error}</div>}
+            {isStatement ? (
+                <Link to={`/reports?report=${id === 'customer' ? 'collect' : 'pay'}`} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--primary)]">
+                    <ArrowLeft className="h-4 w-4" /> {id === 'customer' ? 'To collect' : 'To pay'}
+                </Link>
+            ) : (
+                <nav aria-label="Reports" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+                    {REPORTS.map((one) => {
+                        const Icon = ICONS[one.id] ?? FileText;
+                        const on = one.id === id;
+                        return (
+                            <button key={one.id} type="button" aria-current={on ? 'page' : undefined} onClick={() => setParams({ report: one.id, ...(one.byProject && projectId ? { projectId } : {}) })} className={`flex flex-col items-start gap-2 rounded-2xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] ${on ? 'border-[var(--primary)] bg-[var(--primary-soft)]' : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'}`}>
+                                <Icon className="h-5 w-5 text-[var(--primary)]" aria-hidden="true" />
+                                <span>
+                                    <span className="block text-sm font-semibold text-[var(--text)]">{one.title}</span>
+                                    <span className="mt-0.5 hidden text-xs leading-5 text-[var(--text-secondary)] sm:block">{one.note}</span>
+                                </span>
+                            </button>
+                        );
+                    })}
+                </nav>
+            )}
 
-            <PremiumCard className="p-5">
-                <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-[var(--text)]"><Filter className="h-4 w-4" /> Filters</div>
-                <div className="grid gap-3 md:grid-cols-4">
-                    <label className="block">
-                        <span className="mb-1 block text-xs text-[var(--text-muted)]">Project</span>
-                        <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)]">
+            {(hasPeriod || about?.byProject) && (
+                <div className="flex flex-wrap items-center gap-3">
+                    {hasPeriod && (
+                        <select aria-label="Dates" value={period} onChange={(event) => set({ period: event.target.value, ...(event.target.value === 'dates' ? datesOf('month') : { from: '', to: '' }) })} className={`${field} !w-auto`}>
+                            {PERIODS.map((one) => <option key={one.value} value={one.value}>{one.title}</option>)}
+                        </select>
+                    )}
+                    {hasPeriod && period === 'dates' && (
+                        <>
+                            <input type="date" aria-label="From" value={dates.from} onChange={(event) => set({ from: event.target.value })} className={`${field} !w-auto`} />
+                            <span className="text-sm text-[var(--text-secondary)]">to</span>
+                            <input type="date" aria-label="To" value={dates.to} onChange={(event) => set({ to: event.target.value })} className={`${field} !w-auto`} />
+                        </>
+                    )}
+                    {about?.byProject && (
+                        <select aria-label="Project" value={projectId} onChange={(event) => set({ projectId: event.target.value })} className={`${field} !w-auto max-w-full`}>
                             <option value="">All projects</option>
                             {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
                         </select>
-                    </label>
-                    <label className="block">
-                        <span className="mb-1 block text-xs text-[var(--text-muted)]">Status</span>
-                        <select value={status} onChange={(e) => setStatus(e.target.value)} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)]">
-                            <option value="">All</option>
-                            <option value="planned">Planned</option>
-                            <option value="in_progress">In progress</option>
-                            <option value="on_hold">On hold</option>
-                            <option value="completed">Completed</option>
-                            <option value="cancelled">Cancelled</option>
-                        </select>
-                    </label>
-                    <label className="block">
-                        <span className="mb-1 block text-xs text-[var(--text-muted)]">From</span>
-                        <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)]" />
-                    </label>
-                    <label className="block">
-                        <span className="mb-1 block text-xs text-[var(--text-muted)]">To</span>
-                        <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2.5 text-sm text-[var(--text)]" />
-                    </label>
+                    )}
                 </div>
-                <div className="mt-4">
-                    <AppButton onClick={() => void load()} loading={loading} loadingText="Applying filters…">Apply filters</AppButton>
-                </div>
-            </PremiumCard>
+            )}
 
-            <div className="grid gap-4 md:grid-cols-4">
-                <Metric label="Accepted quotations" value={formatINR(summary?.quotationRevenue ?? 0)} />
-                <Metric label="Project expenses" value={formatINR(summary?.expenseTotal ?? totals.expenseTotal)} />
-                <Metric label="Payments received" value={formatINR(totals.receiptTotal)} />
-                <Metric label="Pending to Supplier" value={formatINR(totals.outstandingTotal)} />
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-4">
-                <Metric label="Budgeted value" value={formatINR(financialHealth.budgetTotal)} />
-                <Metric label="Budget remaining" value={formatINR(financialHealth.remainingBudget)} />
-                <Metric label="Budget overrun" value={formatINR(financialHealth.budgetOverrun)} />
-                <Metric label="Contract value left to receive" value={formatINR(financialHealth.collectionGap)} />
-            </div>
-
-            {summary && summary.companyOverhead !== undefined && <CompanyResultPanel figures={summary} periodLabel={resultPeriod} />}
-
-            <PremiumCard className="p-5">
-                <div className="flex items-center justify-between gap-2">
-                    <div>
-                        <p className="text-base font-semibold text-[var(--text)]">Budget vs actual</p>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">Expense utilization against project budgets.</p>
-                    </div>
-                    <StatusPill
-                        label={financialHealth.budgetTotal <= 0 ? 'No budget set' : financialHealth.budgetOverrun > 0 ? 'Over budget' : 'Within budget'}
-                        tone={financialHealth.budgetTotal <= 0 ? 'neutral' : financialHealth.budgetOverrun > 0 ? 'warning' : 'success'}
-                    />
-                </div>
-                {financialHealth.budgetTotal > 0 ? <>
-                <div className="mt-4 h-3 overflow-hidden rounded-full bg-[var(--surface-muted)]">
-                    <div className={`h-full rounded-full ${financialHealth.utilizationPct > 100 ? 'bg-[var(--danger)]' : 'bg-[var(--primary)]'}`} style={{ width: `${Math.max(4, Math.min(financialHealth.utilizationPct, 100))}%` }} />
-                </div>
-                <p className="mt-2 text-xs text-[var(--text-muted)]">{financialHealth.utilizationPct}% of budget consumed by current expenses.</p>
-                </> : <p className="mt-3 text-sm text-[var(--text-muted)]">Add the estimated cost in a project's Edit page to compare it with the expenses.</p>}
-            </PremiumCard>
-
-            <div className="grid gap-6 xl:grid-cols-2">
-                <PremiumCard className="overflow-hidden">
-                    <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Contract value left to receive, by project</h2>
-                    </div>
-                    {followUps.client.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">Everything on the contracts is received.</div>
-                    ) : (
-                        <div className="divide-y divide-[var(--border)]">
-                            {followUps.client.map((item) => (
-                                <div key={item.id} className="flex items-center justify-between px-5 py-3">
-                                    <div>
-                                        <p className="text-sm font-semibold text-[var(--text)]">{item.label}</p>
-                                        <p className="text-xs text-[var(--text-muted)]">Due {item.dueDate ? formatDate(item.dueDate) : 'date not set'}</p>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="text-sm font-semibold text-[var(--text)]">{formatINR(item.amount)}</p>
-                                        <StatusPill label={item.urgency} tone={item.urgency === 'Overdue' ? 'warning' : item.urgency === 'Due soon' ? 'info' : 'neutral'} />
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
+            {wrongDates ? (
+                <p className="text-sm text-[var(--danger)]">The first date is after the last one.</p>
+            ) : error ? (
+                <PremiumCard className="flex flex-col items-start gap-3 p-5 text-sm text-[var(--text)]">
+                    {error}
+                    <AppButton variant="secondary" onClick={() => setAgain(again + 1)}>Try again</AppButton>
                 </PremiumCard>
-
-                <PremiumCard className="overflow-hidden">
-                    <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Supplier follow-ups</h2>
-                    </div>
-                    {followUps.supplier.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No pending supplier follow-ups.</div>
-                    ) : (
-                        <div className="divide-y divide-[var(--border)]">
-                            {followUps.supplier.map((item) => (
-                                <div key={item.id} className="flex items-center justify-between px-5 py-3">
-                                    <div>
-                                        <p className="text-sm font-semibold text-[var(--text)]">{item.label}</p>
-                                        <p className="text-xs text-[var(--text-muted)]">Due {item.dueDate ? formatDate(item.dueDate) : 'date not set'}</p>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="text-sm font-semibold text-[var(--text)]">{formatINR(item.amount)}</p>
-                                        <StatusPill label={item.urgency} tone={item.urgency === 'Overdue' ? 'warning' : item.urgency === 'Due soon' ? 'info' : 'neutral'} />
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </PremiumCard>
-            </div>
-
-            <div className="grid gap-6 xl:grid-cols-2">
-                <PremiumCard className="overflow-hidden">
-                    <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Projects ({projectRows.length})</h2>
-                    </div>
-                    {loading ? (
-                        <div className="px-5 py-4"><SkeletonLoader variant="table" rows={4} /></div>
-                    ) : projectRows.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No projects for selected filters.</div>
-                    ) : (
-                        <div className="divide-y divide-[var(--border)]">
-                            {projectRows.slice(0, 8).map((row) => (
-                                <div key={row.id} className="flex items-center justify-between px-5 py-3">
-                                    <div>
-                                        <p className="text-sm font-semibold text-[var(--text)]">{row.name}</p>
-                                        <p className="text-xs text-[var(--text-muted)]">{row.project_number}</p>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="text-sm font-semibold text-[var(--text)]">{formatINR(Number(row.contract_amount ?? 0))}</p>
-                                        <StatusPill label={String(row.status ?? 'planned').replace('_', ' ')} tone={row.status === 'completed' ? 'success' : row.status === 'on_hold' ? 'warning' : 'info'} />
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </PremiumCard>
-
-                <PremiumCard className="overflow-hidden">
-                    <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Payments received ({receipts.length})</h2>
-                    </div>
-                    {loading ? (
-                        <div className="px-5 py-4"><SkeletonLoader variant="table" rows={4} /></div>
-                    ) : receipts.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No payments received for selected filters.</div>
-                    ) : (
-                        <div className="divide-y divide-[var(--border)]">
-                            {receipts.slice(0, 8).map((row) => (
-                                <div key={row.id} className="flex items-center justify-between px-5 py-3">
-                                    <div>
-                                        <p className="text-sm font-semibold text-[var(--text)]">{row.receipt_number ?? 'Receipt'}</p>
-                                        <p className="text-xs text-[var(--text-muted)]">{row.received_date ? formatDate(row.received_date) : 'Date not set'}</p>
-                                    </div>
-                                    <p className="text-sm font-semibold text-[var(--text)]">{formatINR(Number(row.amount ?? 0))}</p>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </PremiumCard>
-            </div>
-
-            {companyExpenses && (
-                <PremiumCard className="overflow-hidden">
-                    <div className="border-b border-[var(--border)] px-5 py-4">
-                        <h2 className="text-base font-semibold text-[var(--text)]">Office expenses by category</h2>
-                        <p className="mt-1 text-xs text-[var(--text-muted)]">
-                            {formatINR(companyExpenses.summary.total)} in total, {formatINR(companyExpenses.summary.unpaid)} still to pay.
-                        </p>
-                    </div>
-                    {companyExpenses.byCategory.length === 0 ? (
-                        <div className="px-5 py-8 text-sm text-[var(--text-muted)]">No office & general expenses for selected filters.</div>
-                    ) : (
-                        <div className="divide-y divide-[var(--border)]">
-                            {companyExpenses.byCategory.map((row) => (
-                                <div key={row.category} className="flex items-center justify-between px-5 py-3 text-sm">
-                                    <p className="font-semibold text-[var(--text)]">{row.category}</p>
-                                    <p className="font-semibold tabular-nums text-[var(--text)]">{formatINR(row.amount)}</p>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </PremiumCard>
+            ) : !report ? (
+                <PremiumCard className="p-5"><SkeletonLoader variant="table" rows={6} /></PremiumCard>
+            ) : (
+                <>
+                    <h2 className="text-lg font-semibold text-[var(--text)]">{report.title}: {report.scope}</h2>
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{report.figures.map((one) => <Figure key={one.name} figure={one} />)}</div>
+                    {report.tables.map((table) => <Table key={table.title} table={table} />)}
+                    {report.notes.map((note) => <p key={note} className="text-xs leading-5 text-[var(--text-secondary)]">{note}</p>)}
+                </>
             )}
         </div>
     );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Figure({ figure: { name, value, kind, tone } }: { figure: ReportFigure }) {
+    const color = tone === 'late' && value ? 'text-[var(--danger)]' : tone === 'good' ? 'text-[var(--success-fg)]' : 'text-[var(--text)]';
     return (
-        <StatCard
-            label={label}
-            value={value}
-            sub="Updated from current report filters"
-        />
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+            <p className="text-xs text-[var(--text-secondary)]">{name}</p>
+            <p className={`mt-1 text-lg font-bold tabular-nums sm:text-xl ${color}`}>{shown(kind ?? 'money', value)}</p>
+        </div>
+    );
+}
+
+const pageSize = 50;
+
+function Table({ table }: { table: ReportTable }) {
+    const [many, setMany] = useState(pageSize);
+    const numeric = (column: ReportColumn) => !['text', 'date'].includes(column.kind);
+    return (
+        <PremiumCard className="overflow-hidden">
+            <h3 className="border-b border-[var(--border)] px-5 py-3.5 text-base font-semibold text-[var(--text)]">{table.title}</h3>
+            {table.rows.length === 0 ? (
+                <p className="px-5 py-8 text-sm text-[var(--text-secondary)]">{table.empty}</p>
+            ) : (
+                <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-[var(--text)]">
+                        <thead>
+                            <tr className="bg-[var(--surface-soft)] text-xs text-[var(--text-secondary)]">
+                                {table.columns.map((column) => <th key={column.name} scope="col" className={`whitespace-nowrap px-4 py-2.5 font-semibold first:pl-5 last:pr-5 ${numeric(column) ? 'text-right' : 'text-left'}`}>{column.name}</th>)}
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border)]">
+                            {table.rows.slice(0, many).map((row, i) => {
+                                const link = linkOf(row.to);
+                                return (
+                                    <tr key={i} className="hover:bg-[var(--surface-soft)]">
+                                        {row.cells.map((cell, at) => {
+                                            const column = table.columns[at];
+                                            const value = column.kind === 'money' && cell === 0 ? '-' : shown(column.kind, cell);
+                                            const isLast = at === row.cells.length - 1;
+                                            return (
+                                                <td key={column.name} className={`px-4 py-2.5 first:pl-5 last:pr-5 ${numeric(column) || column.kind === 'date' ? 'whitespace-nowrap tabular-nums' : ''} ${numeric(column) ? 'text-right' : ''} ${isLast ? 'font-semibold' : ''} ${row.late && (isLast || column.name === 'Days late') ? 'text-[var(--danger)]' : ''}`}>
+                                                    {column.phone === 'title' && link ? <Link to={link} className="font-semibold text-[var(--primary)] hover:underline">{value}</Link> : value}
+                                                </td>
+                                            );
+                                        })}
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                        {table.total && (
+                            <tfoot>
+                                <tr className="border-t border-[var(--border-strong)] bg-[var(--surface-soft)] font-semibold">
+                                    {table.total.map((cell, at) => <td key={table.columns[at].name} className={`whitespace-nowrap px-4 py-3 tabular-nums first:pl-5 last:pr-5 ${numeric(table.columns[at]) ? 'text-right' : ''}`}>{shown(table.columns[at].kind, cell)}</td>)}
+                                </tr>
+                            </tfoot>
+                        )}
+                    </table>
+                </div>
+            )}
+            {table.rows.length > many && (
+                <div className="border-t border-[var(--border)] p-3 text-center">
+                    <AppButton variant="secondary" onClick={() => setMany(many + pageSize)}>Show more ({table.rows.length - many} left)</AppButton>
+                </div>
+            )}
+        </PremiumCard>
     );
 }

@@ -196,6 +196,8 @@ Project statuses are `planned`, `in_progress`, `on_hold`, `completed`, and `canc
 - Tax treatments distinguish taxable, exempt, and other/non-GST handling.
 - For inter-state supply, GST tax is represented as IGST; for intra-state supply, tax is split between CGST and SGST.
 - Tax-inclusive and tax-exclusive line totals must remain internally consistent.
+- **GST invoices** need the company's GST number (400 without it). The server copies the number and its state onto the invoice and chooses CGST + SGST (place of supply in the company's state) or IGST (another state), unless the request says otherwise (`gstDetailsFor` in `server/src/invoices.ts`). Each line has its own GST rate and HSN/SAC. The website and the app send the lines; the server works out the amounts (`server/src/shared/invoiceMath.ts`).
+- "Ask for payment" makes a GST invoice when the quotation has tax and the company has a GST number. The stage amount stays the total: the tax is inside it.
 - Issued invoices are the only invoices eligible for receipt allocations.
 - Issuing a draft re-checks the customer, the project (it must still exist and not be deleted) and the customer/project match, so an older draft that breaks a current rule must be corrected before it can be issued (400).
 
@@ -280,6 +282,10 @@ The exact status string set should be confirmed in `server/src/invoices.ts` befo
 - The project page receipt list shows voided receipts struck through and marked Voided, and excludes them from its total.
 - `supplierOutstanding` is supplier bills only: bill amount minus non-voided `project_expense_payments`. `unpaidDirectExpenses` is unpaid direct expenses, and `totalProjectExpenseOutstanding` is the two together.
 - `projectNetCashFlow` = customer collections minus supplier bill payments minus paid direct expenses (a paid direct expense counts once, on its bill date). The older `netCashFlow` keeps its meaning (collections minus supplier bill payments). Neither is a bank balance or cash in hand. The dashboard and the project Finance tab show `projectNetCashFlow` as "Project Net Cash Flow".
+- **Reports to read and send** (`GET /api/reports/view/:id`, owner and admin only; `format=pdf` or `xlsx` gives the file): month summary, project profit, day book, to collect, to pay, supplier statement and customer statement. `server/src/reportBuilders.ts` makes each one from the dashboard's source, so its totals are the dashboard's. The website and the app only draw the object they get; the PDF and the Excel file are made from the same object.
+  - Profit = issued invoices without GST, less project costs by bill date (and office expenses in the month summary). It is a management figure.
+  - Day book = money that moved: receipts, investor money (shown apart from customers), supplier payments, direct expenses marked paid, and office expenses paid. Nothing cancelled, and no unpaid bill.
+  - How late = days after the due date. Due today or without a due date is not late. An advance is taken off its own customer's total only.
 - Company overhead (`company_expenses`, not cancelled) appears only in company-wide reports, next to project figures and never inside them. A report for one project carries no overhead fields. The additive fields are:
   - `projectSpend` (non-void project expenses), `companyOverhead`, `totalSpend` (the two together).
   - `projectRevenue` = issued invoices excluding GST, from the stored invoice totals (`grand_total` minus `tax_amount`, after discount). An invoice with no tax counts in full. The stored tax decides, not `is_gst_invoice`. Draft and cancelled invoices are excluded. Total Invoiced (`totalBilled`, `billed`) still includes GST.

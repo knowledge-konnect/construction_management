@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { supabaseAdmin } from './auth.js';
 import { getCompanyById } from './company.js';
+import { dashboardToday } from './dashboardInsights.js';
+import { buildReportExcel } from './reportExcel.js';
 import { billToOf, buildInvoicePdf, buildReceiptPdf, receiptForPdf } from './shared/billingPdf.js';
 import { companySettingsOf } from './shared/companySettings.js';
 import { parseFlatBillingRow } from './shared/flatBooking.js';
@@ -8,6 +10,8 @@ import { buildFlatBookingPdf } from './shared/flatBookingPdf.js';
 import { renderQuotation, setPdfImageLoader } from './shared/pdf.js';
 import { setPdfFontLoader } from './shared/pdfFonts.js';
 import { parseDocumentRow } from './shared/quotationMapper.js';
+import type { Report } from './shared/report.js';
+import { buildReportPdf } from './shared/reportPdf.js';
 
 // The mobile app's PDFs. The drawing code in shared/ is the website's own, so both make the same document.
 
@@ -58,4 +62,12 @@ export async function receiptPdf(receipt: any, companyId: string): Promise<Buffe
 
 export async function flatBookingPdf(row: any, companyId: string): Promise<Buffer> {
     return bytesOf(await buildFlatBookingPdf(parseFlatBillingRow(row), await settingsOf(companyId)));
+}
+
+export async function reportPdf(report: Report, companyId: string): Promise<Buffer> {
+    return bytesOf(await buildReportPdf(report, await settingsOf(companyId), dashboardToday()));
+}
+
+export async function reportExcel(report: Report, companyId: string): Promise<Buffer> {
+    return Buffer.from(buildReportExcel(report, (await settingsOf(companyId)).companyName || 'Company'));
 }

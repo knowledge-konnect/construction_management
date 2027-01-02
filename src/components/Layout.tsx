@@ -30,7 +30,6 @@ const routeLabels: Record<string, string> = {
   '/company-expenses': 'Office Expenses',
   '/profile': 'My profile',
   '/flat-billing': 'Flat Bookings',
-  '/templates': 'BOQ Templates',
   '/investor-dashboard': 'Investor dashboard',
   '/client-dashboard': 'Customer dashboard',
 };

@@ -2,8 +2,10 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import VoidReasonField from '@/components/VoidReasonField';
 import { netCustomerOutstanding, invoicePaymentStatus, invoicePaymentStatusTone, invoicesForReceiptAllocation, projectCustomerOptionId, projectsForCustomer } from '@/lib/financeDisplay';
 import { formatDate as formatShortDate, formatINR } from '@/lib/utils';
+import { emptyWork, hasFixedLines, problemOf, toPayload, workOf, type InvoiceWork } from '@/lib/invoiceForm';
 import { todayInIndia } from '@/lib/quotationStatus';
 import DataTable, { CellText, RowActions, type Column } from '@/components/ui/DataTable';
+import InvoiceWorkFields from '@/components/invoices/InvoiceWorkFields';
 import NamePicker from '@/components/ui/NamePicker';
 import RowMenu from '@/components/ui/RowMenu';
 import { AppButton, Modal, PageHeader, PremiumCard, StatCard, StatusPill } from '@/components/ui/DesignSystem';
@@ -22,17 +24,6 @@ import { useSearchParams } from 'react-router-dom';
 
 function formatCurrency(value: unknown) {
     return formatINR(Number(value ?? 0));
-}
-
-function isSimpleInvoice(invoice: any) {
-    const items = Array.isArray(invoice?.items) ? invoice.items : [];
-    if (items.length !== 1) return false;
-    const [item] = items;
-    return Number(item?.quantity ?? 0) === 1
-        && Number(item?.tax_percentage ?? 0) === 0
-        && Number(invoice?.discount_amount ?? 0) === 0
-        && Number(invoice?.discount_percentage ?? 0) === 0
-        && !invoice?.is_gst_invoice;
 }
 
 // Default form dates use the India calendar day, not UTC (UTC is still the previous day before 5:30 am IST).
@@ -84,7 +75,9 @@ export default function InvoicesPage() {
     const [deleteReceiptId, setDeleteReceiptId] = useState<string | null>(null);
     const [receiptVoidReason, setReceiptVoidReason] = useState('');
     const [nextInvoiceNumber, setNextInvoiceNumber] = useState<string | null>(null);
-    const [placeOfSupply, setPlaceOfSupply] = useState('');
+    const gstin = company?.settings.gstin?.trim() ?? '';
+    const usualGst = company?.settings.defaultTaxRate ?? 0;
+    const [invoiceWork, setInvoiceWork] = useState<InvoiceWork>(() => emptyWork(gstin, usualGst));
     const [nextReceiptNumber, setNextReceiptNumber] = useState<string | null>(null);
     const [editingReceiptNumber, setEditingReceiptNumber] = useState('');
     const [appliedTarget, setAppliedTarget] = useState<{ receiptId: string; receiptNumber: string } | null>(null);
@@ -104,7 +97,6 @@ export default function InvoicesPage() {
         invoiceNumber: '',
         invoiceDate: getToday(),
         dueDate: '',
-        amount: '',
         notes: '',
     });
     const [receiptForm, setReceiptForm] = useState({
@@ -121,7 +113,7 @@ export default function InvoicesPage() {
 
     const allocatableInvoices = allocationTarget ? invoicesForReceiptAllocation(invoices, allocationTarget) : [];
 
-    const invoiceAmountLocked = Boolean(editingInvoiceId && editingInvoiceSnapshot && !isSimpleInvoice(editingInvoiceSnapshot));
+    const invoiceLinesFixed = Boolean(editingInvoiceId && hasFixedLines(editingInvoiceSnapshot));
 
     const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 
@@ -204,12 +196,11 @@ export default function InvoicesPage() {
             invoiceNumber: '',
             invoiceDate: getToday(),
             dueDate: '',
-            amount: '',
             notes: '',
         });
         setEditingInvoiceId(null);
         setEditingInvoiceSnapshot(null);
-        setPlaceOfSupply('');
+        setInvoiceWork(emptyWork(gstin, usualGst));
     };
 
     const resetReceiptForm = () => {
@@ -274,14 +265,13 @@ export default function InvoicesPage() {
         if (invoice) {
             setEditingInvoiceId(invoice.id);
             setEditingInvoiceSnapshot(invoice);
-            setPlaceOfSupply(invoice.place_of_supply_state_code ?? '');
+            setInvoiceWork(workOf(invoice, usualGst, gstin));
             setInvoiceForm({
                 customerId: customerAlias.get(invoice.customer_id) ?? invoice.customer_id ?? '',
                 projectId: invoice.project_id ?? '',
                 invoiceNumber: invoice.invoice_number ?? '',
                 invoiceDate: invoice.invoice_date ?? getToday(),
                 dueDate: invoice.due_date ?? '',
-                amount: String(invoice.grand_total ?? 0),
                 notes: invoice.notes ?? '',
             });
         } else {
@@ -442,8 +432,9 @@ export default function InvoicesPage() {
             return;
         }
 
-        if (!invoiceForm.amount || Number(invoiceForm.amount) <= 0) {
-            push('error', 'Invoice amount must be greater than zero.');
+        const workProblem = invoiceLinesFixed ? null : problemOf(invoiceWork);
+        if (workProblem) {
+            push('error', workProblem);
             return;
         }
 
@@ -459,56 +450,13 @@ export default function InvoicesPage() {
                 due_date: invoiceForm.dueDate || null,
                 notes: invoiceForm.notes || null,
             };
-            const amount = Number(invoiceForm.amount);
-            if (editingInvoiceSnapshot?.is_gst_invoice) {
-                if (!/^\d{2}$/.test(placeOfSupply.trim())) {
-                    push('error', 'Enter the place of supply as a two-digit GST state code, for example 27.');
-                    return;
-                }
-                Object.assign(common, { place_of_supply_state_code: placeOfSupply.trim() });
-            }
-
-            let result;
-            if (editingInvoiceId && editingInvoiceSnapshot) {
-                // An edit sends only what this form can change; saved line items, tax, discount and GST stay as stored.
-                const amountChanged = isSimpleInvoice(editingInvoiceSnapshot)
-                    && Math.round(amount * 100) !== Math.round(Number(editingInvoiceSnapshot.grand_total ?? 0) * 100);
-                const [existingItem] = editingInvoiceSnapshot.items ?? [];
-                const updatePayload = amountChanged
-                    ? {
-                        ...common,
-                        items: [{
-                            description: existingItem?.description || 'Professional service / supply item',
-                            quantity: 1,
-                            unit: existingItem?.unit || 'nos',
-                            rate: amount,
-                            tax_percentage: 0,
-                            total_amount: amount,
-                        }],
-                    }
-                    : common;
-                result = await apiPut<{ invoice: any }>(`/api/invoices/${editingInvoiceId}`, updatePayload);
-            } else {
-                result = await apiPost<{ invoice: any }>('/api/invoices', {
-                    invoice: {
-                        ...common,
-                        status: 'Draft',
-                        supply_type: 'intra_state',
-                        is_gst_invoice: false,
-                        tax_inclusive: false,
-                        items: [
-                            {
-                                description: 'Professional service / supply item',
-                                quantity: 1,
-                                unit: 'nos',
-                                rate: amount,
-                                tax_percentage: 0,
-                                total_amount: amount,
-                            },
-                        ],
-                    },
+            // Fixed lines are not sent, so they stay as saved
+            const payload = invoiceLinesFixed ? common : { ...common, ...toPayload(invoiceWork) };
+            const result = editingInvoiceId
+                ? await apiPut<{ invoice: any }>(`/api/invoices/${editingInvoiceId}`, payload)
+                : await apiPost<{ invoice: any }>('/api/invoices', {
+                    invoice: { ...payload, status: 'Draft', tax_inclusive: false, ...(invoiceWork.isGst ? {} : { supply_type: 'intra_state' }) },
                 });
-            }
 
             if (result.error) {
                 push('error', result.error);
@@ -1024,7 +972,7 @@ export default function InvoicesPage() {
             </div>
 
             {showCreateInvoiceForm && (
-                <Modal eyebrow="Invoice" title={editingInvoiceId ? 'Edit draft invoice' : 'Create draft invoice'} onClose={() => { setShowCreateInvoiceForm(false); resetInvoiceForm(); }} size="xl">
+                <Modal eyebrow="Invoice" title={editingInvoiceId ? 'Edit draft invoice' : 'Create draft invoice'} onClose={() => { setShowCreateInvoiceForm(false); resetInvoiceForm(); }} size="2xl">
                     <div className="grid gap-4 md:grid-cols-2">
                         <div className="space-y-2 text-sm text-[var(--text)]">
                             <span>Customer <span className="text-[var(--danger)]" aria-hidden="true">*</span></span>
@@ -1085,20 +1033,6 @@ export default function InvoicesPage() {
                             />
                         </label>
 
-                        {editingInvoiceSnapshot?.is_gst_invoice && (
-                            <label className="space-y-2 text-sm text-[var(--text)]">
-                                <span>Place of supply (GST state code)</span>
-                                <input
-                                    value={placeOfSupply}
-                                    onChange={(event) => setPlaceOfSupply(event.target.value.replace(/\D/g, '').slice(0, 2))}
-                                    className="input-shell"
-                                    inputMode="numeric"
-                                    placeholder="27"
-                                />
-                                <span className="block text-xs text-[var(--text-muted)]">Required for GST invoices. Two digits, for example 27 for Maharashtra.</span>
-                            </label>
-                        )}
-
                         <label className="space-y-2 text-sm text-[var(--text)]">
                             <span>Due date</span>
                             <input
@@ -1109,21 +1043,13 @@ export default function InvoicesPage() {
                             />
                         </label>
 
-                        <label className="space-y-2 text-sm text-[var(--text)]">
-                            <span>Amount <span className="text-[var(--danger)]" aria-hidden="true">*</span></span>
-                            <input
-                                type="number"
-                                step="0.01"
-                                value={invoiceForm.amount}
-                                onChange={(event) => setInvoiceForm((previous) => ({ ...previous, amount: event.target.value }))}
-                                className="input-shell"
-                                placeholder="250000"
-                                disabled={invoiceAmountLocked}
-                            />
-                            {invoiceAmountLocked && (
-                                <span className="block text-xs text-[var(--text-muted)]">This draft has multiple lines, tax or a discount. Its line items and total are kept as saved.</span>
-                            )}
-                        </label>
+                        {invoiceLinesFixed ? (
+                            <p className="rounded-xl bg-[var(--surface-soft)] px-4 py-3 text-sm text-[var(--text-secondary)] md:col-span-2">
+                                Total {formatCurrency(editingInvoiceSnapshot?.grand_total)}. This draft has its tax set already, so its lines stay as saved.
+                            </p>
+                        ) : (
+                            <InvoiceWorkFields work={invoiceWork} gstin={gstin} onChange={setInvoiceWork} />
+                        )}
 
                         <label className="space-y-2 text-sm text-[var(--text)] md:col-span-2">
                             <span>Notes</span>

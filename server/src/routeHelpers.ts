@@ -205,11 +205,11 @@ export interface CompanyFinancialSource {
 }
 
 /** Company overhead rows, or null when the company_expenses table does not exist yet. Any other error is thrown. */
-export async function loadCompanyOverheadRows(companyId: string): Promise<CompanyOverheadRow[] | null> {
+export async function loadCompanyOverheadRows(companyId: string, more = ''): Promise<CompanyOverheadRow[] | null> {
     try {
         return await fetchAllRows((from, to) => supabaseAdmin
             .from('company_expenses')
-            .select('id, amount, status, category, expense_date, paid_date', { count: 'exact' })
+            .select(`id, amount, status, category, expense_date, paid_date${more}`, { count: 'exact' })
             .eq('company_id', companyId)
             .order('id', { ascending: true })
             .range(from, to));
@@ -220,8 +220,9 @@ export async function loadCompanyOverheadRows(companyId: string): Promise<Compan
 }
 
 /** One company-scoped read of the tables shared by the dashboard, monthly series, and v2 extras.
- *  Fetches only the columns each consumer actually needs to minimise wire payload. */
-export async function loadCompanyFinancialSource(companyId: string): Promise<CompanyFinancialSource> {
+ *  Fetches only the columns each consumer actually needs to minimise wire payload. detail adds what only the reports print. */
+export async function loadCompanyFinancialSource(companyId: string, detail = false): Promise<CompanyFinancialSource> {
+    const more = (columns: string) => (detail ? `, ${columns}` : '');
     const readAll = (table: string, columns: string, filter?: (query: any) => any) =>
         fetchAllRows((from, to) => {
             let query: any = supabaseAdmin.from(table).select(columns, { count: 'exact' }).eq('company_id', companyId);
@@ -236,13 +237,13 @@ export async function loadCompanyFinancialSource(companyId: string): Promise<Com
         // tax_amount is required: without it project revenue would silently include GST.
         readAll('invoices', 'id, invoice_number, project_id, customer_id, status, grand_total, tax_amount, invoice_date, due_date, created_at'),
         // expense_type is required: without it every supplier bill would be read as a direct expense (see projects/expenseMath.ts).
-        readAll('project_expenses', 'id, project_id, expense_type, status, bill_amount, bill_date, due_date, created_at, supplier_name, supplier_bill_number, description'),
-        readAll('project_receipts', 'id, project_id, customer_id, amount, received_date, voided_at, created_at'),
+        readAll('project_expenses', `id, project_id, expense_type, status, bill_amount, bill_date, due_date, created_at, supplier_name, supplier_bill_number, description${more('category, party_id')}`),
+        readAll('project_receipts', `id, project_id, customer_id, amount, received_date, voided_at, created_at${more('receipt_number, payment_method')}`),
         readAll('payment_allocations', 'id, invoice_id, receipt_id, allocated_amount'),
-        readAll('project_investor_contributions', 'id, project_id, amount, contribution_date, created_at', (q) => q.is('voided_at', null)),
+        readAll('project_investor_contributions', `id, project_id, amount, contribution_date, created_at${more('project_investor_id')}`, (q) => q.is('voided_at', null)),
         readAll('customers', 'id, name'),
-        readAll('project_expense_payments', 'id, project_expense_id, amount, payment_date, voided_at, created_at'),
-        loadCompanyOverheadRows(companyId),
+        readAll('project_expense_payments', `id, project_expense_id, amount, payment_date, voided_at, created_at${more('payment_method')}`),
+        loadCompanyOverheadRows(companyId, more('description, vendor_name, payment_method')),
     ]);
 
     return {

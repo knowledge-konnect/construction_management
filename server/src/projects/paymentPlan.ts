@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../auth.js';
 import { dashboardToday } from '../dashboardInsights.js';
-import { createInvoiceForCompany, listInvoicesForCompany } from '../invoices.js';
+import { createInvoiceForCompany, getGstSeller, listInvoicesForCompany } from '../invoices.js';
+import { CONSTRUCTION_SAC } from '../shared/constants.js';
 import { listExtraWorks } from './extraWorks.js';
 import { projectError } from './projectError.js';
 import { computeStageProgress } from './projectRules.js';
@@ -144,6 +145,8 @@ export async function askForPayment(projectId: string, paymentStageId: string, c
 
     // The stage amount is a part of the quotation total, so the quotation's tax is already inside it
     const taxRate = quotation?.tax_applicable ? Number(quotation.tax_percentage ?? 0) : 0;
+    // A GST number makes it a tax invoice. One to another state needs the place of supply, which the quotation does not have.
+    const seller = taxRate > 0 && quotation?.supply_type !== 'inter_state' ? await getGstSeller(companyId) : null;
     return createInvoiceForCompany(companyId, {
         project_id: projectId,
         customer_id: customerId,
@@ -152,8 +155,9 @@ export async function askForPayment(projectId: string, paymentStageId: string, c
         due_date: dueDate,
         status: 'Issued',
         supply_type: quotation?.supply_type === 'inter_state' ? 'inter_state' : 'intra_state',
-        is_gst_invoice: false,
+        is_gst_invoice: !!seller,
+        ...(seller ? { place_of_supply_state_code: seller.stateCode } : {}),
         tax_inclusive: taxRate > 0,
-        items: [{ description: stage.extra ? stage.name : `${stage.name} (${stage.percentage}% of ${quotation!.document_number})`, quantity: 1, unit: 'nos', rate: stage.amount, tax_percentage: taxRate }],
+        items: [{ description: stage.extra ? stage.name : `${stage.name} (${stage.percentage}% of ${quotation!.document_number})`, quantity: 1, unit: 'nos', rate: stage.amount, tax_percentage: taxRate, hsn_sac_code: seller ? CONSTRUCTION_SAC : null }],
     });
 }
