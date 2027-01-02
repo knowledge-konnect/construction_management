@@ -1,7 +1,7 @@
 import { AppButton, PremiumCard } from '@/components/ui/DesignSystem';
 import { useCompany } from '@/context/CompanyContext';
 import { missingPdfDetails, type PdfDetail } from '@/lib/companySettings';
-import { FileText, X } from 'lucide-react';
+import { Building2, X } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
@@ -26,10 +26,10 @@ export default function PdfDetails() {
     return (
         <PremiumCard className="p-5">
             <div className="flex items-start gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-soft)] text-[var(--primary-fg)]"><FileText className="h-5 w-5" aria-hidden="true" /></span>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-soft)] text-[var(--primary-fg)]"><Building2 className="h-5 w-5" aria-hidden="true" /></span>
                 <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-semibold text-[var(--text)]">Complete your quotation and invoice PDFs</h2>
-                    <p className="mt-0.5 text-sm text-[var(--text-secondary)]">Your customers do not see these yet. Add what you have.</p>
+                    <h2 className="text-base font-semibold text-[var(--text)]">Company setup</h2>
+                    <p className="mt-0.5 text-sm text-[var(--text-secondary)]">These are missing on your quotations and invoices. Add what you have.</p>
                 </div>
                 <button
                     type="button"
