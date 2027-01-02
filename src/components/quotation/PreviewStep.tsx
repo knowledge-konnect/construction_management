@@ -62,7 +62,7 @@ export default function PreviewStep() {
         <div className="bg-[#1E2A32] px-8 py-6 relative">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <BrandLogo variant="mark" size="md" />
+              <BrandLogo variant="mark" size="md" onDark />
               <div>
                 <h1 className="text-white font-bold text-xl">{settings.companyName || 'CONSTRUCTION DOCUMENTS'}</h1>
                 {settings.tagline && <p className="text-[#D8D2C4] text-xs tracking-widest uppercase">{settings.tagline}</p>}
