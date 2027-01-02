@@ -27,7 +27,7 @@ The supported project business models are:
 - `civil_works_contract`
 - `material_supply`
 
-Company settings store `enabled_business_models`. Project creation is rejected if the selected model is not enabled. Existing project types and stage templates are associated with a business model.
+Company setup asks for the company name, a phone or email, the city, the state and the kind of work (at least one business model, none chosen beforehand); every other company detail is optional there and in Settings. The first bank or UPI detail switches on printing payment details on PDFs, and the owner can switch it off. The Flat Bookings menu shows only when property development is enabled. Company settings store `enabled_business_models`. Project creation is rejected if the selected model is not enabled. Existing project types and stage templates are associated with a business model.
 
 ### Property development arrangements
 

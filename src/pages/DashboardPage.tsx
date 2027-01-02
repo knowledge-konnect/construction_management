@@ -12,6 +12,7 @@ import {
     type ProjectStatusFilter,
 } from '@/components/dashboard/DashboardPanels';
 import GettingStarted from '@/components/dashboard/GettingStarted';
+import PdfDetails from '@/components/dashboard/PdfDetails';
 import DataTable, { CellStack, type Column } from '@/components/ui/DataTable';
 import { AppButton, EmptyState, PageHeader, SkeletonRow, StatusPill } from '@/components/ui/DesignSystem';
 import { useAuth } from '@/context/AuthContext';
@@ -654,6 +655,7 @@ export default function DashboardPage() {
             )}
 
             {isAllProjectsView && <GettingStarted />}
+            {isAllProjectsView && <PdfDetails />}
 
             {/* 1. Money: customers, suppliers, cash. Three separate questions, never added together. */}
             {(loadingDashboard || dashboard) && (

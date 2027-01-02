@@ -406,6 +406,12 @@ export function validateCompanySetup(settings: CompanySettings): Record<string, 
   if (!settings.city.trim()) {
     errors.city = 'City is required.';
   }
+  if (!settings.state.trim()) {
+    errors.state = 'Choose your state. It decides the GST on your invoices.';
+  }
+  if (!settings.enabledBusinessModels?.length) {
+    errors.enabledBusinessModels = 'Choose what you do. You can choose more than one.';
+  }
   if (!settings.mobile.trim() && !settings.email.trim()) {
     errors.contact = 'Add a phone number or an email so customers can reach you.';
   }

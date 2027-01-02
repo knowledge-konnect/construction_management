@@ -249,6 +249,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           companyName={companyName}
           companyLogo={companyLogo}
           role={menuRole}
+          works={company?.settings.enabledBusinessModels}
           onToggleCollapse={() => setDesktopCollapsed((value) => !value)}
           onClose={() => { }}
           onLogout={handleLogout}
@@ -273,6 +274,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               companyName={companyName}
               companyLogo={companyLogo}
               role={menuRole}
+          works={company?.settings.enabledBusinessModels}
               onToggleCollapse={() => { }}
               onClose={() => setMobileOpen(false)}
               onLogout={handleLogout}

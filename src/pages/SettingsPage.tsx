@@ -1,4 +1,6 @@
 import { AppLoader, FileUploadProgress } from '@/components/loading/Loaders';
+import { changeCompanySettings } from '@/lib/companySettings';
+import { useLocation } from 'react-router-dom';
 import { AppButton, PageHeader } from '@/components/ui/DesignSystem';
 import { Field, SectionCard, Select, TextArea, TextInput } from '@/components/ui/Form';
 import { useCompany } from '@/context/CompanyContext';
@@ -241,6 +243,12 @@ export default function SettingsPage() {
     if (company) setSettings({ ...company.settings });
   }, [company]);
 
+  const { hash } = useLocation();
+  const ready = settings !== null;
+  useEffect(() => {
+    if (ready && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [ready, hash]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -277,7 +285,7 @@ export default function SettingsPage() {
   }
 
   const update = (patch: Partial<CompanySettings>) => {
-    setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
+    setSettings((prev) => (prev ? changeCompanySettings(prev, patch) : prev));
     setErrors({});
   };
 
@@ -397,7 +405,8 @@ export default function SettingsPage() {
       {tab === 'company' && (
         <div className="space-y-6">
 
-          {/* Basic info */}
+          {/* Basic info. The ids are for links from the dashboard. */}
+          <div id="profile" className="scroll-mt-24">
           <SectionCard
             title="Company Profile"
             description="Appears on all quotations and payment receipts."
@@ -453,8 +462,10 @@ export default function SettingsPage() {
               </Field>
             </div>
           </SectionCard>
+          </div>
 
           {/* Branding */}
+          <div id="logo" className="scroll-mt-24">
           <SectionCard
             title="Branding"
             description="Images are compressed and saved directly in the database. They appear in PDF headers and signature blocks."
@@ -647,8 +658,10 @@ export default function SettingsPage() {
               </div>
             </div>
           </SectionCard>
+          </div>
 
           {/* Authorized Signatory */}
+          <div id="signature" className="scroll-mt-24">
           <SectionCard
             title="Authorized Signatory"
             description="Name, designation, and signature shown on the PDF signature block."
@@ -676,8 +689,10 @@ export default function SettingsPage() {
               onRemoved={() => update({ signatureImage: undefined })}
             />
           </SectionCard>
+          </div>
 
           {/* Bank Details */}
+          <div id="payment" className="scroll-mt-24">
           <SectionCard
             title="Bank Details"
             description="Optional. Shown on quotation PDFs when enabled below."
@@ -712,6 +727,7 @@ export default function SettingsPage() {
               <span className="text-sm text-[var(--text-secondary)]">Show bank details on PDFs</span>
             </label>
           </SectionCard>
+          </div>
         </div>
       )}
 

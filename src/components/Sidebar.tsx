@@ -37,6 +37,8 @@ type NavItem = {
     match?: string[];
     /** If set, only these roles see the item. Server-side checks still apply. */
     roles?: string[];
+    /** Only for companies that do this work. Others can switch it on in Settings. */
+    work?: string;
     /** Makes this a dropdown parent. Each child keeps its own route, roles and matching. */
     children?: NavItem[];
 };
@@ -87,7 +89,7 @@ const navGroups: NavGroup[] = [
     {
         title: 'Operations',
         items: [
-            { to: '/client-receipts', label: 'Flat Bookings', icon: Building2, match: ['/client-receipts', '/flat-billing'], roles: ADMIN_ROLES },
+            { to: '/client-receipts', label: 'Flat Bookings', icon: Building2, match: ['/client-receipts', '/flat-billing'], roles: ADMIN_ROLES, work: 'property_development' },
             { to: '/suppliers', label: 'Suppliers', icon: Factory },
         ],
     },
@@ -146,6 +148,8 @@ type SidebarProps = {
     companyName: string;
     companyLogo?: string;
     role?: string;
+    /** The company's business types. */
+    works?: string[];
     /** Counts keyed by route, e.g. { '/projects': 3 }. Missing or 0 = no badge. */
     badges?: Record<string, number>;
     onToggleCollapse: () => void;
@@ -160,6 +164,7 @@ export default function Sidebar({
     companyName,
     companyLogo,
     role,
+    works,
     badges = {},
     onToggleCollapse,
     onClose,
@@ -175,8 +180,8 @@ export default function Sidebar({
     const [moreBelow, setMoreBelow] = useState(false);
 
     const isAllowed = useCallback(
-        (item: NavItem) => (item.roles ? item.roles.includes(role?.toLowerCase() ?? '') : !PORTAL_ROLES.includes(role?.toLowerCase() ?? '')),
-        [role],
+        (item: NavItem) => (!item.work || !works || works.includes(item.work)) && (item.roles ? item.roles.includes(role?.toLowerCase() ?? '') : !PORTAL_ROLES.includes(role?.toLowerCase() ?? '')),
+        [role, works],
     );
 
     // Role filtering: hide restricted items, then hide groups that end up empty.
