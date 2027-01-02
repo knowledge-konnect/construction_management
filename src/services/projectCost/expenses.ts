@@ -50,6 +50,11 @@ export function mapExpenseRow(row: any): ProjectExpenseRecord {
         outstandingAmount: row.outstanding_amount === undefined || row.outstanding_amount === null ? undefined : Number(row.outstanding_amount),
     };
 }
+/** Every expense of the company. An error is told, so a check that needs them all does not pass by mistake. */
+export async function listAllProjectExpensesResult(): Promise<ServiceResult<ProjectExpenseRecord[]>> {
+    const result = toServiceResult(await apiGet<{ expenses?: any[] }>('/api/project-expenses'));
+    return result.ok ? { ok: true, data: (result.data?.expenses ?? []).map(mapExpenseRow), status: result.status } : result;
+}
 export async function listProjectExpenses(projectId?: string): Promise<ProjectExpenseRecord[]> {
     const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
     const { data, error } = await apiGet<{ expenses?: any[] }>(`/api/project-expenses${query}`);

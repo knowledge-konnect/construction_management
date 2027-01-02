@@ -34,6 +34,10 @@ before(async () => {
     t.projects = [{ id: 'p1', company_id: 'co1', name: 'Villa', contract_amount: 1000000, budget_amount: 700000 }];
     t.project_progress_updates = [{ id: 'u1', project_id: 'p1', projects: { company_id: 'co1' } }];
     for (const table of ['invoices', 'receipts', 'project_receipts']) t[table] = [{ id: 'd1', company_id: 'co1', project_id: 'p1', amount: 5, grand_total: 5 }];
+    t.project_attachments = [
+        { id: 'plan', project_id: 'p1', expense_id: null, storage_path: 'https://x.test/plan.pdf', visibility_status: 'internal', deleted_at: null },
+        { id: 'bill', project_id: 'p1', expense_id: 'e1', storage_path: 'https://x.test/bill.jpg', visibility_status: 'internal', deleted_at: null },
+    ];
     t.documents = [
         { id: 'q1', company_id: 'co1', document_type: 'Quotation', is_deleted: false, grand_total: 5, status: 'Sent' },
         { id: 'b1', company_id: 'co1', document_type: 'BookingReceipt', is_deleted: false, grand_total: 5 },
@@ -84,6 +88,12 @@ test('staff cannot show an update or a document to the customer', async () => {
         assert.equal(res.statusCode, 403);
         assert.match(res.json().error, /Only an owner or admin/);
     }
+});
+
+test('staff get the documents of a project, but not the photos of its bills', async () => {
+    const res = await app.inject({ url: '/api/project-attachments?projectId=p1', headers });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.deepEqual(res.json().attachments.map((one: any) => one.id), ['plan']);
 });
 
 test('staff get projects without amounts', async () => {

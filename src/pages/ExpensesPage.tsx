@@ -6,6 +6,7 @@ import NamePicker from '@/components/ui/NamePicker';
 import { AppButton, Modal, PageHeader, PremiumCard, StatusPill } from '@/components/ui/DesignSystem';
 import DataTable, { CellStack, CellText, RowActionButton, RowActions, type Column } from '@/components/ui/DataTable';
 import RowMenu from '@/components/ui/RowMenu';
+import { findSameBill } from '@/lib/sameBill';
 import { gstChoiceOf, gstInside, type GstChoice } from '@/lib/billGst';
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
@@ -18,6 +19,7 @@ import {
     createProjectExpensePaymentResult,
     createProjectExpenseResult,
     deleteProjectExpenseResult,
+    listAllProjectExpensesResult,
     listProjectExpenses,
     type ProjectExpenseRecord,
     type ProjectExpenseType,
@@ -62,6 +64,7 @@ export default function ExpensesPage() {
     const { company } = useCompany();
     const { push } = useToast();
     const [searchParams, setSearchParams] = useSearchParams();
+    const [sameBill, setSameBill] = useState<ProjectExpenseRecord | null>(null);
     const [expenses, setExpenses] = useState<ProjectExpenseRecord[]>([]);
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
     const [loading, setLoading] = useState(true);
@@ -285,7 +288,8 @@ export default function ExpensesPage() {
         setModalOpen(true);
     };
 
-    const handleSubmit = async () => {
+    // sure: the warning about the same bill was read
+    const handleSubmit = async (sure = false) => {
         const isSupplierExpense = form.expenseType === 'supplier_bill';
         if (!company) {
             push('error', 'Please select your company before saving expenses.');
@@ -343,6 +347,20 @@ export default function ExpensesPage() {
         };
 
         try {
+            const before = editingId ? expenses.find((one) => one.id === editingId) : undefined;
+            const sameAsBefore = !!before && (before.supplierBillNumber ?? '') === form.supplierBillNumber && (before.supplierName ?? '') === form.supplierName && (before.supplierPartyId ?? null) === payload.supplierPartyId;
+            if (!sure && !sameAsBefore && form.supplierBillNumber.trim()) {
+                const all = await listAllProjectExpensesResult();
+                if (!all.ok) {
+                    push('error', all.error || 'We could not check this bill right now. Please try again.');
+                    return;
+                }
+                const same = findSameBill({ ...payload, id: editingId }, all.data);
+                if (same) {
+                    setSameBill(same);
+                    return;
+                }
+            }
             const result = editingId
                 ? await updateProjectExpenseResult(editingId, payload)
                 : await createProjectExpenseResult({ ...payload, purchaseOrderId: isSupplierExpense ? purchaseOrderId : null });
@@ -905,13 +923,28 @@ export default function ExpensesPage() {
                             <AppButton variant="secondary" onClick={() => setModalOpen(false)}>
                                 Cancel
                             </AppButton>
-                            <AppButton onClick={handleSubmit} disabled={saving}>
+                            <AppButton onClick={() => void handleSubmit()} disabled={saving}>
                                 {saving ? 'Saving…' : editingId ? (modalIsSupplier ? 'Update bill' : 'Update expense') : (modalIsSupplier ? 'Save bill' : 'Save expense')}
                             </AppButton>
                         </div>
                     </div>
                 </Modal>
             )}
+
+            <ConfirmDialog
+                open={!!sameBill}
+                title="This bill is saved already"
+                message={sameBill ? (
+                    <>
+                        <p>{sameBill.supplierName || 'This supplier'}, bill {sameBill.supplierBillNumber}</p>
+                        <p>{[formatCurrency(sameBill.billAmount), sameBill.billDate ? formatDate(sameBill.billDate) : null, sameBill.projectName].filter(Boolean).join(', ')}</p>
+                    </>
+                ) : null}
+                confirmLabel="Save this one too"
+                cancelLabel="Go back"
+                onConfirm={() => { setSameBill(null); void handleSubmit(true); }}
+                onCancel={() => setSameBill(null)}
+            />
 
             <ConfirmDialog
                 open={!!deleteId}

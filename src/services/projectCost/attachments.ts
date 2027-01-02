@@ -17,13 +17,17 @@ export function mapAttachmentRow(row: any): ProjectAttachmentRecord {
         createdAt: row.created_at ?? undefined,
     };
 }
-export async function listProjectAttachments(projectId: string): Promise<ProjectAttachmentRecord[]> {
-    const { data, error } = await apiGet<{ attachments?: any[] }>(`/api/project-attachments?projectId=${encodeURIComponent(projectId)}`);
-    if (error || !data?.attachments) {
-        console.warn('Failed to load project attachments', error);
-        return [];
+export async function listProjectAttachmentsResult(projectId: string): Promise<ServiceResult<ProjectAttachmentRecord[]>> {
+    const result = toServiceResult(await apiGet<{ attachments?: any[] }>(`/api/project-attachments?projectId=${encodeURIComponent(projectId)}`));
+    if (!result.ok) {
+        console.warn('Failed to load project attachments', result.error);
+        return result;
     }
-    return data.attachments.map(mapAttachmentRow);
+    return { ok: true, data: (result.data?.attachments ?? []).map(mapAttachmentRow), status: result.status };
+}
+export async function listProjectAttachments(projectId: string): Promise<ProjectAttachmentRecord[]> {
+    const result = await listProjectAttachmentsResult(projectId);
+    return result.ok ? result.data : [];
 }
 export async function createProjectAttachmentResult(input: {
     projectId: string;
