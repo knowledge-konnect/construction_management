@@ -30,26 +30,20 @@ const authStyles = `
   mask-image: radial-gradient(ellipse 85% 75% at 18% 18%, #000 25%, transparent 100%);
 }
 
-/* "Blueprint to building": the outline draws, floors tint in, windows light up floor by floor, then a document appears.
+/* The buildings fade in one after the other, then their windows light up floor by floor.
    The base styles below are the finished scene; each animation only describes how it arrives (fill-mode backwards). */
-@keyframes bd-site-draw { from { stroke-dashoffset: 1; } }
 @keyframes bd-site-fade { from { opacity: 0; } }
-@keyframes bd-site-doc { from { opacity: 0; transform: translateY(14px); } }
 @keyframes bd-site-glow { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 @keyframes bd-site-rule { from { transform: scaleX(0); } }
 
-.bd-login .bd-site-line { stroke-dasharray: 1; stroke-dashoffset: 0; animation: bd-site-draw 1.5s ease-out var(--d, 0s) backwards; }
 .bd-login .bd-site-fill { animation: bd-site-fade 1s ease-out var(--d, 1.6s) backwards; }
 .bd-login .bd-site-win { animation: bd-site-fade .6s ease-out var(--d, 2.4s) backwards; }
-.bd-login .bd-site-doc { animation: bd-site-doc .8s ease-out var(--d, 4s) backwards; }
 .bd-login .bd-site-glow { animation: bd-site-glow 6s ease-in-out var(--d, 0s) infinite; }
 .bd-login .bd-site-rule { transform-origin: left; animation: bd-site-rule 1.4s ease-out both; }
 
 /* Sign-in shows the finished site straight away (only a gentle fade-in and the slow window glow). */
-.bd-login .bd-site-built .bd-site-line,
 .bd-login .bd-site-built .bd-site-fill,
-.bd-login .bd-site-built .bd-site-win,
-.bd-login .bd-site-built .bd-site-doc { animation: none; }
+.bd-login .bd-site-built .bd-site-win { animation: none; }
 .bd-login .bd-site-built { animation: bd-site-fade .8s ease-out both; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -99,7 +93,6 @@ export function AuthShell({ aside, variant = 'built', children }: { aside?: Reac
             {/* Brand panel */}
             <aside className="relative overflow-hidden text-white" style={{ background: panelBackground }}>
                 <div className="bd-blueprint pointer-events-none absolute inset-0" aria-hidden />
-                <AuthSite key={variant} built={variant === 'built'} />
                 {/* Phones: the panel is just a slim bar, so a thin gold line draws under it instead. */}
                 <span className="bd-site-rule pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-[#D9B877] via-[#D9B877]/50 to-transparent lg:hidden" aria-hidden />
                 <div className="relative flex h-full flex-col px-5 py-4 sm:px-8 lg:min-h-screen lg:px-12 lg:py-8">
@@ -112,6 +105,7 @@ export function AuthShell({ aside, variant = 'built', children }: { aside?: Reac
                         </Link>
                     </header>
                     <div className="hidden flex-1 flex-col justify-center py-8 lg:flex">{aside ?? <AuthBrandMessage />}</div>
+                    <AuthSite key={variant} built={variant === 'built'} />
                 </div>
             </aside>
 
@@ -125,54 +119,72 @@ export function AuthShell({ aside, variant = 'built', children }: { aside?: Reac
 
 /* ---- Decorative scene ---- */
 
-// The scene follows the logo: one building with a slanted roof, and a document that shares its wall.
-const SITE_BUILDING = { outline: 'M40 520V241L253 126V520Z', fill: 'rgba(255,255,255,0.05)', cols: [86, 166], rowStart: 266, rows: 5, pitch: 52 } as const;
-const SITE_PAGE_OUTLINE = 'M253 520V224H384L477 317V520Z';
+// Three buildings at dusk, the same picture as the mobile app's login page. Each wall is flat and slanted, so two of them make a corner.
+type SiteWall = { x: number; y: number; width: number; height: number; slant: number; shade: [string, string]; cols: number; rows: number; window: [number, number]; step: [number, number]; from: [number, number]; lit: string; dark: string };
+const SITE_WALLS: SiteWall[] = [
+    { x: 66, y: 110, width: 52, height: 200, slant: -0.3, shade: ['#52656F', '#2C3941'], cols: 2, rows: 4, window: [14, 16], step: [21, 30], from: [9, 20], lit: '#F0D7A6', dark: '#73858E' },
+    { x: 118, y: 94.4, width: 30, height: 200, slant: 0.35, shade: ['#2C3941', '#172127'], cols: 1, rows: 4, window: [13, 16], step: [20, 30], from: [9, 20], lit: '#C9A15B', dark: '#40515B' },
+    { x: 228, y: 96, width: 40, height: 204, slant: -0.3, shade: ['#946F3A', '#5F4723'], cols: 1, rows: 4, window: [14, 17], step: [22, 31], from: [20, 22], lit: '#F3DCAE', dark: '#5F4723' },
+    { x: 268, y: 84, width: 54, height: 210, slant: 0.35, shade: ['#E6C588', '#A97F43'], cols: 2, rows: 4, window: [15, 17], step: [23, 31], from: [9, 22], lit: '#FFF7E4', dark: '#73572D' },
+    { x: 142, y: 50, width: 54, height: 266, slant: -0.35, shade: ['#FFFFFF', '#F3E6CC'], cols: 2, rows: 6, window: [15, 17], step: [23, 31], from: [9, 22], lit: '#C9A15B', dark: '#33454F' },
+    { x: 196, y: 31.1, width: 42, height: 266, slant: 0.4, shade: ['#E3D2AE', '#C4AC7C'], cols: 2, rows: 6, window: [12, 17], step: [18, 31], from: [6, 22], lit: '#8C6B38', dark: '#33454F' },
+];
+const SITE_TREES = [{ x: 40, size: 0.95 }, { x: 346, size: 0.85 }];
 
+/** Takes the space left under the words, and is left out on a short window. */
 function AuthSite({ built }: { built: boolean }) {
     return (
-        <div className="pointer-events-none absolute inset-0 hidden overflow-hidden lg:block" aria-hidden>
-            <svg
-                viewBox="0 0 520 560"
-                preserveAspectRatio="xMaxYMax meet"
-                className={`absolute bottom-0 right-0 h-[34%] max-h-[360px] w-auto [mask-image:linear-gradient(to_right,transparent,#000_38%)] ${built ? 'bd-site-built' : ''}`}
-            >
-                {/* Ground line */}
-                <path d="M20 520H500" pathLength={1} className="bd-site-line" fill="none" stroke="#C9A15B" strokeWidth={1.5} strokeLinecap="round" opacity={0.7} style={{ ['--d' as string]: '0s' }} />
+        <div className="pointer-events-none -mb-8 hidden min-h-0 flex-[0_1_260px] justify-end lg:flex [@media(max-height:740px)]:lg:hidden" aria-hidden>
+            <svg viewBox="0 20 390 230" className={`h-full min-h-0 w-auto overflow-visible ${built ? 'bd-site-built' : ''}`}>
+                <defs>
+                    <radialGradient id="bd-site-dusk">
+                        <stop offset="0" stopColor="#F0D7A6" stopOpacity={0.55} />
+                        <stop offset="1" stopColor="#C9A15B" stopOpacity={0} />
+                    </radialGradient>
+                    {SITE_WALLS.map(({ shade: [top, bottom] }, wi) => (
+                        <linearGradient key={wi} id={`bd-site-wall-${wi}`} x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stopColor={top} />
+                            <stop offset="1" stopColor={bottom} />
+                        </linearGradient>
+                    ))}
+                </defs>
+                <ellipse cx={195} cy={250} rx={270} ry={150} fill="url(#bd-site-dusk)" />
 
-                {/* The building: the outline draws, the floors tint in, then the windows light up floor by floor. */}
-                <path d={SITE_BUILDING.outline} className="bd-site-fill" fill={SITE_BUILDING.fill} style={{ ['--d' as string]: '1.5s' }} />
-                <path d={SITE_BUILDING.outline} pathLength={1} className="bd-site-line" fill="none" stroke="#C9A15B" strokeWidth={1.5} strokeLinejoin="round" opacity={0.85} style={{ ['--d' as string]: '0.2s' }} />
-                {SITE_BUILDING.cols.flatMap((x, ci) =>
-                    Array.from({ length: SITE_BUILDING.rows }, (_, ri) => {
-                        const lit = (ri * 7 + ci * 3) % 5 !== 0;
-                        const floorFromBottom = SITE_BUILDING.rows - 1 - ri;
-                        const delay = 2.4 + floorFromBottom * 0.12 + ci * 0.05;
-                        const glows = (ri * 3 + ci) % 5 === 0;
-                        return (
-                            <g key={`${ci}-${ri}`} className="bd-site-win" style={{ ['--d' as string]: `${delay}s` }}>
-                                <rect
-                                    x={x}
-                                    y={SITE_BUILDING.rowStart + ri * SITE_BUILDING.pitch}
-                                    width={36}
-                                    height={30}
-                                    rx={2}
-                                    fill="#D9B877"
-                                    opacity={lit ? 0.8 : 0.16}
-                                    className={lit && glows ? 'bd-site-glow' : undefined}
-                                    style={lit && glows ? { ['--d' as string]: `${(built ? 0.4 : 5.4) + (ri + ci) * 0.7}s` } : undefined}
-                                />
-                            </g>
-                        );
-                    }),
-                )}
-
-                {/* The document beside it: "we build it, then we document it" */}
-                <g className="bd-site-doc" style={{ ['--d' as string]: '4s' }}>
-                    <path d={SITE_PAGE_OUTLINE} fill="#C9A15B" opacity={0.96} />
-                    <path d="M384 224V317H477Z" fill="#8C6B38" />
-                    <path d="M294 392H436M294 452H393" stroke="#1E2A32" strokeWidth={14} strokeLinecap="round" fill="none" />
-                </g>
+                {/* The buildings arrive one after the other, then their windows light up from the ground. */}
+                {SITE_WALLS.map(({ x, y, width, height, slant, cols, rows, window: [w, h], step, from, lit, dark }, wi) => {
+                    const start = 0.3 + Math.floor(wi / 2) * 0.5;
+                    return (
+                        <g key={wi} transform={`matrix(1 ${slant} 0 1 ${x} ${y})`}>
+                            <path d={`M0 0H${width}V${height}H0Z`} className="bd-site-fill" fill={`url(#bd-site-wall-${wi})`} style={{ ['--d' as string]: `${start}s` }} />
+                            {Array.from({ length: cols * rows }, (_, i) => {
+                                const col = i % cols;
+                                const row = Math.floor(i / cols);
+                                const on = (row * 2 + col * 3) % 5 < 3;
+                                const glows = on && (row * 3 + col + wi) % 5 === 0;
+                                return (
+                                    <g key={i} className="bd-site-win" style={{ ['--d' as string]: `${start + 1 + (rows - 1 - row) * 0.12}s` }}>
+                                        <rect
+                                            x={from[0] + col * step[0]}
+                                            y={from[1] + row * step[1]}
+                                            width={w}
+                                            height={h}
+                                            fill={on ? lit : dark}
+                                            className={glows ? 'bd-site-glow' : undefined}
+                                            style={glows ? { ['--d' as string]: `${(built ? 0.4 : 4) + (row + col) * 0.7}s` } : undefined}
+                                        />
+                                    </g>
+                                );
+                            })}
+                        </g>
+                    );
+                })}
+                {SITE_TREES.map(({ x, size }) => (
+                    <g key={x} transform={`translate(${x} 250) scale(${size})`}>
+                        <path d="M0 0V-26" stroke="#73572D" strokeWidth={4} />
+                        <circle cy={-36} r={16} fill="#226C4E" />
+                        <path d="M0 -52A16 16 0 0 1 0 -20Z" fill="#2E8561" />
+                    </g>
+                ))}
             </svg>
         </div>
     );
