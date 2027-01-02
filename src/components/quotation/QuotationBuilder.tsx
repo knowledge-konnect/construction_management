@@ -38,7 +38,7 @@ const stepOfSection = (section: string) => steps.findIndex((step) => step.sectio
 function OptionalSection({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
   return (
     <details id={id} className="group scroll-mt-20">
-      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[var(--shadow-card)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-5 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[shadow:var(--shadow-card)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:px-5 [&::-webkit-details-marker]:hidden">
         <span>
           <span className="block text-sm font-semibold text-[var(--text)]">{title} <span className="font-normal text-[var(--text-secondary)]">(optional)</span></span>
           <span className="block text-sm text-[var(--text-secondary)]">{hint}</span>

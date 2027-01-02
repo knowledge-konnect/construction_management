@@ -1445,18 +1445,20 @@ export default function ProjectsPage() {
             cell: (p) => {
                 const place = p.siteAddress || p.customer?.address || '';
                 return (
-                    <CellStack
-                        title={
-                            <Link
-                                to={`/projects/${p.id}`}
-                                onClick={(event) => event.stopPropagation()}
-                                className="inline-flex min-h-[40px] items-center hover:underline focus-visible:underline focus-visible:outline-none md:min-h-0"
-                            >
-                                {p.name}
-                            </Link>
-                        }
-                        subtitle={[p.projectNumber, p.customer?.name, place].filter(Boolean).join(' • ') || 'Project number pending'}
-                    />
+                    <div className="md:max-w-[200px] min-[1440px]:max-w-[320px]" title={[p.name, p.customer?.name, place].filter(Boolean).join(' • ')}>
+                        <CellStack
+                            title={
+                                <Link
+                                    to={`/projects/${p.id}`}
+                                    onClick={(event) => event.stopPropagation()}
+                                    className="inline-flex min-h-[40px] items-center hover:underline focus-visible:underline focus-visible:outline-none md:min-h-0"
+                                >
+                                    {p.name}
+                                </Link>
+                            }
+                            subtitle={[p.projectNumber, p.customer?.name, place].filter(Boolean).join(' • ') || 'Project number pending'}
+                        />
+                    </div>
                 );
             },
         },

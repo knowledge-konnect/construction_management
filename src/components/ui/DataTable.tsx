@@ -153,7 +153,7 @@ export default function DataTable<T>({
   const detailCols = columns.filter((c) => c !== titleCol && c !== actionsCol && !c.hideOnMobile);
 
   return (
-    <div className={`${bare ? '' : 'overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)]'} ${className}`}>
+    <div className={`${bare ? '' : 'overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-[shadow:var(--shadow-card)]'} ${className}`}>
       {refreshing && (
         <div className="relative h-0.5 overflow-hidden bg-[var(--border)]" aria-hidden>
           <div className="bd-progress-bar absolute inset-y-0 w-1/3 bg-[var(--accent-light)]" />
@@ -173,7 +173,7 @@ export default function DataTable<T>({
                     key={col.key}
                     scope="col"
                     aria-sort={active ? (active === 'asc' ? 'ascending' : 'descending') : undefined}
-                    className={`${alignClass[col.align ?? (col.kind === 'actions' ? 'right' : 'left')].replace('is-num ', '')} ${col.width ?? ''}`}
+                    className={`${alignClass[col.align ?? (col.kind === 'actions' ? 'right' : 'left')].replace('is-num ', '')} ${col.kind === 'actions' ? 'is-actions' : ''} ${col.width ?? ''}`}
                   >
                     {sortable ? (
                       <button
@@ -212,7 +212,7 @@ export default function DataTable<T>({
               : visibleRows.map((row) => (
                 <tr key={rowKey(row)} {...rowProps(row)}>
                   {columns.map((col) => (
-                    <td key={col.key} className={alignClass[col.align ?? (col.kind === 'actions' ? 'right' : 'left')]}>
+                    <td key={col.key} className={`${alignClass[col.align ?? (col.kind === 'actions' ? 'right' : 'left')]} ${col.kind === 'actions' ? 'is-actions' : ''}`}>
                       {col.cell(row)}
                     </td>
                   ))}

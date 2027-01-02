@@ -348,7 +348,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               {accountOpen && (
                 <div
                   id="account-menu"
-                  className="animate-in slide-in-from-top-2 absolute right-0 top-full z-40 mt-2 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-[var(--shadow-pop)]"
+                  className="animate-in slide-in-from-top-2 absolute right-0 top-full z-40 mt-2 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-[var(--border)] bg-white shadow-[shadow:var(--shadow-pop)]"
                 >
                   {/* Phones only: the top bar shows just the avatar there, so name and email go here. */}
                   <div className="border-b border-[var(--border)] px-4 py-3 sm:hidden">

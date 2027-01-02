@@ -429,6 +429,7 @@ export default function QuotationTable({ quotations, onRefresh, onAccepted, show
           />
         ) : (
           <DataTable
+            className="table-tight"
             caption="Quotations"
             columns={columns}
             rows={filtered}

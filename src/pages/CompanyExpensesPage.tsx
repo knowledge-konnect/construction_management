@@ -324,7 +324,7 @@ export default function CompanyExpensesPage() {
                             </label>
                             <div className="block">
                                 <span className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">Is it paid?</span>
-                                <div className="inline-flex rounded-xl border border-[var(--border)] bg-white p-1" role="radiogroup" aria-label="Payment status">
+                                <div className="inline-flex rounded-xl bg-[var(--surface-muted)] p-1" role="radiogroup" aria-label="Payment status">
                                     {(['paid', 'unpaid'] as const).map((value) => (
                                         <button
                                             key={value}
@@ -332,7 +332,7 @@ export default function CompanyExpensesPage() {
                                             role="radio"
                                             aria-checked={form.status === value}
                                             onClick={() => setForm((f) => ({ ...f, status: value }))}
-                                            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${form.status === value ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
+                                            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${form.status === value ? 'bg-[var(--navy)] text-white shadow-sm' : 'text-[var(--text-secondary)] hover:text-[var(--text)]'}`}
                                         >
                                             {value === 'paid' ? 'Paid' : 'Unpaid'}
                                         </button>

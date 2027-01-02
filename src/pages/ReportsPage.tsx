@@ -193,7 +193,7 @@ function Table({ table }: { table: ReportTable }) {
                 <div className="overflow-x-auto">
                     <table className="w-full text-sm text-[var(--text)]">
                         <thead>
-                            <tr className="bg-[var(--surface-soft)] text-xs text-[var(--text-secondary)]">
+                            <tr className="border-y border-[var(--border)] text-xs text-[var(--text-secondary)]">
                                 {table.columns.map((column) => <th key={column.name} scope="col" className={`whitespace-nowrap px-4 py-2.5 font-semibold first:pl-5 last:pr-5 ${numeric(column) ? 'text-right' : 'text-left'}`}>{column.name}</th>)}
                             </tr>
                         </thead>

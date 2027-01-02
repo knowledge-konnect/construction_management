@@ -439,15 +439,15 @@ export default function FlatBillingEditor() {
       </div>
 
       <div className="mb-6 grid gap-3 md:grid-cols-3">
-        <div className="rounded-2xl border border-[#D8D2C4] bg-white p-4 shadow-sm">
+        <div className="rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Booking value</p>
           <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#1E2A32]">{flatTotal > 0 ? formatINR(flatTotal) : '—'}</p>
         </div>
-        <div className="rounded-2xl border border-[#D8D2C4] bg-white p-4 shadow-sm">
+        <div className="rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Planned</p>
           <p className="mt-2 text-2xl font-bold tracking-[-0.04em] text-[#1E2A32]">{formatINR(scheduledAmount)}</p>
         </div>
-        <div className="rounded-2xl border border-[#D8D2C4] bg-white p-4 shadow-sm">
+        <div className="rounded-2xl border border-[var(--border)] bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Not planned yet</p>
           <p className={`mt-2 text-2xl font-bold tracking-[-0.04em] ${outstandingBalance > 0 ? 'text-amber-600' : outstandingBalance < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
             {formatINR(outstandingBalance)}

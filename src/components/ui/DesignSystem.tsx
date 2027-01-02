@@ -19,7 +19,7 @@ export function AppButton({
     const variants: Record<string, string> = {
         primary: 'bg-[var(--primary)] text-white shadow-sm hover:bg-[var(--primary-hover)]',
         secondary: 'border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-soft)]',
-        outline: 'border border-[var(--primary)] bg-[var(--surface)] text-[var(--primary)] hover:bg-[var(--primary-soft)] hover:text-[var(--primary-fg)]',
+        outline: 'bg-[var(--primary-soft)] text-[var(--primary-fg)] hover:bg-[var(--surface-muted)]',
         ghost: 'bg-transparent text-[var(--text)] hover:bg-[var(--surface-soft)]',
         danger: 'bg-[var(--danger)] text-white shadow-sm hover:bg-[var(--danger-fg)]',
     };
@@ -30,7 +30,7 @@ export function AppButton({
             type={type ?? 'button'}
             disabled={props.disabled || loading}
             aria-busy={loading}
-            className={`relative inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${variants[variant]} ${className}`}
+            className={`relative inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${variants[variant]} ${className}`}
         >
             {loading && loadingText ? (
                 <ButtonLoader label={loadingText} />
@@ -68,7 +68,7 @@ export function PageHeader({
                 {eyebrow && (
                     <p className="text-sm font-semibold text-[var(--primary)]">{eyebrow}</p>
                 )}
-                <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-[var(--text)] sm:text-[28px]">{title}</h1>
+                <h1 className="text-[26px] font-bold tracking-[-0.025em] text-[var(--text)] sm:text-[28px]">{title}</h1>
                 {description && <div className="mt-1.5 text-sm leading-6 text-[var(--text-secondary)]">{description}</div>}
             </div>
 
@@ -110,7 +110,7 @@ function StatCardBody({
     className?: string;
 }) {
     return (
-        <div className={`relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[var(--shadow-card)] ${className}`}>
+        <div className={`relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-[shadow:var(--shadow-card)] ${className}`}>
             <div className="flex items-center gap-3">
                 {icon && (
                     <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full [&>svg]:h-5 [&>svg]:w-5 ${iconTone ?? 'bg-[var(--primary-soft)] text-[var(--primary)]'}`}>
@@ -218,7 +218,7 @@ export function StatusPill({
         danger: 'badge-danger',
         info: 'badge-info',
     }[tone];
-    return <span className={`badge ${toneClass}`}>{label}</span>;
+    return <span className={`badge ${/^\d+$/.test(label) ? '' : 'badge-dot'} ${toneClass}`}>{label}</span>;
 }
 
 export function EmptyState({
@@ -301,7 +301,7 @@ export function Modal({
                 onClick={(event) => event.stopPropagation()}
                 className={`flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-modal ${modalSizes[size]}`}
             >
-                <div className={`flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-soft)] px-5 sm:px-6 ${compactHeader ? 'py-2.5' : 'py-4'}`}>
+                <div className={`flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-5 sm:px-6 ${compactHeader ? 'py-2.5' : 'py-4'}`}>
                     <div className="min-w-0">
                         {eyebrow && <p className="text-xs font-semibold text-[var(--primary)]">{eyebrow}</p>}
                         <h2 id={titleId} className={`${eyebrow ? (compactHeader ? 'mt-1' : 'mt-1.5') : ''} text-lg font-semibold text-[var(--text)] sm:text-xl`}>{title}</h2>
@@ -338,7 +338,7 @@ export function TabList({
     return (
         <div className="relative">
             <div className="overflow-x-auto pb-1 sm:overflow-visible sm:pb-0" tabIndex={0} aria-label="Scroll project sections horizontally">
-                <div className="inline-flex min-w-max gap-1.5 rounded-xl border border-[var(--primary)]/15 bg-[var(--surface-alt)] p-1" role="tablist" aria-label="Project sections">
+                <div className="inline-flex min-w-max gap-1 rounded-xl bg-[var(--surface-muted)] p-1" role="tablist" aria-label="Project sections">
                     {tabs.map((tab) => (
                         <button
                             key={tab.id}
@@ -348,8 +348,8 @@ export function TabList({
                             aria-controls={`${tab.id}-panel`}
                             onClick={() => onChange(tab.id)}
                             className={`shrink-0 rounded-lg border px-3.5 py-2 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 ${active === tab.id
-                                ? 'border-[var(--primary)] bg-[var(--primary)] text-white shadow-sm'
-                                : 'border-transparent bg-[var(--surface)] text-[var(--text-secondary)] hover:border-[var(--border)] hover:bg-[var(--primary-soft)] hover:text-[var(--text)]'
+                                ? 'border-transparent bg-[var(--navy)] text-white shadow-sm'
+                                : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--primary-soft)] hover:text-[var(--text)]'
                                 }`}
                         >
                             {tab.label}
@@ -357,7 +357,7 @@ export function TabList({
                     ))}
                 </div>
             </div>
-            <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--surface-alt)] via-[var(--surface-alt)]/90 to-transparent sm:hidden" />
+            <div aria-hidden="true" className="pointer-events-none absolute bottom-1 right-0 top-0 w-10 rounded-r-xl bg-gradient-to-l from-[var(--surface-muted)] to-transparent sm:hidden" />
         </div>
     );
 }

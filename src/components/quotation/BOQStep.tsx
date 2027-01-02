@@ -264,7 +264,7 @@ export default function BOQStep() {
         )}
 
         {sections.map((section, sIdx) => (
-          <div key={section.id} className="mb-2 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)]">
+          <div key={section.id} className="mb-2 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-[shadow:var(--shadow-card)]">
             <div className="flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-2 sm:flex-row sm:items-center sm:px-3">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <button
