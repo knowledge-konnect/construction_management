@@ -30,6 +30,14 @@ test('the lock error maps to 409 QUOTATION_LOCKED and a revision already in prog
     assert.equal(toSaveError({ code: 'P0409', message: 'A revision of this quotation is already in progress.' }).statusCode, 409);
 });
 
+test('an outdated version maps to 409 VERSION_CONFLICT, with the code of migration 0061 and the one before it', () => {
+    for (const code of ['P0412', '40001']) {
+        const conflict = toSaveError({ code, message: 'This quotation was changed elsewhere. Reload it before saving.' });
+        assert.equal(conflict.statusCode, 409);
+        assert.equal(conflict.code, 'VERSION_CONFLICT');
+    }
+});
+
 test('the revision chain covers the original, its revisions and revisions of revisions, from any member', () => {
     const links = [{ id: 'r1', revision_of: 'o' }, { id: 'r2', revision_of: 'r1' }, { id: 'other-r', revision_of: 'other' }];
     for (const start of ['o', 'r1', 'r2']) assert.deepEqual(chainIdsFrom(start, links).sort(), ['o', 'r1', 'r2']);

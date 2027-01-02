@@ -37,7 +37,7 @@ BEGIN
   BEGIN
     PERFORM public.save_quotation(c, payload, 1);
     RAISE EXCEPTION 'stale save was accepted';
-  EXCEPTION WHEN SQLSTATE '40001' THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'P0412' THEN NULL;
   END;
   RAISE NOTICE 'PASS 2  blank values stored as null, stale version still rejected';
 END $$;
