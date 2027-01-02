@@ -26,8 +26,8 @@ const sizeConfig = {
 } as const;
 
 const fallbackLogoSrc = '/builderdocs-mark-transparent.svg';
-// Below ~48px the window grid and document lines are simplified so they stay crisp.
-const smallLogoSrc = '/builderdocs-mark-small.svg';
+// Cream and gold, for navy backgrounds.
+const onDarkLogoSrc = '/builderdocs-mark-on-dark.svg';
 
 export default function BrandLogo({
     className = '',
@@ -38,7 +38,7 @@ export default function BrandLogo({
     alt = 'BuilderDocs logo',
 }: BrandLogoProps) {
     const config = sizeConfig[size];
-    const imageSource = src && src.trim() ? src : size === 'lg' ? fallbackLogoSrc : smallLogoSrc;
+    const imageSource = src && src.trim() ? src : onDark ? onDarkLogoSrc : fallbackLogoSrc;
 
     const mark = (
         <img

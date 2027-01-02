@@ -72,11 +72,11 @@ const panelBackground =
 const focusOutlineDark = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D9B877]';
 export const authFocusOutline = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]';
 
-/** Brand mark for the auth pages: the building-and-document logo (small-size variant) beside the wordmark. */
+/** Brand mark for the auth pages: the building-and-document logo beside the wordmark. */
 function AuthLogo() {
     return (
         <span className="inline-flex items-center gap-2.5">
-            <img src="/builderdocs-mark-small.svg" alt="" className="h-9 w-9 shrink-0" aria-hidden />
+            <img src="/builderdocs-mark-on-dark.svg" alt="" className="h-9 w-9 shrink-0" aria-hidden />
             <span className="bd-head text-[1.4rem] font-extrabold leading-none tracking-[-0.03em] text-white">
                 Builder<span className="text-[#D9B877]">Docs</span>
             </span>

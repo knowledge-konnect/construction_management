@@ -1,8 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#FAF8F4"/>
-  <path d="M73.6 187.6L251.4 91.8L251.4 420.2L73.6 420.2Z" fill="#1E2A32"/>
-  <path d="M98.7 230.9H148.8V290.2H98.7ZM176.2 230.9H226.4V290.2H176.2ZM98.7 322.1H148.8V381.4H98.7ZM176.2 322.1H226.4V381.4H176.2Z" fill="#FAF8F4"/>
-  <path d="M251.4 173.9L360.9 173.9L438.4 251.4L438.4 420.2L251.4 420.2Z" fill="#C9A15B"/>
-  <path d="M360.9 173.9L360.9 251.4L438.4 251.4Z" fill="#8C6B38"/>
-  <path d="M285.6 313H404.2M285.6 363.2H367.7" fill="none" stroke="#1E2A32" stroke-width="20.5" stroke-linecap="round"/>
+  <g transform="translate(-11.38 -6.92) scale(4.4563)">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C9A15B"/><stop offset="1" stop-color="#8C6B38"/></linearGradient></defs>
+  <path d="M45 34V23a8 8 0 0 1 8-8H85L107 37V97a8 8 0 0 1-8 8H80" fill="none" stroke="#1E2A32" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M84 15V31a7 7 0 0 0 7 7H107Z" fill="#C9A15B"/>
+  <path d="M81 57H95M81 74H95" stroke="#1E2A32" stroke-width="7" stroke-linecap="round"/>
+  <path d="M35 55L54 43V108.5H35Z" fill="#1E2A32"/>
+  <path d="M54 43L72 53V108.5H54Z" fill="url(#g)" opacity="1"/>
+  <path d="M12 79L30 69V108.5H12Z" fill="#8C6B38"/>
+  </g>
 </svg>
