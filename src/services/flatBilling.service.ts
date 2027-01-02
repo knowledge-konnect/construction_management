@@ -76,6 +76,26 @@ export async function saveFlatBilling(billing: FlatBilling, companyId: string, _
   return { ok: true, receiptNumber: data.receiptNumber };
 }
 
+const RECEIPT_METHODS: Record<string, string> = { Cash: 'cash', Cheque: 'cheque', UPI: 'upi', 'NEFT / RTGS': 'bank_transfer', 'Bank Transfer': 'bank_transfer' };
+
+/** Adds what the buyer paid at booking to Payments received. The booking has to be saved first, because it links the buyer to the project. */
+export async function saveBookingPayment(billing: FlatBilling, amount: number): Promise<{ ok: boolean; error?: string }> {
+  const { data, error: loadError } = await apiGet<{ flatBilling: { customer_id: string | null } }>(`/api/flat-billings/${billing.id}`);
+  const customerId = data?.flatBilling?.customer_id;
+  if (loadError || !customerId) return { ok: false, error: loadError || undefined };
+  const { error } = await apiPost('/api/receipts', {
+    receipt: {
+      customerId,
+      projectId: billing.projectId ?? null,
+      amount,
+      paymentMethod: RECEIPT_METHODS[billing.paymentMode] ?? 'other',
+      receivedDate: billing.date,
+      notes: `Booking of flat ${billing.flatNo}`,
+    },
+  });
+  return error ? { ok: false, error } : { ok: true };
+}
+
 export async function deleteFlatBilling(id: string, companyId?: string): Promise<boolean> {
   const { error } = await apiDelete<{ ok: boolean }>('/api/flat-billings/' + id);
   if (!error) {

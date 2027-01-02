@@ -7,10 +7,10 @@ import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import { DEFAULT_SETTINGS } from '@/lib/defaults';
 import type { FlatBilling, FlatPaymentRow } from '@/lib/flatBilling';
-import { calcFlatTotal, defaultFlatBilling } from '@/lib/flatBilling';
+import { bookingPrice, bookingReceived, calcFlatTotal, defaultFlatBilling } from '@/lib/flatBilling';
 import type { CompanySettings } from '@/lib/models';
 import { formatINR } from '@/lib/utils';
-import { getFlatBilling, nextFlatBillingSequence, saveFlatBilling } from '@/services/flatBilling.service';
+import { getFlatBilling, nextFlatBillingSequence, saveBookingPayment, saveFlatBilling } from '@/services/flatBilling.service';
 import { listProjects, type ProjectRecord } from '@/services/project.service';
 import { listProjectUnits, type ProjectUnitRecord } from '@/services/projectUnit.service';
 import { ArrowLeft, Building2, Download, Plus, Save, Trash2 } from 'lucide-react';
@@ -191,6 +191,7 @@ export default function FlatBillingEditor() {
   }));
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [alsoPayment, setAlsoPayment] = useState(true);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const enabledBusinessModels = company?.settings?.enabledBusinessModels ?? DEFAULT_SETTINGS.enabledBusinessModels ?? [];
@@ -365,13 +366,17 @@ export default function FlatBillingEditor() {
       result = await saveFlatBilling(rec, company.companyId, user.id);
     } catch {
       result = { ok: false, error: 'Could not save the flat booking. Please try again.' };
-    } finally {
-      setIsSaving(false);
     }
     if (!result.ok) {
+      setIsSaving(false);
       push('error', result.error || 'Could not save the flat booking. It has been cached locally — please retry.');
       return;
     }
+    if (!isExisting && alsoPayment && received > 0) {
+      const payment = await saveBookingPayment(rec, received);
+      if (!payment.ok) push('error', `The booking is saved, but not the payment. Add it in Invoices & Payments. ${payment.error ?? ''}`.trim());
+    }
+    setIsSaving(false);
     push('success', 'Flat booking saved successfully.');
     navigate('/flat-billing');
   };
@@ -393,7 +398,11 @@ export default function FlatBillingEditor() {
     }
   };
 
-  const flatTotal = calcFlatTotal(billing);
+  const flatTotal = bookingPrice(billing);
+  const received = bookingReceived(billing);
+  // An agreement value that only repeats area × rate follows a new area or rate
+  const updatePriceParts = (patch: Partial<Pick<BillingDraft, 'areaSqft' | 'ratePerSqft'>>) =>
+    update({ ...patch, ...(parseFloat(billing.agreementValue) === calcFlatTotal(billing) && { agreementValue: '' }) });
   const scheduledAmount = billing.payments.reduce((s, p) => s + (p.amount || 0), 0);
   const outstandingBalance = flatTotal - scheduledAmount;
 
@@ -426,7 +435,7 @@ export default function FlatBillingEditor() {
       {isGeneratingPdf && <DocumentGenerationLoader label="Generating flat booking PDF…" />}
 
       <div className="mb-6 rounded-[24px] border border-blue-200 bg-[linear-gradient(135deg,#EAF0F4_0%,#F3EFE7_100%)] px-4 py-3 text-sm text-blue-800 shadow-sm">
-        This booking form records the booking agreement and planned installment schedule. Actual money received is tracked separately in the existing Payments Received workflow.
+        Enter the buyer's advance as Booking Advance and mark it as Paid. The PDF is then a booking receipt with the amount received. Later payments are added in Invoices &amp; Payments.
       </div>
 
       <div className="mb-6 grid gap-3 md:grid-cols-3">
@@ -602,10 +611,10 @@ export default function FlatBillingEditor() {
               />
             </Field>
             <Field label="Area (Sq. Ft.)" error={errors.areaSqft}>
-              <TextInput type="number" value={billing.areaSqft} onChange={(v) => update({ areaSqft: v })} placeholder="e.g. 950" />
+              <TextInput type="number" value={billing.areaSqft} onChange={(v) => updatePriceParts({ areaSqft: v })} placeholder="e.g. 950" />
             </Field>
             <Field label="Rate per Sq. Ft. (Rs.)" error={errors.ratePerSqft}>
-              <TextInput type="number" value={billing.ratePerSqft} onChange={(v) => update({ ratePerSqft: v })} placeholder="e.g. 5000" />
+              <TextInput type="number" value={billing.ratePerSqft} onChange={(v) => updatePriceParts({ ratePerSqft: v })} placeholder="e.g. 5000" />
             </Field>
             <Field label="Agreement Value (Rs.)">
               <TextInput type="number" value={billing.agreementValue || String(flatTotal)} onChange={(v) => update({ agreementValue: v })} placeholder="e.g. 4750000" />
@@ -634,7 +643,7 @@ export default function FlatBillingEditor() {
 
         <SectionCard
           title="Payment Schedule"
-          description="Planned installment schedule only. These rows do not represent actual money already received."
+          description="When the buyer pays. Mark a stage as Paid when its money came in, and the booking receipt shows it as received."
         >
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -706,6 +715,13 @@ export default function FlatBillingEditor() {
                 <span className="font-semibold text-[#8C6B38]">{formatINR(flatTotal)}</span>
               </div>
             </div>
+          )}
+
+          {!isExisting && received > 0 && (
+            <label className="mt-4 flex items-start gap-2.5 text-sm text-slate-700">
+              <input type="checkbox" checked={alsoPayment} onChange={(event) => setAlsoPayment(event.target.checked)} className="mt-0.5 h-4 w-4 accent-[#8C6B38]" />
+              <span>Also add the {formatINR(received)} marked as paid to Payments received, so your totals are right.</span>
+            </label>
           )}
 
           {errors.payments && (
