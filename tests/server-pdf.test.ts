@@ -3,6 +3,7 @@ import { afterEach, test } from 'node:test';
 import { supabaseAdmin } from '../server/src/auth.ts';
 import { companyPrintSettings } from '../server/src/company.ts';
 import { flatBookingPdf, invoicePdf, quotationPdf, receiptPdf } from '../server/src/pdfs.ts';
+import { bookingPrice, bookingReceived } from '../server/src/shared/flatBooking.ts';
 import { companySettingsOf } from '../server/src/shared/companySettings.ts';
 
 const original = (supabaseAdmin as any).from;
@@ -34,6 +35,15 @@ test('the server makes the flat booking PDF', async () => {
         booking_receipt_details: [{ booking_id: 'BR-001', flat_no: '101', floor: '1st Floor', rate_per_sqft: 5000, booking_status: 'Confirmed' }],
         payment_schedules: [{ id: 'p', stage_name: 'Booking Advance', amount: 100000, display_order: 0 }], document_terms: [{ description: 'Note', display_order: 0 }],
     }, 'c1'));
+});
+
+test('the booking price is the agreed one, and only paid stages are received', () => {
+    const row = (agreementValue: string) => ({ areaSqft: '1000', ratePerSqft: '5000', agreementValue });
+    assert.equal(bookingPrice(row('')), 5000000);
+    assert.equal(bookingPrice(row('4750000')), 4750000);
+    const stage = (amount: number, status: string) => ({ id: status, stage: status, amount, dueDate: '', status });
+    assert.equal(bookingReceived({ payments: [stage(200000.5, 'Paid'), stage(100000, 'Pending'), stage(50000, 'Partially Paid'), stage(0.25, 'Paid')] }), 200000.75);
+    assert.equal(bookingReceived({ payments: [] }), 0);
 });
 
 test('a logo address outside our storage is never opened by the server', async () => {

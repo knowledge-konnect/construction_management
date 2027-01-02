@@ -51,6 +51,16 @@ export function calcFlatTotal(b: Pick<FlatBilling, 'areaSqft' | 'ratePerSqft'>):
   return Math.round(area * rate * 100) / 100;
 }
 
+/** What the buyer pays: the agreed price when there is one, or else area × rate. The same rule as saveFlatBillingToDatabase. */
+export function bookingPrice(b: Pick<FlatBilling, 'areaSqft' | 'ratePerSqft' | 'agreementValue'>): number {
+  return parseFloat(b.agreementValue) || calcFlatTotal(b);
+}
+
+/** What came in, by the stages marked Paid. A stage marked Partially Paid does not say how much, so it is not counted. */
+export function bookingReceived(b: Pick<FlatBilling, 'payments'>): number {
+  return Math.round(b.payments.reduce((sum, p) => sum + (p.status === 'Paid' ? p.amount || 0 : 0), 0) * 100) / 100;
+}
+
 function pickSingle<T>(value: T | T[] | null | undefined): T | null {
   if (Array.isArray(value)) return value[0] ?? null;
   return (value as T) ?? null;
@@ -96,7 +106,7 @@ export function parseFlatBillingRow(row: any): FlatBilling {
     ratePerSqft: details?.rate_per_sqft !== null && details?.rate_per_sqft !== undefined ? String(details.rate_per_sqft) : '',
     agreementValue: details?.agreement_value !== null && details?.agreement_value !== undefined ? String(details.agreement_value) : row.agreement_value !== null && row.agreement_value !== undefined ? String(row.agreement_value) : '',
     balanceDue: details?.balance_due !== null && details?.balance_due !== undefined ? String(details.balance_due) : row.balance_due !== null && row.balance_due !== undefined ? String(row.balance_due) : '',
-    paymentMode: details?.payment_mode ?? row.payment_mode ?? 'Cash',
+    paymentMode: details?.payment_mode ?? row.payment_mode ?? '',
     dueDate: details?.due_date ?? row.due_date ?? '',
     payments,
     terms,

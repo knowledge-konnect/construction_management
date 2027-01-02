@@ -4,7 +4,7 @@ import { AppButton, EmptyState, PageHeader, PremiumCard } from '@/components/ui/
 import { useCompany } from '@/context/CompanyContext';
 import { useToast } from '@/context/ToastContext';
 import type { FlatBilling } from '@/lib/flatBilling';
-import { calcFlatTotal } from '@/lib/flatBilling';
+import { bookingPrice, bookingReceived } from '@/lib/flatBilling';
 import { formatDate, formatINR } from '@/lib/utils';
 import { deleteFlatBilling, listFlatBillings } from '@/services/flatBilling.service';
 import { listProjects, type ProjectRecord } from '@/services/project.service';
@@ -74,7 +74,7 @@ export default function FlatBillingPage() {
   };
 
   const visibleRecords = selectedProjectId ? records.filter((rec) => rec.projectId === selectedProjectId) : records;
-  const totalBooked = visibleRecords.reduce((sum, rec) => sum + calcFlatTotal(rec), 0);
+  const totalBooked = visibleRecords.reduce((sum, rec) => sum + bookingPrice(rec), 0);
   const totalPlanned = visibleRecords.reduce((sum, rec) => sum + rec.payments.reduce((inner, p) => inner + (p.amount || 0), 0), 0);
 
   return (
@@ -148,9 +148,9 @@ export default function FlatBillingPage() {
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {visibleRecords.map((rec) => {
-            const total = calcFlatTotal(rec);
-            const scheduledAmount = rec.payments.reduce((s, p) => s + (p.amount || 0), 0);
-            const balance = total - scheduledAmount;
+            const total = bookingPrice(rec);
+            const received = bookingReceived(rec);
+            const balance = total - received;
             return (
               <PremiumCard key={rec.id} className="flex flex-col p-5">
                 <div className="mb-4 flex items-start gap-3">
@@ -176,8 +176,8 @@ export default function FlatBillingPage() {
                       <p className="text-xs font-semibold text-[var(--text)]">{formatINR(total)}</p>
                     </div>
                     <div className="rounded-xl border border-[var(--success-border)] bg-[var(--success-soft)] px-2 py-2 text-center">
-                      <p className="mb-1 text-xs font-medium uppercase tracking-[0.12em] text-[var(--success-fg)]">Planned</p>
-                      <p className="text-xs font-semibold text-[var(--success-fg)]">{formatINR(scheduledAmount)}</p>
+                      <p className="mb-1 text-xs font-medium uppercase tracking-[0.12em] text-[var(--success-fg)]">Received</p>
+                      <p className="text-xs font-semibold text-[var(--success-fg)]">{formatINR(received)}</p>
                     </div>
                     <div className={`rounded-xl border px-2 py-2 text-center ${balance > 0 ? 'border-[var(--warning-border)] bg-[var(--warning-soft)]' : balance < 0 ? 'border-[var(--danger-border)] bg-[var(--danger-soft)]' : 'border-[var(--success-border)] bg-[var(--success-soft)]'}`}>
                       <p className="mb-1 text-xs font-medium uppercase tracking-[0.12em] text-slate-400">Balance</p>

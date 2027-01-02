@@ -2,7 +2,7 @@
 
 import { jsPDF } from 'jspdf';
 import { autoTable } from 'jspdf-autotable';
-import { calcFlatTotal, type FlatBilling } from './flatBooking.js';
+import { bookingPrice, bookingReceived, calcFlatTotal, type FlatBilling } from './flatBooking.js';
 import type { CompanySettings } from './models.js';
 import { resolveSettingsImages } from './pdf.js';
 import { drawDefaultLogo, drawImageFit, glueFragileTokens } from './pdfKit.js';
@@ -138,7 +138,7 @@ function drawHeader(doc: jsPDF, settings: CompanySettings): number {
 function newPage(doc: jsPDF, settings: CompanySettings): number {
   doc.addPage();
   const separatorY = drawHeader(doc, settings);
-  return separatorY + 3;
+  return separatorY + 7;
 }
 
 function ensurePageSpace(doc: jsPDF, y: number, minHeight: number, settings: CompanySettings): number {
@@ -149,17 +149,17 @@ function ensurePageSpace(doc: jsPDF, y: number, minHeight: number, settings: Com
 }
 
 // ── Title banner ──────────────────────────────────────────────────────────────
-function drawTitleBanner(doc: jsPDF, y: number): number {
+function drawTitleBanner(doc: jsPDF, title: string, y: number): number {
   doc.setFillColor(...NAVY);
   doc.rect(MARGIN, y, CONTENT_W, 12, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(...WHITE);
-  doc.text('FLAT BOOKING', PAGE_W / 2, y + 8.5, { align: 'center' });
+  doc.text(title, PAGE_W / 2, y + 8.5, { align: 'center' });
   return y + 12;
 }
 
-// ── Meta block: Receipt No / Booking ID / Date / Flat ─────────────────────────
+// ── Meta block: Receipt No / Booking ID / Date / Flat / Project ─────────────────────────
 // Fixed: right column now shows Date + Flat No instead of duplicating Booking ID.
 function drawMetaBlock(doc: jsPDF, billing: FlatBilling, y: number): number {
   y += 5;
@@ -182,9 +182,9 @@ function drawMetaBlock(doc: jsPDF, billing: FlatBilling, y: number): number {
     doc.setFontSize(9);
     doc.setTextColor(...NAVY);
     doc.text(`${label}:`, MARGIN, ly);
+    const labelPx = doc.getTextWidth(`${label}: `);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(...TEXT);
-    const labelPx = doc.getTextWidth(`${label}: `);
     doc.text(val, MARGIN + labelPx + 0.5, ly);
     doc.setDrawColor(...NAVY);
     doc.setLineWidth(0.2);
@@ -198,9 +198,9 @@ function drawMetaBlock(doc: jsPDF, billing: FlatBilling, y: number): number {
     doc.setFontSize(9);
     doc.setTextColor(...NAVY);
     doc.text(`${label}:`, rx, ry);
+    const labelPx = doc.getTextWidth(`${label}: `);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(...TEXT);
-    const labelPx = doc.getTextWidth(`${label}: `);
     doc.text(val, rx + labelPx + 0.5, ry);
     doc.setDrawColor(...NAVY);
     doc.setLineWidth(0.2);
@@ -208,7 +208,65 @@ function drawMetaBlock(doc: jsPDF, billing: FlatBilling, y: number): number {
     ry += 7;
   });
 
-  return y + Math.max(leftItems.length, rightItems.length) * 7 + 4;
+  y += Math.max(leftItems.length, rightItems.length) * 7;
+
+  // The project has the whole width, because its name can be long
+  if (billing.projectName) {
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...NAVY);
+    doc.text('Project:', MARGIN, y);
+    const labelW = doc.getTextWidth('Project: ');
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...TEXT);
+    doc.text(doc.splitTextToSize(billing.projectName, CONTENT_W - labelW)[0], MARGIN + labelW + 0.5, y);
+    doc.line(MARGIN, y + 1.5, PAGE_W - MARGIN, y + 1.5);
+    y += 7;
+  }
+
+  return y + 4;
+}
+
+// ── Amount received ───────────────────────────────────────────────────────────
+// What the buyer needs most from this paper: how much was received, from whom, and for which flat.
+function drawReceived(doc: jsPDF, billing: FlatBilling, received: number, y: number): number {
+  const stages = billing.payments.filter((p) => p.status === 'Paid' && p.amount).map((p) => p.stage).filter(Boolean).join(', ');
+  const sentence = [
+    `Received with thanks from ${billing.buyerName || 'the buyer'} for flat ${billing.flatNo || '-'}`,
+    billing.projectName && ` in ${billing.projectName}`,
+    stages && `, towards ${stages}`,
+    billing.paymentMode && `, by ${billing.paymentMode}`,
+    '.',
+  ].filter(Boolean).join('');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  const lines = doc.splitTextToSize(sentence, CONTENT_W - 16);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(8.5);
+  const words = doc.splitTextToSize(amountToWords(received), CONTENT_W - 16);
+  const boxH = 12 + lines.length * 4.5 + words.length * 4.5;
+
+  doc.setFillColor(...LIGHT_BG);
+  doc.setDrawColor(...GOLD);
+  doc.setLineWidth(0.5);
+  doc.rect(MARGIN, y - 3, CONTENT_W, boxH, 'FD');
+
+  let ty = y + 4;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(...NAVY);
+  doc.text(`Amount received: ${fmtAmt(received)}`, MARGIN + 8, ty);
+  ty += 5.5;
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...MUTED);
+  doc.text(words, MARGIN + 8, ty);
+  ty += words.length * 4.5 + 1;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(...TEXT);
+  doc.text(lines, MARGIN + 8, ty);
+
+  return y + boxH + 4;
 }
 
 // ── Buyer details ─────────────────────────────────────────────────────────────
@@ -225,35 +283,34 @@ function drawBuyerDetails(doc: jsPDF, billing: FlatBilling, y: number, settings:
   doc.line(MARGIN, y + 4, PAGE_W - MARGIN, y + 4);
   y += 9;
 
-  const labelW = 34;
-  const valMaxW = CONTENT_W - labelW - 2;
-
-  const rows: [string, string][] = [
-    ['Name', billing.buyerName],
-    ['Address', glueFragileTokens(billing.buyerAddress)],
-    ['Phone', billing.buyerPhone],
-    ['PAN / Aadhar', billing.buyerPanAadhar],
+  // Two beside each other, so the receipt stays on one page
+  const colW = CONTENT_W / 2 - 5;
+  const labelW = 24;
+  const rows: [string, string][][] = [
+    [['Name', billing.buyerName], ['Phone', billing.buyerPhone]],
+    [['Address', glueFragileTokens(billing.buyerAddress)], ['PAN / Aadhar', billing.buyerPanAadhar]],
   ];
 
-  rows.forEach(([label, val]) => {
-    if (!val) return;
-    const lines = doc.splitTextToSize(val, valMaxW);
-    const rowHeight = Math.max(lines.length * 4.5, 6);
-    if (y + rowHeight > PAGE_H - 30) {
-      y = newPage(doc, settings);
-    }
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(...MUTED);
-    doc.text(`${label}:`, MARGIN, y);
-
+  rows.forEach((row) => {
+    const filled = row.filter(([, val]) => val);
+    if (!filled.length) return;
     doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...TEXT);
-    doc.text(lines, MARGIN + labelW, y);
-
+    doc.setFontSize(9);
+    const texts = filled.map(([, val]) => doc.splitTextToSize(val, colW - labelW) as string[]);
+    const rowHeight = Math.max(...texts.map((lines) => lines.length)) * 4.5;
+    y = ensurePageSpace(doc, y, rowHeight + 2, settings);
+    filled.forEach(([label], i) => {
+      const x = MARGIN + i * (colW + 10);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...MUTED);
+      doc.text(`${label}:`, x, y);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...TEXT);
+      doc.text(texts[i], x + labelW, y);
+    });
     doc.setDrawColor(...BORDER);
     doc.setLineWidth(0.15);
-    doc.line(MARGIN, y + rowHeight - 0.5, PAGE_W - MARGIN, y + rowHeight - 0.5);
+    doc.line(MARGIN, y + rowHeight - 2.5, PAGE_W - MARGIN, y + rowHeight - 2.5);
     y += rowHeight + 2;
   });
 
@@ -287,8 +344,8 @@ function drawFlatDetails(doc: jsPDF, billing: FlatBilling, y: number, settings: 
       billing.ratePerSqft ? new Intl.NumberFormat('en-IN').format(Number(billing.ratePerSqft)) : '-',
       total ? fmtAmtShort(total) : '-',
     ]],
-    headStyles: { fillColor: NAVY, textColor: WHITE, fontStyle: 'bold', fontSize: 8.5, halign: 'center', cellPadding: 3 },
-    bodyStyles: { fontSize: 9, textColor: TEXT, halign: 'center', minCellHeight: 9, cellPadding: 3 },
+    headStyles: { fillColor: NAVY, textColor: WHITE, fontStyle: 'bold', fontSize: 8.5, halign: 'center', cellPadding: 2 },
+    bodyStyles: { fontSize: 9, textColor: TEXT, halign: 'center', minCellHeight: 7, cellPadding: 2 },
     columnStyles: {
       0: { cellWidth: 18 },
       1: { cellWidth: 24 },
@@ -302,7 +359,7 @@ function drawFlatDetails(doc: jsPDF, billing: FlatBilling, y: number, settings: 
     alternateRowStyles: { fillColor: LIGHT_BG },
   });
 
-  const nextY = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 5;
+  const nextY = (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
   return ensurePageSpace(doc, nextY, 0, settings);
 }
 
@@ -342,8 +399,8 @@ function drawPaymentSchedule(doc: jsPDF, billing: FlatBilling, y: number, settin
         { content: '', styles: { fillColor: NAVY as unknown as [number, number, number] } },
       ],
     ],
-    headStyles: { fillColor: NAVY, textColor: WHITE, fontStyle: 'bold', fontSize: 9, halign: 'center', cellPadding: 3 },
-    bodyStyles: { fontSize: 9, textColor: TEXT, halign: 'center', minCellHeight: 8, cellPadding: 2.5 },
+    headStyles: { fillColor: NAVY, textColor: WHITE, fontStyle: 'bold', fontSize: 9, halign: 'center', cellPadding: 1.8 },
+    bodyStyles: { fontSize: 9, textColor: TEXT, halign: 'center', minCellHeight: 6, cellPadding: 1.6 },
     columnStyles: {
       0: { halign: 'left', cellWidth: 58 },
       1: { cellWidth: 48 },
@@ -364,14 +421,15 @@ function drawPaymentSchedule(doc: jsPDF, billing: FlatBilling, y: number, settin
 }
 
 // ── Amount summary ────────────────────────────────────────────────────────────
-function drawAmountSummary(doc: jsPDF, billing: FlatBilling, y: number): number {
-  const total = calcFlatTotal(billing);
+function drawAmountSummary(doc: jsPDF, billing: FlatBilling, y: number, settings: CompanySettings): number {
+  const total = bookingPrice(billing);
   if (!total) return y;
 
-  const totalPaid = billing.payments.reduce((s, p) => s + (p.amount || 0), 0);
-  const balance = total - totalPaid;
+  const received = bookingReceived(billing);
+  const balance = total - received;
 
-  const boxH = 28;
+  const boxH = 22;
+  y = ensurePageSpace(doc, y, boxH + 20, settings);
   doc.setFillColor(...LIGHT_BG);
   doc.rect(MARGIN, y, CONTENT_W, boxH, 'F');
   doc.setDrawColor(...BORDER);
@@ -385,37 +443,42 @@ function drawAmountSummary(doc: jsPDF, billing: FlatBilling, y: number): number 
   const labelX = MARGIN + 8;
   const valX = PAGE_W - MARGIN - 4;
 
-  // Row 1: Total Booking Cost
+  // Row 1: what the buyer pays
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(...NAVY);
-  doc.text('Total Booking Cost:', labelX, y + 8);
-  doc.text(fmtAmt(total), valX, y + 8, { align: 'right' });
+  doc.text(total === calcFlatTotal(billing) ? 'Price of the Flat:' : 'Agreed Price of the Flat:', labelX, y + 6);
+  doc.text(fmtAmt(total), valX, y + 6, { align: 'right' });
 
-  // Row 2: Planned Installments
+  // Row 2: Received
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...TEXT);
-  doc.text('Planned Installments:', labelX, y + 16);
-  doc.text(fmtAmt(totalPaid), valX, y + 16, { align: 'right' });
+  doc.text('Received:', labelX, y + 12.5);
+  doc.text(received ? fmtAmt(received) : 'Rs. 0', valX, y + 12.5, { align: 'right' });
 
-  // Row 3: Outstanding Balance
+  // Row 3: what is still to come
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   const overAllocatedColor: [number, number, number] = [190, 18, 60];
   doc.setTextColor(...(balance > 0 ? ORANGE : balance < 0 ? overAllocatedColor : NAVY));
-  doc.text('Pending from Customer:', labelX, y + 24);
-  doc.text(fmtAmt(balance), valX, y + 24, { align: 'right' });
+  doc.text('Balance to Pay:', labelX, y + 19);
+  doc.text(balance ? fmtAmt(balance) : 'Rs. 0', valX, y + 19, { align: 'right' });
 
-  y += boxH + 4;
+  y += boxH + 5;
 
   // Amount in words
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(8.5);
   doc.setTextColor(...MUTED);
-  const words = doc.splitTextToSize(`Amount in Words: ${amountToWords(total)}`, CONTENT_W);
+  const words = doc.splitTextToSize(`Price in Words: ${amountToWords(total)}`, CONTENT_W);
   doc.text(words, MARGIN, y);
   y += words.length * 5 + 4;
+
+  if (billing.payments.some((p) => p.status === 'Partially Paid')) {
+    doc.text('Stages marked as partially paid are not counted in the amount received.', MARGIN, y);
+    y += 6;
+  }
 
   return y;
 }
@@ -437,6 +500,8 @@ function drawTerms(doc: jsPDF, billing: FlatBilling, y: number, settings: Compan
 
   billing.terms.forEach((term, i) => {
     if (!term.trim()) return;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
     const lines = doc.splitTextToSize(`${i + 1}. ${glueFragileTokens(term)}`, CONTENT_W - 2);
     if (y + lines.length * 5 > PAGE_H - 20) {
       y = newPage(doc, settings);
@@ -469,9 +534,9 @@ function drawSignatureBlock(doc: jsPDF, billing: FlatBilling, settings: CompanyS
   doc.text(`For ${settings.companyName || 'Construction Documents'}`, MARGIN, y);
 
   // Signature image (if provided) — shown above the signature line, aspect-fit inside
-  // the same 35x18mm box so it is never stretched or distorted.
+  // a 35x17mm box so it is never stretched or distorted.
   if (settings.signatureImage) {
-    drawImageFit(doc, settings.signatureImage, MARGIN, y + 2, 35, 18);
+    drawImageFit(doc, settings.signatureImage, MARGIN, y + 1.5, 35, 17);
   }
 
   // ── Right: Buyer side ──
@@ -480,7 +545,7 @@ function drawSignatureBlock(doc: jsPDF, billing: FlatBilling, settings: CompanyS
   doc.setTextColor(...MUTED);
   doc.text("Buyer's Signature", rx, y);
 
-  y += 22; // space for signature image / blank
+  y += 20; // space for signature image / blank
 
   // Signature lines
   doc.setDrawColor(...BORDER);
@@ -545,21 +610,26 @@ export async function buildFlatBookingPdf(billing: FlatBilling, settings: Compan
   const separatorY = drawHeader(doc, resolvedSettings);
 
   let y = separatorY + 3;
-  y = drawTitleBanner(doc, y);
+  const received = bookingReceived(billing);
+  y = drawTitleBanner(doc, received > 0 ? 'FLAT BOOKING RECEIPT' : 'FLAT BOOKING', y);
   y = drawMetaBlock(doc, billing, y);
+  if (received > 0) y = drawReceived(doc, billing, received, y);
   y = drawBuyerDetails(doc, billing, y, resolvedSettings);
   y = drawFlatDetails(doc, billing, y, resolvedSettings);
   y = drawPaymentSchedule(doc, billing, y, resolvedSettings);
-  y = drawAmountSummary(doc, billing, y);
+  y = drawAmountSummary(doc, billing, y, resolvedSettings);
   y = drawTerms(doc, billing, y, resolvedSettings);
 
-  // Ensure enough room for signature block (≈ 42mm)
-  if (y > PAGE_H - 52) {
+  // Ensure enough room for signature block (≈ 35mm) above the footer
+  if (y > PAGE_H - 46) {
     y = newPage(doc, resolvedSettings);
   }
 
   drawSignatureBlock(doc, billing, resolvedSettings, y);
-  drawFooter(doc, resolvedSettings);
+  for (let page = 1; page <= doc.getNumberOfPages(); page += 1) {
+    doc.setPage(page);
+    drawFooter(doc, resolvedSettings);
+  }
 
   return doc;
 }
