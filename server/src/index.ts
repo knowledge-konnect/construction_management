@@ -3,6 +3,7 @@ import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
 import { supabaseAdmin, verifyJwt } from './auth.js';
+import { problemOfLog, reportProblem } from './errorAlerts.js';
 import { createSupabaseIdempotencyStore, registerIdempotency } from './idempotency.js';
 import { sanitizeUserFacingError } from './routeHelpers.js';
 
@@ -18,6 +19,7 @@ import { registerMobileRoutes } from './routes/mobile.js';
 import { registerPdfRoutes } from './routes/pdfs.js';
 import { registerExternalPdfRoutes } from './routes/externalPdfs.js';
 import { registerPartyRoutes } from './routes/parties.js';
+import { registerProblemRoutes } from './routes/problems.js';
 import { registerProjectResourceRoutes } from './routes/projectResources.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerQuotationRoutes } from './routes/quotations.js';
@@ -29,7 +31,27 @@ import { registerSupplierRoutes } from './routes/suppliers.js';
 import { registerTeamRoutes } from './routes/team.js';
 import { purgeClosedCompanies } from './accountClosing.js';
 
-const app = Fastify({ logger: true, bodyLimit: 10 * 1024 * 1024 }); // 10 MB
+const ERROR_LEVEL = 50;
+const app = Fastify({
+    logger: {
+        hooks: {
+            // Every error that is logged is also told by email, when that is set up
+            logMethod(args, method, level) {
+                if (level >= ERROR_LEVEL) void reportProblem(problemOfLog(args));
+                method.apply(this, args);
+            },
+        },
+    },
+    bodyLimit: 10 * 1024 * 1024, // 10 MB
+});
+
+// A promise that nobody waited for must not stop the server for everyone. After any other unexpected error its state
+// is unknown, so it is told and the host starts it again.
+process.on('unhandledRejection', (err) => app.log.error(err, 'Unhandled rejection'));
+process.on('uncaughtException', (err) => {
+    app.log.fatal(err, 'Uncaught exception');
+    setTimeout(() => process.exit(1), 3000).unref();
+});
 
 // ─── Error sanitization hook ─────────────────────────────────────────────────
 app.addHook('preSerialization', async (_request, reply, payload) => {
@@ -85,9 +107,23 @@ await app.register(helmet, {
     contentSecurityPolicy: false,
 });
 
+// On Render every request comes through its proxy, so request.ip is the proxy's and all people would share one limit.
+// Cloudflare, in front of Render, always sets cf-connecting-ip itself. Anywhere else a visitor could write that header.
+const visitorAddress = (request: { ip: string; headers: Record<string, unknown> }) =>
+    (process.env.RENDER && typeof request.headers['cf-connecting-ip'] === 'string' && request.headers['cf-connecting-ip']) || request.ip;
+
+// Signed-in people are counted one by one, so a whole office behind one address does not share a limit. Only a valid
+// token counts as a person. Sign-in, sign-up and a wrong token are counted by address.
+const requester = (request: { ip: string; headers: Record<string, unknown> }) => {
+    const header = request.headers.authorization;
+    const payload = typeof header === 'string' && header.startsWith('Bearer ') ? (verifyJwt(header.slice(7)) as { sub?: string } | null) : null;
+    return payload?.sub ? `user ${payload.sub}` : visitorAddress(request);
+};
+
 await app.register(rateLimit, {
     max: 300,
     timeWindow: '1 minute',
+    keyGenerator: requester,
 });
 
 // ─── Register all route domains ───────────────────────────────────────────────
@@ -103,6 +139,7 @@ registerIdempotency(app, {
 });
 
 registerAuthRoutes(app);
+registerProblemRoutes(app);
 registerCompanyRoutes(app);
 registerPartyRoutes(app);
 registerCustomerRoutes(app);

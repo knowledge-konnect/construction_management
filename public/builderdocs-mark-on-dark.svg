@@ -1,11 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <g transform="translate(-11.38 -6.92) scale(4.4563)">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EBCB8F"/><stop offset="1" stop-color="#B98A3E"/></linearGradient></defs>
-  <path d="M45 34V23a8 8 0 0 1 8-8H85L107 37V97a8 8 0 0 1-8 8H80" fill="none" stroke="#F3E6CC" stroke-width="7.5" stroke-linejoin="round" stroke-linecap="round"/>
-  <path d="M84 15V31a7 7 0 0 0 7 7H107Z" fill="#C9A15B"/>
-  <path d="M81 57H95M81 74H95" stroke="#F3E6CC" stroke-width="7" stroke-linecap="round"/>
-  <path d="M35 55L54 43V108.5H35Z" fill="#FFF9EC"/>
-  <path d="M54 43L72 53V108.5H54Z" fill="url(#g)" opacity="1"/>
-  <path d="M12 79L30 69V108.5H12Z" fill="#C9A15B"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><g transform="translate(-64.89 -76.59) scale(0.45875)"><defs><linearGradient id="doc" gradientUnits="userSpaceOnUse" x1="470" y1="220" x2="1230" y2="940"><stop offset="0" stop-color="#FFF3D9"/><stop offset=".5" stop-color="#FDCB72"/><stop offset="1" stop-color="#D98B14"/></linearGradient>
+<linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="1010" y1="240" x2="1150" y2="420"><stop offset="0" stop-color="#FFE0A0"/><stop offset="1" stop-color="#F5AE38"/></linearGradient>
+<linearGradient id="bar" gradientUnits="userSpaceOnUse" x1="700" y1="0" x2="1120" y2="0"><stop offset="0" stop-color="#FFEFCB"/><stop offset="1" stop-color="#FABB55"/></linearGradient>
+<linearGradient id="front" gradientUnits="userSpaceOnUse" x1="470" y1="600" x2="600" y2="1100"><stop offset="0" stop-color="#FFF6E3"/><stop offset=".45" stop-color="#FFE3A8"/><stop offset="1" stop-color="#FCC35F"/></linearGradient>
+<linearGradient id="side" gradientUnits="userSpaceOnUse" x1="650" y1="640" x2="770" y2="1080"><stop offset="0" stop-color="#B27A20"/><stop offset=".55" stop-color="#8A5A12"/><stop offset="1" stop-color="#5A390C"/></linearGradient>
+<linearGradient id="roof" gradientUnits="userSpaceOnUse" x1="625" y1="560" x2="869" y2="790"><stop offset="0" stop-color="#F0B65A"/><stop offset="1" stop-color="#C47F1A"/></linearGradient>
+<linearGradient id="left" gradientUnits="userSpaceOnUse" x1="330" y1="730" x2="290" y2="1160"><stop offset="0" stop-color="#FFEBC0"/><stop offset=".5" stop-color="#FDCD79"/><stop offset="1" stop-color="#E09A2A"/></linearGradient>
+<linearGradient id="post" gradientUnits="userSpaceOnUse" x1="870" y1="820" x2="870" y2="1090"><stop offset="0" stop-color="#FFEDC6"/><stop offset="1" stop-color="#FAB74B"/></linearGradient>
+<linearGradient id="beam" gradientUnits="userSpaceOnUse" x1="920" y1="830" x2="1210" y2="1180"><stop offset="0" stop-color="#FCBD58"/><stop offset="1" stop-color="#CF8312"/></linearGradient>
+<linearGradient id="earth" gradientUnits="userSpaceOnUse" x1="150" y1="0" x2="1250" y2="0"><stop offset="0" stop-color="#FFDF9E"/><stop offset=".5" stop-color="#FDBE55"/><stop offset="1" stop-color="#DB850B"/></linearGradient></defs><path d="M462 606V325A116 116 0 0 1 578 209H1003Q1014 209 1022 216L1208 388Q1222 401 1222 420V953L1176 928V432Q1176 412 1158 412H1050A50 50 0 0 1 1000 362V257H582A72 72 0 0 0 510 329V580Z" fill="url(#doc)"/><path d="M1013 216L1022 222L1204 391Q1210 398 1206 403Q1202 408 1194 408H1054A42 42 0 0 1 1012 366Z" fill="url(#fold)"/><rect x="740" y="440" width="378" height="56" rx="28.0" fill="url(#bar)"/><rect x="870" y="566" width="248" height="56" rx="28.0" fill="url(#bar)"/><path d="M625 604L788 706V1076Q700 1070 625 1076Z" fill="url(#side)"/><path d="M625 546L869 710V795L836 806V735L625 604Z" fill="url(#roof)"/><path d="M431 665L625 546V1076Q525 1082 431 1099ZM468 754L591 689V745L468 808ZM468 866L591 805V860L468 917ZM468 972L591 916V971L468 1024Z" fill="url(#front)" fill-rule="evenodd"/><path d="M211 823L383 719V1108Q290 1130 211 1167ZM246 866L277 853V911L246 924ZM310 838L344 824V887L310 901ZM246 984L277 970V1028L246 1040ZM310 960L344 946V1006L310 1020Z" fill="url(#left)" fill-rule="evenodd"/><path d="M836 849L915 818V1091L836 1080Z" fill="url(#post)"/><path d="M915 818L1215 988V1181L1187 1168V1014L1127 983V1145L1099 1136V968L1032 933V1118L1003 1110V915L930 878V1094L915 1091Z" fill="url(#beam)"/><path d="M148 1241Q690 977 1251 1241Q690 1097 148 1241Z" fill="url(#earth)"/></g></svg>

@@ -20,6 +20,7 @@ export default function DeleteAccountPage() {
         </ul>
         <p className="mt-6 text-sm">
           <Link to="/profile" className={`rounded font-semibold text-[var(--primary-fg)] hover:text-[var(--primary)] ${authFocusOutline}`}>Sign in and open my profile</Link>
+          <Link to="/privacy" className={`ml-5 rounded font-semibold text-[var(--primary-fg)] hover:text-[var(--primary)] ${authFocusOutline}`}>Privacy policy</Link>
         </p>
       </AuthCard>
     </AuthShell>

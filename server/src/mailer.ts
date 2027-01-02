@@ -28,3 +28,14 @@ export async function sendLinkEmail({ to, subject, message, button, link, note }
     // The answer may repeat the address, so only the status is kept for the log.
     if (!response.ok) throw new Error(`Email was not accepted (status ${response.status}).`);
 }
+
+/** A plain email, for the maker of BuilderDocs only. */
+export async function sendTextEmail({ to, subject, body }: { to: string; subject: string; body: string }): Promise<void> {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { 'api-key': process.env.BREVO_API_KEY!, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ sender: { name: 'BuilderDocs', email: process.env.MAIL_FROM }, to: [{ email: to }], subject, textContent: body }),
+        signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`Email was not accepted (status ${response.status}).`);
+}

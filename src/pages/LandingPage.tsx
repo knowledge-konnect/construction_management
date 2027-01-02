@@ -1,5 +1,6 @@
 import BrandLogo from '@/components/BrandLogo';
 import { AppButton } from '@/components/ui/DesignSystem';
+import { contact } from '@/lib/contact';
 import {
   ArrowRight, BarChart3, Building2,
   Check, CheckCircle2, ChevronDown,
@@ -9,15 +10,6 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-
-/* ------------------------------ Contact ------------------------------ */
-/* TODO: replace these placeholders with your real details before shipping. */
-
-const contact = {
-  email: 'support@yourdomain.com',
-  whatsapp: '91XXXXXXXXXX', // digits only, with country code
-  location: 'Visakhapatnam, Andhra Pradesh, India',
-};
 
 /* --------------------- Shared gradient + type styles --------------------- */
 /* Everything is scoped under .bd-landing so nothing leaks into the app.      */
@@ -980,16 +972,20 @@ export default function LandingPage() {
           <div>
             <p className="bd-head text-sm font-bold text-[var(--text)]">Get in touch</p>
             <ul className="mt-3 space-y-2.5 text-sm text-[var(--text-secondary)]">
+              {contact.email && (
               <li>
                 <a href={`mailto:${contact.email}`} className="inline-flex min-h-[40px] items-center gap-2 transition hover:text-[var(--text)] sm:min-h-0">
                   <Mail className="h-4 w-4 shrink-0" aria-hidden /> {contact.email}
                 </a>
               </li>
+              )}
+              {contact.whatsapp && (
               <li>
                 <a href={`https://wa.me/${contact.whatsapp}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[40px] items-center gap-2 transition hover:text-[var(--text)] sm:min-h-0">
                   <MessageCircle className="h-4 w-4 shrink-0" aria-hidden /> WhatsApp us
                 </a>
               </li>
+              )}
               <li className="inline-flex items-start gap-2">
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {contact.location}
               </li>

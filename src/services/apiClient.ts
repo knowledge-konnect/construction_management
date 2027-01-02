@@ -1,4 +1,4 @@
-import { clearTokens, getToken, refreshAccessToken } from '@/services/auth.service';
+import { getToken, refreshAccessToken } from '@/services/auth.service';
 import { networkErrorMessage, timeoutErrorMessage, toUserFacingApiError } from '@/services/errorMessages';
 
 // Use VITE_API_URL for custom backend hosts, otherwise use relative paths in hosted builds.
@@ -47,9 +47,9 @@ async function doFetch(path: string, init: RequestInit, token: string | null): P
  * On a 401 (expired 15-minute access token) it transparently exchanges the
  * refresh token for a new access token via /api/refresh and retries the
  * request ONCE — this is what keeps a user from being unexpectedly logged
- * out while actively working on a quotation. If the refresh itself fails
- * (refresh token expired/revoked), the stored tokens are cleared and the
- * original 401 is surfaced so the app can redirect to login.
+ * out while actively working on a quotation. If the refresh is refused
+ * (refresh token expired/revoked), refreshAccessToken clears the stored tokens
+ * and the original 401 is surfaced so the app can redirect to login.
  */
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
     try {
@@ -58,11 +58,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 
         if (res.status === 401) {
             const refreshedToken = await refreshAccessToken();
-            if (refreshedToken) {
-                res = await doFetch(path, init, refreshedToken);
-            } else {
-                clearTokens();
-            }
+            if (refreshedToken) res = await doFetch(path, init, refreshedToken);
         }
 
         const json = await res.json().catch(() => null);

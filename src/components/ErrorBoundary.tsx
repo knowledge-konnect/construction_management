@@ -1,3 +1,4 @@
+import { reportProblem } from '@/lib/reportProblem';
 import { AlertTriangle } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
@@ -18,6 +19,7 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Unhandled UI error', error, info.componentStack);
+    reportProblem(error, info.componentStack ?? '');
   }
 
   render() {

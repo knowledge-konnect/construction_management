@@ -19,6 +19,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
 const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage'));
 const DeleteAccountPage = lazy(() => import('@/pages/DeleteAccountPage'));
+const PrivacyPage = lazy(() => import('@/pages/PrivacyPage'));
+const TermsPage = lazy(() => import('@/pages/TermsPage'));
 const AccessManagementPage = lazy(() => import('@/pages/AccessManagementPage'));
 const BillingPage = lazy(() => import('@/pages/BillingPage'));
 const ComponentShowcasePage = lazy(() => import('@/pages/ComponentShowcasePage'));
@@ -81,6 +83,8 @@ export default function App() {
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/forgot-password" element={withRouteLoader(<ForgotPasswordPage />, false)} />
               <Route path="/delete-account" element={withRouteLoader(<DeleteAccountPage />, false)} />
+              <Route path="/privacy" element={withRouteLoader(<PrivacyPage />, false)} />
+              <Route path="/terms" element={withRouteLoader(<TermsPage />, false)} />
               <Route path="/invite/:token" element={withRouteLoader(<InvestorInvitePage />, false)} />
               <Route
                 path="/company-setup"
