@@ -13,6 +13,8 @@ import { computeStageProgress, lastActivityDate } from '../projects/projectRules
 import { pendingSupplierBills, sumActivePaymentsOnExpenses, summarizeProjectExpenses } from '../projects/expenseMath.js';
 import { isCancelledBooking, listFlatBillingsForCompany } from '../flatBilling.js';
 import { addDays, dashboardToday } from '../dashboardInsights.js';
+import { reportExcel, reportPdf } from '../pdfs.js';
+import { makeReport, type ReportQuery } from '../reportDocs.js';
 import {
     getProjectRowById,
     listProjectExpensesForCompany,
@@ -68,7 +70,27 @@ async function loadStagesAndProgress(companyId: string) {
     return { stagesData, progressData };
 }
 
+const FILES = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } as const;
+
 export function registerReportRoutes(app: FastifyInstance) {
+    // The reports people read and send. format: none for the page, pdf or xlsx for the file.
+    app.get('/api/reports/view/:id', async (request, reply) => {
+        const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
+        if (!membership) return;
+        const { id } = request.params as { id: string };
+        const { format, ...query } = request.query as ReportQuery & { format?: string };
+        try {
+            const report = await makeReport(id, membership.companyId, query);
+            if (format !== 'pdf' && format !== 'xlsx') return reply.send({ report });
+            const file = await (format === 'pdf' ? reportPdf : reportExcel)(report, membership.companyId);
+            return reply.type(FILES[format]).header('Cache-Control', 'private, no-store').send(file);
+        } catch (err: any) {
+            if (err?.statusCode === 400 || err?.statusCode === 404) return reply.status(err.statusCode).send({ error: err.message });
+            app.log.error(err, `Failed to make the ${id} report`);
+            return reply.status(500).send({ error: 'Could not make this report. Please try again.' });
+        }
+    });
+
     app.get('/api/reports/dashboard', async (request, reply) => {
         const membership = await authorizeCompany(request, reply, { allowedRoles: COMPANY_MANAGEMENT_ROLES });
         if (!membership) return;

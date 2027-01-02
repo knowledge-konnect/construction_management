@@ -46,7 +46,7 @@ export function invoiceTaxLines(invoice: any): Array<[name: string, amount: numb
   return amountOf(invoice.tax_amount) > 0 ? [['GST', amountOf(invoice.tax_amount)]] : [];
 }
 
-async function startPdf(settings: CompanySettings, docRef: string): Promise<{ ctx: PdfCtx; settings: CompanySettings }> {
+export async function startPdf(settings: CompanySettings, docRef: string): Promise<{ ctx: PdfCtx; settings: CompanySettings }> {
   const [fonts, resolved] = await Promise.all([loadPdfFonts(), resolveSettingsImages(settings)]);
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   if (fonts) registerPdfFonts(doc, fonts);

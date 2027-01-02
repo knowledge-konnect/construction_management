@@ -44,7 +44,6 @@ const ReportsPage = lazy(() => import('@/pages/ReportsPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const SuppliersPage = lazy(() => import('@/pages/SuppliersPage'));
 const TeamPage = lazy(() => import('@/pages/TeamPage'));
-const TemplatesPage = lazy(() => import('@/pages/TemplatesPage'));
 
 // Pages inside the app shell fall back to a skeleton in <main> (the sidebar stays put);
 // standalone pages (outside Layout) use the full-screen branded loader.
@@ -400,18 +399,6 @@ export default function App() {
                     <RequireCompany>
                       <Layout>
                         {withRouteLoader(<RequireManagement><FlatBillingEditor /></RequireManagement>)}
-                      </Layout>
-                    </RequireCompany>
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/templates"
-                element={
-                  <ProtectedRoute>
-                    <RequireCompany>
-                      <Layout>
-                        {withRouteLoader(<RequireManagement><TemplatesPage /></RequireManagement>)}
                       </Layout>
                     </RequireCompany>
                   </ProtectedRoute>

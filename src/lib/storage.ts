@@ -2,12 +2,11 @@
 
 import type {
   Quotation,
-  Template,
   CompanySettings,
   QuestionnaireRecord,
 } from './models';
 import { STORAGE_KEYS } from './constants';
-import { DEFAULT_SETTINGS, defaultTemplates, defaultQuestionnaire } from './defaults';
+import { DEFAULT_SETTINGS, defaultQuestionnaire } from './defaults';
 
 function safeParse<T>(key: string, fallback: T): T {
   try {
@@ -93,21 +92,6 @@ export const quotationRepo = {
   },
   peekSequence(scope: StorageScope): number {
     return safeParse<number>(sequenceKey(scope), 0);
-  },
-};
-
-export const templateRepo = {
-  list(): Template[] {
-    const list = safeParse<Template[] | null>(STORAGE_KEYS.templates, null);
-    if (list === null) {
-      const seeded = defaultTemplates();
-      safeWrite(STORAGE_KEYS.templates, seeded);
-      return seeded;
-    }
-    return list;
-  },
-  get(id: string): Template | null {
-    return this.list().find((t) => t.id === id) ?? null;
   },
 };
 

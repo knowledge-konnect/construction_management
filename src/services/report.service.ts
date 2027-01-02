@@ -1,5 +1,4 @@
 import { apiGet } from '@/services/apiClient';
-import { mapCompanyExpenseRow, type CompanyExpenseRecord, type CompanyExpenseSummary } from '@/services/companyExpense.service';
 
 /**
  * Company-wide figures after overhead. Sent only for the all-projects view, so `companyOverhead` is undefined in a
@@ -202,18 +201,6 @@ export interface ReportFilters {
     to?: string;
     projectId?: string;
     status?: string;
-}
-
-export interface ProjectReportRow {
-    id: string;
-    name: string;
-    project_number?: string | null;
-    contract_amount?: number | null;
-    budget_amount?: number | null;
-    status?: string | null;
-    start_date?: string | null;
-    created_at?: string | null;
-    expected_end_date?: string | null;
 }
 
 export interface ExpenseReportRow {
@@ -492,15 +479,6 @@ export async function getDefaultersReport(): Promise<DefaulterReportRow[]> {
     return data.defaulters;
 }
 
-export async function getProjectsReport(filters?: ReportFilters): Promise<ProjectReportRow[]> {
-    const { data, error } = await apiGet<{ projects?: ProjectReportRow[] }>(`/api/reports/projects${buildQuery(filters)}`);
-    if (error || !Array.isArray(data?.projects)) {
-        console.warn('Failed to load projects report', error);
-        return [];
-    }
-    return data.projects;
-}
-
 export async function getExpensesReport(filters?: ReportFilters): Promise<{ expenses: any[]; total: number }> {
     const { data, error } = await apiGet<{ expenses?: ExpenseReportRow[]; total?: number }>(`/api/reports/expenses${buildQuery(filters)}`);
     if (error || !data) {
@@ -517,16 +495,6 @@ export async function getCollectionsReport(filters?: ReportFilters): Promise<{ r
         return { receipts: [], total: 0 };
     }
     return { receipts: data.receipts ?? [], total: Number(data.total ?? 0) };
-}
-
-export async function getSupplierOutstandingReport(projectId?: string): Promise<{ outstanding: any[]; totalOutstanding: number }> {
-    const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-    const { data, error } = await apiGet<{ outstanding?: any[]; totalOutstanding?: number }>(`/api/reports/supplier-outstanding${query}`);
-    if (error || !data) {
-        console.warn('Failed to load supplier outstanding report', error);
-        return { outstanding: [], totalOutstanding: 0 };
-    }
-    return { outstanding: data.outstanding ?? [], totalOutstanding: Number(data.totalOutstanding ?? 0) };
 }
 
 export async function getProjectFinancials(projectId: string): Promise<{ contractValue: number; projectBudget: number; actualCost: number; customerCollections: number; projectReceiptCollections: number; bookingReceiptCollections: number; bookingReceiptOutstanding: number; billed: number; appliedPayments: number; invoiceOutstanding: number; unappliedAdvances: number; netOutstanding: number; supplierPayments: number; supplierOutstanding: number; investorContributions: number; expectedProjectMargin: number | null; cashBasedProfitLoss: number; budgetRemaining: number; budgetUtilization: number; netCashFlow: number; directExpensesPaid?: number; projectCashOut?: number; projectNetCashFlow?: number; unpaidDirectExpenses?: number; totalProjectExpenseOutstanding?: number } | null> {
@@ -562,44 +530,6 @@ export async function getProjectFinancials(projectId: string): Promise<{ contrac
         unpaidDirectExpenses: Number(data.summary.unpaidDirectExpenses ?? 0),
         totalProjectExpenseOutstanding: Number(data.summary.totalProjectExpenseOutstanding ?? 0),
     };
-}
-
-export interface CompanySummary extends CompanyResultFigures {
-    projectsTracked: number;
-    quotationRevenue: number;
-    expenseTotal: number;
-    profitEstimate: number;
-}
-
-export async function getCompanySummary(filters?: ReportFilters): Promise<CompanySummary | null> {
-    const { data, error } = await apiGet<{ summary?: any }>(`/api/reports/company-summary${buildQuery(filters)}`);
-    if (error || !data?.summary) {
-        console.warn('Failed to load company summary report', error);
-        return null;
-    }
-    return {
-        ...data.summary,
-        projectsTracked: Number(data.summary.projectsTracked ?? 0),
-        quotationRevenue: Number(data.summary.quotationRevenue ?? 0),
-        expenseTotal: Number(data.summary.expenseTotal ?? 0),
-        profitEstimate: Number(data.summary.profitEstimate ?? 0),
-    };
-}
-
-export interface CompanyExpensesReport {
-    expenses: CompanyExpenseRecord[];
-    summary: CompanyExpenseSummary;
-    byCategory: Array<{ category: string; amount: number }>;
-}
-
-/** Company overhead report (owner/admin only). null when it could not be loaded. */
-export async function getCompanyExpensesReport(filters?: { from?: string; to?: string }): Promise<CompanyExpensesReport | null> {
-    const { data, error } = await apiGet<{ expenses?: any[]; summary?: CompanyExpenseSummary; byCategory?: CompanyExpensesReport['byCategory'] }>(`/api/reports/company-expenses${buildQuery({ from: filters?.from, to: filters?.to })}`);
-    if (error || !data?.expenses || !data.summary) {
-        console.warn('Failed to load company expenses report', error);
-        return null;
-    }
-    return { expenses: data.expenses.map(mapCompanyExpenseRow), summary: data.summary, byCategory: data.byCategory ?? [] };
 }
 
 export async function getCompanyReceipts(filters?: { projectId?: string | null; customerId?: string | null }): Promise<CompanyReceiptRow[]> {
